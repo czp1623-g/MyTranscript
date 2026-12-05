@@ -1,0 +1,8 @@
+{
+  "_note": "演示用的本地状态：只写进度，够点亮首页「继续收听」的占位与「我的」计数。真实节目数据在 data 分支，本地稀疏检出没有。",
+  "progress": {
+    "demo-show:ep-1": { "at": 42, "dur": 600, "title": "Demo Episode", "show": "Demo Show" },
+    "demo-show:ep-2": { "at": 12, "dur": 900, "title": "Second Episode", "show": "Demo Show" },
+    "demo-show:ep-3": { "at": 305, "dur": 1800, "title": "Third Episode", "show": "Demo Show" }
+  }
+}

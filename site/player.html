@@ -97,6 +97,8 @@
 <symbol id="i-win-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.2"/></symbol>
 <symbol id="i-win-restore" viewBox="0 0 24 24"><rect x="4" y="9" width="11" height="11" rx="2"/><path d="M8 5h11v11"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M14.8 5.4 8.2 12l6.6 6.6"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.4" r="3.6"/><path d="M5.4 19.4c.6-3.2 3.3-5.2 6.6-5.2s6 2 6.6 5.2"/></symbol>
 </defs></svg><!-- 正文不在这里：由 skeletons-defaults.js 按当前骨架注入到 shellMount。
      主题可以自带骨架（docs/adr/0006-skeleton-belongs-to-theme.md），
      所以这段 markup 归 src/skeletons/base.html 管，别在本文件里补页面结构。 -->
@@ -179,6 +181,41 @@
     return ok;
   }
 
+  // 区域级自检：只查这一块自己的必需锚点。缺了就把这一块退回 base，
+  // 别因为一个区域少了东西整页回落（那样主题的其他改造也全白做）。
+  function regionAnchors(scope, region) {
+    var missing = [];
+    (REQUIRED[region] || []).forEach(function (pair) {
+      var anchor = pair && pair[0];
+      var selector = pair && pair[1];
+      if (!anchor) return;
+      var hit = scope.querySelector('[data-anchor="' + anchor + '"]');
+      if (!hit && selector) { try { hit = scope.querySelector(selector); } catch (e2) { hit = null; } }
+      if (!hit) missing.push(anchor);
+    });
+    return missing;
+  }
+  function bodyOf(body) {
+    var tpl = document.createElement('template');
+    tpl.innerHTML = body || '';
+    return tpl.content;
+  }
+  // 逐区域合并：覆盖体先过自检，缺锚点就整块不要，回落 base 的同名区域。
+  function mergeChecked(marked, overrides, dropped) {
+    return String(marked).replace(regionRe(), function (all, name) {
+      var base = all;
+      if (!overrides || !Object.prototype.hasOwnProperty.call(overrides, name)) return base;
+      var html = String(overrides[name] == null ? '' : overrides[name]).trim();
+      if (!html) return base;
+      var missing = regionAnchors(bodyOf(html), name);
+      if (missing.length) {
+        dropped.push(name + ':' + missing.join('/'));
+        return base;
+      }
+      return '<!--@region:' + name + '-->' + sanitize(html) + '<!--@end:' + name + '-->';
+    });
+  }
+
   var preview = '';
   var skelId = 'base';
   var overrides = null;
@@ -200,12 +237,17 @@
   }
 
   var html;
+  var dropped = [];
   if (preview) html = SK[preview];
-  else if (overrides && BASE_MARKED) html = strip(merge(BASE_MARKED, overrides));
+  else if (overrides && BASE_MARKED) html = mergeChecked(BASE_MARKED, overrides, dropped).replace(regionRe(), function (_, name, body) { return body; });
   else if (skelId !== 'base' && typeof SK[skelId] === 'string') html = SK[skelId];
   else html = SK.base || (BASE_MARKED ? strip(BASE_MARKED) : '');
 
   if (mount) mount.innerHTML = html || '';
+  if (dropped.length) {
+    try { root.dataset.skeletonDropped = dropped.join(','); } catch (e) {}
+    console.warn('[skeleton] 以下区域缺必需锚点，已单块回落 base：' + dropped.join('、'));
+  }
   if (!mount || !anchorsOk(mount)) {
     if (mount && SK.base && mount.innerHTML !== SK.base) {
       console.warn('[skeleton] 覆盖后缺必需锚点，已回落 base');

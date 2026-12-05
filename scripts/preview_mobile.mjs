@@ -31,6 +31,8 @@ const WAIT = Number(argOf('--wait') || 1200);
 const THEME = argOf('--theme');
 // 截设置页第 N 个分组这类「要先点一下」的界面：--eval 里直接写页面内 JS
 const EVAL = argOf('--eval');
+// --demo：先塞一份演示进度再重载，让空态页面有内容可看（真实数据在 data 分支）。
+const DEMO = process.argv.includes('--demo');
 const KEEP = process.argv.includes('--keep');
 const W = Number(argOf('--width') || 375);
 const H = Number(argOf('--height') || 834);
@@ -242,6 +244,16 @@ try {
       return true;
     })()`);
     await sleep(600);
+  }
+
+  if (DEMO) {
+    const demo = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'demo-state.json'), 'utf8'));
+    await evaluate(`(() => {
+      try { localStorage.setItem('myt-progress', ${JSON.stringify(JSON.stringify(demo.progress))}); } catch {}
+      return true;
+    })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(Math.max(WAIT, 1200));
   }
 
   if (EVAL) {

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MyTranscript · 玻璃唱片主题原型</title>
+<link rel="stylesheet" href="design.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body>
+
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4l8 7.2"/><path d="M6.4 9.8v8.4a1.8 1.8 0 0 0 1.8 1.8h7.6a1.8 1.8 0 0 0 1.8-1.8V9.8"/><path d="M10 20v-4.6h4V20"/></symbol>
+<symbol id="i-lib" viewBox="0 0 24 24"><rect x="3.6" y="3.6" width="7.4" height="7.4" rx="2.2"/><rect x="13" y="3.6" width="7.4" height="7.4" rx="2.2"/><rect x="3.6" y="13" width="7.4" height="7.4" rx="2.2"/><rect x="13" y="13" width="7.4" height="7.4" rx="2.2"/></symbol>
+<symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M15.6 8.4 13.7 13.7 8.4 15.6l1.9-5.3z"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.9"/><path d="M4.6 20a7.4 7.4 0 0 1 14.8 0"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="M15.6 15.6 20 20"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6a.6.6 0 0 0 .92.5l10.6-6.8a.6.6 0 0 0 0-1L8.92 4.7A.6.6 0 0 0 8 5.2z" fill="currentColor" stroke="currentColor"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.6" y="5" width="3.8" height="14" rx="1.3" fill="currentColor" stroke="none"/><rect x="13.6" y="5" width="3.8" height="14" rx="1.3" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 6.4v11.2L9.4 12z" fill="currentColor" stroke="currentColor"/><path d="M6 5.6v12.8"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M5 6.4v11.2L14.6 12z" fill="currentColor" stroke="currentColor"/><path d="M18 5.6v12.8"/></symbol>
+<symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19.4 12a7.4 7.4 0 1 1-2.4-5.5"/><path d="M19.6 4.4v3.8h-3.8"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18.4" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.6" height="6.6" rx="1.8"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="1.8"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="1.8"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="1.8"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M9.2 3.8h5.6l-.9 5.6 2.9 2.9H7.2l2.9-2.9z"/><path d="M12 12.3v7.9"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.2v10.4"/><path d="M7.8 10.6 12 14.8l4.2-4.2"/><path d="M5 19.4h14"/></symbol>
+<symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 7h9.5M4 12h9.5M4 17h6"/><path d="M16.4 9.2v7.4l4.6-3.7z" fill="currentColor" stroke="currentColor"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3 1.9"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4.2l2.35 4.85 5.35.74-3.9 3.76.94 5.3L12 16.4l-4.74 2.45.94-5.3-3.9-3.76 5.35-.74z"/></symbol>
+<symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4.2h10v15.6l-5-3.6-5 3.6z"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M5.6 4.8A1.8 1.8 0 0 1 7.4 3h6.2L19 8.4v10.8a1.8 1.8 0 0 1-1.8 1.8H7.4a1.8 1.8 0 0 1-1.8-1.8z"/><path d="M13.4 3.2v5.2H18.6"/><path d="M8.6 12.6h6.8M8.6 16h4.4"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 19.4V11"/><path d="M12 19.4V5.6"/><path d="M19 19.4v-5.6"/><path d="M3.4 19.4h17.2"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.8 7.6A2 2 0 0 1 5.8 5.6h3.6l2 2.2h6.8a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2H5.8a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-radio" viewBox="0 0 24 24"><rect x="3.4" y="8.4" width="17.2" height="11.2" rx="2.4"/><path d="M6.6 8.4 16.8 4.2"/><circle cx="8.6" cy="14" r="2.4"/><path d="M13.8 12.2h4M13.8 15.8h4"/></symbol>
+<symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13.6v-1.4a8 8 0 0 1 16 0v1.4"/><path d="M4 13.2h2.8v6H5.6A1.6 1.6 0 0 1 4 17.6z"/><path d="M20 13.2h-2.8v6h1.2a1.6 1.6 0 0 0 1.6-1.6z"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h10M18 17h2"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+<symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M14.6 5.6 8.2 12l6.4 6.4"/></symbol>
+<symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9.4 5.6 15.8 12l-6.4 6.4"/></symbol>
+<symbol id="i-chev-d" viewBox="0 0 24 24"><path d="M5.6 9.4 12 15.8l6.4-6.4"/></symbol>
+<symbol id="i-chev-u" viewBox="0 0 24 24"><path d="M5.6 14.6 12 8.2l6.4 6.4"/></symbol>
+<symbol id="i-aa" viewBox="0 0 24 24"><path d="M4 18.4 8.4 6.2l4.4 12.2"/><path d="M5.5 14.6h5.8"/><path d="M15.4 18.4a3.2 3.2 0 1 1 0-6.4 3.2 3.2 0 0 1 0 6.4z"/><path d="M18.6 12.2v6.2"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15.4V4.4"/><path d="M8 8.2 12 4.2l4 4"/><path d="M5.4 12.4v5.8a1.8 1.8 0 0 0 1.8 1.8h9.6a1.8 1.8 0 0 0 1.8-1.8v-5.8"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.6s-7-4.2-7-9.2A4.1 4.1 0 0 1 12 7.9a4.1 4.1 0 0 1 7 2.5c0 5-7 9.2-7 9.2z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6 9.6 17 19 7.4"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.4 14.2A7.8 7.8 0 0 1 9.8 4.6a7.8 7.8 0 1 0 9.6 9.6z"/></symbol>
+<symbol id="i-translate" viewBox="0 0 24 24"><path d="M4 6.4h9.6"/><path d="M8.8 4.2v2.2"/><path d="M6 9.2c1.2 2.6 3.4 4.8 6.2 6.2"/><path d="M11.4 9.2c-1 2.2-2.8 4.2-5.4 5.6"/><path d="M13 19.6l3.8-8.4 3.8 8.4"/><path d="M14.4 16.8h4.8"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.4c-1.6-1.4-3.8-2-6.6-2v13.2c2.8 0 5 .6 6.6 2 1.6-1.4 3.8-2 6.6-2V4.4c-2.8 0-5 .6-6.6 2z"/><path d="M12 6.4v13.2"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2.2"/><path d="M15.6 5.4a2.2 2.2 0 0 0-2.2-2.2H6.6a2.2 2.2 0 0 0-2.2 2.2v6.8a2.2 2.2 0 0 0 2.2 2.2"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.6" width="6" height="10.8" rx="3"/><path d="M5.4 11.6a6.6 6.6 0 0 0 13.2 0"/><path d="M12 18.2v2.6"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.8 6.8h14.4"/><path d="M9.6 6.8V4.6h4.8v2.2"/><path d="M6.8 6.8 7.8 19a1.6 1.6 0 0 0 1.6 1.5h5.2a1.6 1.6 0 0 0 1.6-1.5l1-12.2"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.6 12a7.6 7.6 0 1 1-2.6-5.7"/><path d="M19.8 4.6v3.8H16"/></symbol>
+<symbol id="i-sort" viewBox="0 0 24 24"><path d="M7.4 5.2v13.6"/><path d="M4.2 8.4 7.4 5.2l3.2 3.2"/><path d="M16.6 18.8V5.2"/><path d="M13.4 15.6 16.6 18.8l3.2-3.2"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24"><path d="M4.6 9.8h3l4.2-3.4v11.2l-4.2-3.4h-3z"/><path d="M15.4 9.2a4 4 0 0 1 0 5.6"/><path d="M17.8 6.8a7.4 7.4 0 0 1 0 10.4"/></symbol>
+<symbol id="i-highlight" viewBox="0 0 24 24"><path d="M13.6 4.6 19.4 10.4 10.6 19.2H4.8v-5.8z"/><path d="M11.6 6.6 17.4 12.4"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.8c.7 4.4 2.4 6.1 6.8 6.8-4.4.7-6.1 2.4-6.8 6.8-.7-4.4-2.4-6.1-6.8-6.8 4.4-.7 6.1-2.4 6.8-6.8z"/><path d="M18.6 16.4v3.8M16.7 18.3h3.8"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4.2 6.4a2 2 0 0 1 2-2h11.6a2 2 0 0 1 2 2v11.2a2 2 0 0 1-2 2H6.2a2 2 0 0 1-2-2z"/><path d="M4.2 13.4h4.2l1.3 2.2h4.6l1.3-2.2h4.2"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12S6.4 5.8 12 5.8 21.2 12 21.2 12 17.6 18.2 12 18.2 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.9"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 10v4M8 6.4v11.2M12 9v6M16 4.6v14.8M20 10v4"/></symbol>
+<symbol id="i-speed" viewBox="0 0 24 24"><path d="M4.4 16.6a8.4 8.4 0 1 1 15.2 0"/><path d="M12 12.6 15.8 8.4"/><circle cx="12" cy="12.6" r="1.3" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-sleep" viewBox="0 0 24 24"><path d="M19.4 14.2A7.8 7.8 0 0 1 9.8 4.6a7.8 7.8 0 1 0 9.6 9.6z"/><path d="M14.6 4.4h4.2l-4.2 4.4h4.2"/></symbol>
+<symbol id="i-chapter" viewBox="0 0 24 24"><path d="M4.6 6.4h14.8M4.6 12h14.8M4.6 17.6h9.4"/><circle cx="18.4" cy="17.6" r="1.6" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-slide" viewBox="0 0 24 24"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.6"/><path d="M3.4 15.2h17.2"/><circle cx="8" cy="9.8" r="1.4" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3.8v4.6M15 3.8v4.6"/><path d="M6 8.4h12v2.2a6 6 0 0 1-12 0z"/><path d="M12 16.6v3.6"/></symbol>
+<symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6.4" rx="7.4" ry="2.8"/><path d="M4.6 6.4v11.2c0 1.5 3.3 2.8 7.4 2.8s7.4-1.3 7.4-2.8V6.4"/><path d="M4.6 12c0 1.5 3.3 2.8 7.4 2.8s7.4-1.3 7.4-2.8"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 11v5.4"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M5.9 5.9l1.6 1.6M16.5 16.5l1.6 1.6M5.9 18.1l1.6-1.6M16.5 7.5l1.6-1.6"/></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.4 3.6 5.8 13.4h5.4l-.6 7 7.6-9.8h-5.4z"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.4 18.4a4.2 4.2 0 0 1-.4-8.4 5.4 5.4 0 0 1 10.4-1.2 4.8 4.8 0 0 1-.4 9.6z"/></symbol>
+<symbol id="i-filter" viewBox="0 0 24 24"><path d="M4.4 5.6h15.2l-5.8 6.8v6l-3.6 1.8v-7.8z"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a3.8 3.8 0 0 0 5.4 0l3-3a3.8 3.8 0 0 0-5.4-5.4l-1.2 1.2"/><path d="M13.8 10.2a3.8 3.8 0 0 0-5.4 0l-3 3a3.8 3.8 0 0 0 5.4 5.4l1.2-1.2"/></symbol>
+</defs></svg>
+
+<div class="board" id="board">
+  <header class="board-head">
+    <div class="bh-copy">
+      <div class="bh-eyebrow">MYTRANSCRIPT · GLASS RECORD · 2026-12-05</div>
+      <h1>玻璃唱片 · 主题原型</h1>
+      <p>逐帧复刻用户给的那段 iOS 26 Apple Music 录屏：整屏封面墙（4 栏、允许 2 栏宽大格）、封面主色铺底的专辑页、
+         逐级淡出并虚化的歌词视图、三段式浮动玻璃底栏。信息架构换成 MyTranscript 的四个一级入口，
+         交互与文案按播客场景改写，视觉按原片 1:1。</p>
+    </div>
+    <div class="bh-tools">
+      <div class="seg" id="deviceSeg">
+        <button data-device="phone" class="on">390×844</button>
+        <button data-device="small">360×640</button>
+      </div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="dark" class="on">深色</button>
+        <button data-theme="light">浅色</button>
+      </div>
+      <button class="btn soft sm" id="jumpGallery">全部屏幕 ↓</button>
+    </div>
+  </header>
+
+  <div class="stage" id="stage">
+    <div class="phone-wrap">
+      <div class="phone" id="phone"></div>
+      <div class="stage-hint" id="stageHint"></div>
+    </div>
+    <aside class="stage-notes">
+      <div class="sn-k">从片子逐帧抄下来的六件事</div>
+      <ol>
+        <li><b>整屏封面墙</b>：4 栏、缝 8pt、圆角 9pt，行高固定、允许 2 栏宽的大格，拼贴感来自宽窄交错。</li>
+        <li><b>玻璃只在两处</b>：顶部标题 + 通栏分段条，底部三段式胶囊。别处不再加玻璃卡。</li>
+        <li><b>底栏</b>：左圆钮 + 中间迷你播放器（小封面 / 标题 / 艺人 / 播放 / 下一集）+ 右圆钮。</li>
+        <li><b>专辑页</b>：封面主色铺满并向下渐深，标题直接压在色上；曲目行没有分隔线，靠留白分。</li>
+        <li><b>歌词</b>：当前句 100%，往后 .5 / .32 / .2 / .13 并逐级虚化，上下两端 mask 淡出。</li>
+        <li><b>颜色纪律</b>：界面本身没有品牌色，颜色全部来自封面；非封面页是近中性黑。</li>
+      </ol>
+      <div class="sn-k">本地适应化</div>
+      <ul>
+        <li>没有专辑图 → 双主色渐变 + 封面缩写占位，大图加唱片纹。</li>
+        <li>歌词当前句下挂中文译文（播客双语能力，片子没有）。</li>
+        <li>底栏第二颗按钮是「下一集」，长音频要能跳集。</li>
+        <li>发现 / 我的 / 设置 片子里没有，按同一套材质补。</li>
+      </ul>
+    </aside>
+  </div>
+
+  <section class="gallery" id="gallery">
+    <div class="gallery-head">
+      <h2>全部屏幕</h2>
+      <p>每帧都由同一套 renderPhone(state) 渲染，点一下可载入左侧原型。</p>
+    </div>
+    <div class="frames" id="frames"></div>
+  </section>
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

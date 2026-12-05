@@ -24,6 +24,7 @@ ORDER = [
     "surveillance",
     "folia-poster",
     "celadon",
+    "glass-record",
 ]
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")

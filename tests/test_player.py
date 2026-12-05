@@ -1857,7 +1857,7 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertIn("INTENSIVE_COLLAPSE_KEY", integration)
         self.assertIn("body.intensive-collapsed #intensiveBar{display:none}", css)
         self.assertIn("collapsed ? '0px' : bar.offsetHeight", integration)
-        self.assertIn("setRailOpen(name, wide &&", integration)
+        self.assertIn("const byDefault = wide || (mobileWide && name === 'series');", integration)
         self.assertIn("window.innerWidth <= 860", integration)
         self.assertIn("function readerWidth()", self.view)
         self.assertIn("Math.min(1100, adaptive)", self.view)

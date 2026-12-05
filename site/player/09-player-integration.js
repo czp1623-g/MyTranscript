@@ -193,11 +193,14 @@ function bindLedgerUI() {
   bindDockPill();
   try { setNavCollapsed(localStorage.getItem('myt-nav-collapsed') === '1', false); } catch (e) { setNavCollapsed(false, false); }
   const wide = window.innerWidth >= 1200;
+  // 平板（手机 UI ≥840dp）默认展开剧集栏：正文与剧集栏并排才是「阅读页双栏」，
+  // 笔记栏留给用户自己开（1024dp 上三栏会把正文挤成一条）。
+  const mobileWide = document.documentElement.dataset.ui === 'mobile' && window.innerWidth >= 840;
   ['series', 'notes'].forEach(name => {
     let saved = null;
     try { saved = localStorage.getItem('myt-rail-' + name); } catch (e) {}
-    
-    setRailOpen(name, wide && (saved === null ? true : saved === '1'), false);
+    const byDefault = wide || (mobileWide && name === 'series');
+    setRailOpen(name, saved === null ? byDefault : saved === '1', false);
   });
   let wasNarrow = window.innerWidth <= 860;
   window.addEventListener('resize', () => {

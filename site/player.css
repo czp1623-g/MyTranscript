@@ -4318,3 +4318,6 @@ html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within){tra
 .list-in{animation:listIn var(--motion-normal) var(--motion-ease-enter) both;animation-delay:var(--in-delay,0ms)}
 @keyframes listIn{from{opacity:0;scale:.985}to{opacity:1;scale:1}}
 @media (prefers-reduced-motion:reduce){.list-in{animation:none}}
+
+/* 手机壳专用节点：桌面不渲染；手机样式表（player-mobile.css 第 14 节）接手 */
+.mt-home-head { display: none; }

@@ -18,6 +18,7 @@ const asrModelName = lazyFn('05-transport-transcript-nav', 'asrModelName');
 const syncBookmarkBtn = lazyFn('09-player-integration', 'syncBookmarkBtn');
 const syncMini = lazyFn('09-player-integration', 'syncMini');
 const setRailOpen = lazyFn('09-player-integration', 'setRailOpen');
+const syncMobileShell = lazyFn('21-mobile-shell', 'syncMobileShell');
 const syncMiniCaption = lazyFn('09-player-integration', 'syncMiniCaption');
 const syncReaderTop = lazyFn('09-player-integration', 'syncReaderTop');
 const closeThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
@@ -137,6 +138,7 @@ function applyRouteNow(route) {
   });
   const crumb = $('crumbName');
   if (crumb) crumb.textContent = PAGE_NAMES[route.page] || '首页';
+  syncMobileShell(route.page);
   updateDocumentTitle();
   closeThemePop();
   if (isPlayer) { destroyV2Page(); openPlayerRoute(route); return; }
@@ -312,6 +314,7 @@ function renderPage(page, route) {
   }
   else if (page === 'notes') renderNotes();
   else if (page === 'listening') renderListening();
+  else if (page === 'me') { /* 我的：静态骨架 + 21-mobile-shell 填计数 */ }
   else if (page === 'settings') renderSettings();
   else if (page === 'plugin') renderPluginPage(route.args[0] || '', route.args[1] || '');
   enhanceClickableRows();
@@ -2820,7 +2823,7 @@ function renderHomeContinue() {
       '<button class="btn ghost" data-route="local">检查本地文件</button>');
     $('continueHint').textContent = staleCount + ' 条记录已失效';
   } else {
-    $('homeContinue').innerHTML = emptyLine('还没有收听记录。', '<button class="btn primary" data-route="discover">去发现节目</button>');
+    $('homeContinue').innerHTML = emptyLine('还没有收听记录；订阅后新单集会出现在这里。');
     $('continueHint').textContent = '';
   }
   return { entries, staleCount };
@@ -2886,17 +2889,17 @@ function renderHomeOnboard(subs, entries) {
     return;
   }
   const route = !subs.length ? 'discover' : (!entries.length ? 'discover' : 'listening');
-  const action = route === 'discover' ? '去发现节目' : '回去继续听';
   host.hidden = false;
+  // 三步本身就是入口：未完成的新用户点哪一步都先去把内容补上，
+  // 不再额外占一行放「跳过 / 去发现节目」两个等价按钮（首屏能省一张卡的高度）。
   host.innerHTML =
     '<header><strong>三步开始用 MyTranscript</strong><span>' + finished + ' / ' + steps.length + ' 完成</span></header>' +
     '<div class="onb-steps">' + steps.map((step, index) =>
-      '<div class="onb-step' + (step.ok ? ' done' : '') + '"><b>' + (step.ok ? '✓' : index + 1) + '</b><span>' + esc(step.text) + '</span></div>'
+      '<button type="button" class="onb-step' + (step.ok ? ' done' : '') + '" data-route="' + route + '">' +
+        '<b>' + (step.ok ? '✓' : index + 1) + '</b><span>' + esc(step.text) + '</span></button>'
     ).join('') + '</div>' +
-    '<footer><small>不用配置也能离线听；AI 功能之后在设置里再开。</small><div style="display:flex;gap:8px">' +
-      '<button class="btn ghost small" type="button" data-onboard-skip>跳过引导</button>' +
-      '<button class="btn primary small" type="button" data-route="' + route + '">' + esc(action) + '</button>' +
-    '</div></footer>';
+    '<footer><small>不用配置也能离线听；AI 功能之后在设置里再开。</small>' +
+      '<button class="btn ghost small" type="button" data-onboard-skip>不再提示</button></footer>';
 }
 
 
@@ -3177,11 +3180,22 @@ function scheduleImportSync() {
 // 收到就立刻重扫，不用等用户退出再进本页。
 try {
   const bridge = tauriHost();
-  if (document.documentElement.dataset.platform === 'android' && bridge && bridge.event) {
+  if (bridge && bridge.event) {
     bridge.event.listen('local-import', () => {
       importSyncAt = 0;
       scheduleImportSync();
     });
+    // `data-platform` 由启动流程后写，模块求值时可能还是空的，判断要延到 load 之后。
+    // 冷启动直接从「分享音频」进来时，Kotlin 的 local-import 事件早于这里的监听，
+    // 而扫盘原来只挂在「本地」页渲染里——用户分享完停在首页会以为什么都没发生。
+    // 载入后补几次静默重扫（拷 5MB 文件可能比 WebView 就绪更晚），有新文件就走
+    // mergeLocalFiles 的「已自动导入 N 个音频文件」提示。
+    const bootSync = () => {
+      if (document.documentElement.dataset.platform !== 'android') return;
+      [1200, 4000, 8000].forEach(ms => setTimeout(scheduleImportSync, ms));
+    };
+    if (document.readyState === 'complete') bootSync();
+    else window.addEventListener('load', bootSync, { once: true });
   }
 } catch (e) {}
 function mergeLocalFiles(files) {  if (!Array.isArray(files) || !files.length) return 0;

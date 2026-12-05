@@ -10,7 +10,7 @@ PARTS = ROOT / "src" / "player-js"
 SHARD = PARTS / "19-motion-physics.js"
 
 PROBE = r"""
-import { springStep, createSpring, fingerVelocity, dragClosesSheet, motionSpringStop, motionTranslateSpring, motionFlipEnter, parseDurationMs, SPRING } from __MODULE__;
+import { springStep, createSpring, fingerVelocity, dragClosesSheet, detentAfter, motionSpringStop, motionTranslateSpring, motionFlipEnter, parseDurationMs, SPRING } from __MODULE__;
 
 const fail = msg => { console.error('FAIL: ' + msg); process.exit(1); };
 
@@ -85,6 +85,23 @@ for (const [input, want, label] of cases) {
   if (got !== want) fail(label + '：期望 ' + want + '，实际 ' + got);
 }
 
+// 6) 三段式档位：全开 0 / 半开 340 / peek 620
+const H = [0, 340, 620];
+{
+  const near = detentAfter({ detent: 0, dy: 300, velocity: 0.05, heights: H });
+  if (near.detent !== 1 || near.close) fail('拖到半开附近应停在半开：' + JSON.stringify(near));
+  const up = detentAfter({ detent: 1, dy: -330, velocity: 0.05, heights: H });
+  if (up.detent !== 0 || up.close) fail('往上拖足够应回全开：' + JSON.stringify(up));
+  const flick = detentAfter({ detent: 0, dy: 180, velocity: 0.32, heights: H });
+  if (flick.detent !== 1) fail('往下轻甩应跨一档：' + JSON.stringify(flick));
+  const full = detentAfter({ detent: 1, dy: -100, velocity: -0.3, heights: H });
+  if (full.detent !== 0) fail('往上甩应升一档：' + JSON.stringify(full));
+  const shut = detentAfter({ detent: 2, dy: 220, velocity: 0.05, heights: H });
+  if (!shut.close) fail('在 peek 档再往下拖应关闭：' + JSON.stringify(shut));
+  const stay = detentAfter({ detent: 1, dy: 12, velocity: 0.02, heights: H });
+  if (stay.detent !== 1 || stay.close) fail('小位移应留在原档：' + JSON.stringify(stay));
+}
+
 // 6) DOM 适配：位移落在独立 translate 上，收尾把属性清干净
 const el = { style: {} };
 const domFrames = [];
@@ -147,7 +164,7 @@ class MotionPhysicsOwnershipTests(unittest.TestCase):
 
     def test_nav_consumes_the_kernel(self):
         self.assertIn("from './19-motion-physics.js'", self.nav)
-        for name in ("dragClosesSheet", "fingerVelocity", "motionSpringStop", "motionTranslateSpring"):
+        for name in ("detentAfter", "fingerVelocity", "motionSpringStop", "motionTranslateSpring"):
             self.assertIn(name, self.nav, f"17 应通过 {name} 处理 sheet 拖拽")
 
     def test_spring_math_has_one_owner(self):
@@ -211,3 +228,5 @@ class MotionPhysicsBehaviourTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+

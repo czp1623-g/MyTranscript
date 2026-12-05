@@ -131,6 +131,44 @@ export function dragClosesSheet(options = {}) {
   return velocity > 0 && velocity >= velocityLimit;
 }
 
+/* ---------- 三段式 Sheet 的档位判定 ---------- */
+
+// 面板停在三档，用「相对全开的向下偏移」描述：0 = 全开，往上是半开、再往上是只露标题的 peek 档。
+// 返回 { detent, close }。只按距离算不够：慢慢拖到一半该停在半开，轻轻一甩要跨一档、
+// 甩得更快直接关。纯函数，不碰 DOM，node 里可单测。
+export function detentAfter(options = {}) {
+  const detent = Number(options.detent) || 0;
+  const dy = Number(options.dy) || 0;          // 正 = 往下拖
+  const velocity = Number(options.velocity) || 0;
+  const heights = options.heights || [];       // 各档相对全开的向下偏移，升序：[0, half, peek]
+  const step = Number(options.step) || 0.25;   // 甩动跨档阈值（px/ms）
+  const flick = Number(options.flick) || 0.4;  // 一甩到底（关闭）阈值
+  if (!heights.length) return { detent, close: dy > 0, velocity };
+  const lowest = heights[heights.length - 1];
+  const total = dy + (heights[detent] || 0);
+  // 关不关仍由 dragClosesSheet 一条规则判（甩得够快、或拖过最低档足够深），
+  // 只是这里的距离从「最低档」起算，而不是从全开起算。
+  if (total >= lowest && dragClosesSheet({
+    distance: total - lowest,
+    velocity,
+    distanceLimit: Math.max(36, Math.round(lowest * 0.28)),
+    velocityLimit: flick,
+  })) {
+    return { detent, close: true, velocity };
+  }
+  if (Math.abs(velocity) > step) {
+    const dir = velocity > 0 ? 1 : -1;
+    return { detent: Math.max(0, Math.min(heights.length - 1, detent + dir)), close: false, velocity };
+  }
+  let nearest = 0;
+  let best = Infinity;
+  heights.forEach((h, i) => {
+    const d = Math.abs(total - h);
+    if (d < best) { best = d; nearest = i; }
+  });
+  return { detent: nearest, close: false, velocity };
+}
+
 /* ---------- DOM 适配 ---------- */
 
 const SPRING_KEY = '__motionSpring';
@@ -243,7 +281,7 @@ export function motionFlipEnter(container, selector, mutate, options = {}) {
 }
 
 registerLayer('19-motion-physics', {
-  SPRING, springStep, createSpring, fingerVelocity, dragClosesSheet,
+  SPRING, springStep, createSpring, fingerVelocity, dragClosesSheet, detentAfter,
   motionTranslateSpring, motionSpringStop, motionFlipEnter,
   parseDurationMs, cssDurationMs,
 });

@@ -23,12 +23,14 @@ import './19-motion-physics.js';
 import './20-radio.js';
 import { initMobileGestures } from './16-mobile-gestures.js';
 import { initMobileNav } from './17-mobile-nav.js';
+import { initMobileShell } from './21-mobile-shell.js';
 
 import { initPlayer } from './04-local-audio-plugin-host.js';
 import { initXai } from './10-desktop-bridge-tail.js';
 import { initRadio } from './20-radio.js';
 
 initMobileGestures();
+initMobileShell();
 initMobileNav();
 initPlayer();
 initRadio();

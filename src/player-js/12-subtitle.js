@@ -11,6 +11,8 @@ function scrollIntoBox(el, mode) {
   const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
   let top = null;
   if (mode === 'center') top = box.scrollTop + (er.top - br.top) - (box.clientHeight - er.height)/2;
+  // mobile：当前句贴在内容区 35% 高度，视线不用上下追；桌面仍用居中/贴边，不受影响。
+  else if (mode === 'anchor') top = box.scrollTop + (er.top - br.top) - box.clientHeight * 0.35;
   else if (er.top < br.top + 80) top = box.scrollTop + (er.top - br.top) - 80;
   else if (er.bottom > br.bottom - 80) top = box.scrollTop + (er.bottom - br.bottom) + 80;
   if (top === null) return;
@@ -21,6 +23,10 @@ function scrollIntoBox(el, mode) {
   box.scrollTo({ top: target, behavior: reduceMotion || document.hidden || far ? 'auto' : 'smooth' });
 }
 
+function followMode() {
+  return document.documentElement.dataset.ui === 'mobile' ? 'anchor' : (state.scroll === 'center' ? 'center' : 'edge');
+}
+
 function canFollow(force) {
   return state.scroll !== 'off'
     && (force || Date.now() >= state.userScrollUntil)
@@ -29,9 +35,16 @@ function canFollow(force) {
 
 function scrollCue(el, force) {
   if (!canFollow(force)) return;
+  const mode = followMode();
+  if (mode === 'anchor') {
+    const r = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    const band = box.clientHeight;
+    if (force || r.top < br.top + band * 0.24 || r.top > br.top + band * 0.46) scrollIntoBox(el, 'anchor');
+    return;
+  }
   const r = el.getBoundingClientRect(), br = box.getBoundingClientRect();
   const edge = r.top < br.top + 90 || r.bottom > br.bottom - 90;
-  if (force || state.scroll === 'center' || edge) scrollIntoBox(el, state.scroll === 'center' ? 'center' : 'edge');
+  if (force || state.scroll === 'center' || edge) scrollIntoBox(el, mode);
 }
 
 function scrollWord(el) {
@@ -53,6 +66,12 @@ function scrollWord(el) {
 function liveFollow(el) {
   if (!el || state.scroll === 'off') return;
   if (Date.now() < state.userScrollUntil || audio.paused) return;
+  const mode = followMode();
+  if (mode === 'anchor') {
+    const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
+    if (er.top < br.top + box.clientHeight * 0.24 || er.top > br.top + box.clientHeight * 0.46) scrollIntoBox(el, 'anchor');
+    return;
+  }
   const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
   if (state.scroll === 'center') {
     const off = (er.top + er.height / 2) - (br.top + box.clientHeight / 2);

@@ -115,10 +115,12 @@ src/player-js/               播放器 ES module 源码（入口 player.js 显�
   04-local-audio-plugin-host.js     本地预转写、精听、插件宿主（能力图/生命周期）；`api.subtitles` 暴露 liveEngine / registerLive / captions
   05-transport-transcript-nav.js    transport、进度/音量、文字稿交互、章节、点词、播放列表、离线下载、模型管理
   06-catalog-feeds-search.js        目录与本地状态、feed 缓存、OPML、封面、在线搜索
-  07-routes-pages.js                路由、页面片段、首页/库/发现/搜索/节目/收件箱/设置
+  07-routes-pages.js                路由、页面片段、首页/库/发现/搜索/节目/收件箱/设置/我的（me）
   08-study-ai.js                    学英语薄包装 + 设置页辅助（window.__xai 挂接）
   09-player-integration.js          播放器与页面集成入口
   10-desktop-bridge-tail.js         桌面壳桥（MediaSession/托盘/迷你窗）；XAI 入口收成 `initXai()`，由 player.js 启动
+  21-mobile-shell.js                手机壳（2026-12）：一级/二级顶栏、首页大标题、我的页计数、返回键；
+                                    桌面完全不参与（`html[data-ui="mobile"]` + `data-mt-layout`）
 ```
 
 改分片后必须重建成品，否则站点加载的还是旧脚本（`player.html` 用 `<script type="module">` 加载）：
@@ -4450,3 +4452,312 @@ smooth），窗口一 resize 重铺就再犯一次。另外 `rotateWallRows` 内
 实测（1180×880，max=2508）：连滚 26 格下行，`scrollTop` 在 1376/1175/1783/1594/1405 之间来回、
 首卡记号 99% Invisible → The Psychology → The Aspi… → Office L…；26 格上行原路回到 99% Invisible。
 `check_ui --launch --diff` 43 通过 / 0 失败。
+
+## 2026-12-05 · 跨端收敛：安卓视频旁路 + 系统媒体会话
+
+两条「安卓缺、桌面有」的功能补齐，能力表里 Android 的 false 从 7 项降到 5 项。
+
+**视频旁路转写（`videoAsr`）开给安卓**：`platform.rs` 改成
+`cfg!(any(windows, android))`，`tests/platform-caps.test.mjs` 的安卓夹具同步。
+链路和桌面同一份 `video_asr.rs`（流式 `Asr` + symphonia 解码），本地实测
+（MuMu Android 15 / x86_64）：`asr_prepare en-mini` → `video_asr_start
+http://127.0.0.1:8099/speech.wav` → `stage=done`，`audioSec=16.97`、76 个词级 token，
+文本能读出 TTS 原句（`THE PIPE LINE DOWN LOADS THE AUDIO DECOTES IT AND FEEDS THE
+STREAMING RECOGNIZER…`）。源是带 Range 的本机 HTTP 服务（`adb reverse tcp:8099`）。
+
+**媒体会话 / 通知栏 / 锁屏控制**：新增 `android-overlay/kotlin/MediaBridge.kt` 与
+`MediaActionReceiver.kt`，由 `patch_android.py` 幂等打进 `gen/android`（含 Proguard keep
+与 `<receiver>` 清单项）。Rust 新增命令 `media_session_update(json_text)`，安卓分支通过
+Activity 的 ClassLoader 取 `MediaBridge` 并调 `update`；桌面分支是空操作。
+前端在 `10-desktop-bridge-tail.js` 里每 600ms 推一次状态（标题/播放态变化立即推，
+纯位置 3 秒一次），系统按键（MediaSession callback / 通知栏三颗按钮 / 耳机键）统一回灌到
+`window.__mtMediaCmd(cmd,arg)`，和桌面 `myt://media` 走同一组动作。
+
+实测（MuMu Android 15）：本地音频播放后
+`dumpsys media_session` 出现 `MyTranscript … state=PLAYING(3)`、metadata
+`speech, 本地文件, MyTranscript`；`dumpsys notification` 出现 id 4102、
+`channel=myt-playback`、`category=transport`、`actions=3`。`KEYCODE_MEDIA_PAUSE` →
+`paused=true` 且 PlaybackState=PAUSED，`KEYCODE_MEDIA_PLAY` → 恢复播放。
+`POST_NOTIFICATIONS` 在 Android 13+ 用运行时授权，首次播放时问一次；清单里原本已声明。
+
+**踩坑（release 才炸）**：`patch_android.py` 原来只在「没有 `# myt:android-bridge` 标记」
+时写 keep 块。新增 `MediaBridge` 后旧块还在，新规则永远不落盘，R8 把 `update` 改名，
+启动即 `NoSuchMethodError: no static method MediaBridge.update`（debug 包不复现，因为
+debug 不跑 R8）。现在改为按标记到块尾整段替换，并把差异纳入 `patch_android.py --check`。
+release 包复测：`dumpsys media_session` PLAYING/PAUSED 正常，通知 id 4102、`actions=3`。
+
+**仍然不收敛的（平台本质，不是欠账）**：
+
+- `systemAudioCapture`：Android 的 `AudioPlaybackCapture` 抓不到本应用自己播的声音，
+  桌面 WASAPI loopback 没有这个限制；安卓电台字幕已用 `radio_caption.rs` 流内解码替代。
+- `floatingCaptions`：安卓没有独立悬浮字幕窗，实时字幕在页面内（live row）与电台字幕条
+  （`#radioCaption`）里出；要做系统级悬浮窗得申请 `SYSTEM_ALERT_WINDOW` 并维护独立 View。
+- `miniWindow` / `tray`：移动端没有托盘与迷你窗语义。
+- `localFiles`：分区存储下不能扫任意目录，安卓走 SAF 选择器把文件拷进
+  `files/Import` 再 `local_scan`（这就是 `local_import_dir` 那条路）。
+
+`mediaKeys` 在安卓仍报 false（没有硬件媒体键这一说），但通知栏/锁屏/耳机键的控制已经
+由上面的 MediaSession 覆盖。
+
+## 2026-12-05 · 跨端收敛（续）：安卓系统级悬浮字幕 `overlayCaptions`
+
+桌面有独立字幕窗口（`floatingCaptions`），安卓没有多窗口，于是新开一条能力键
+`overlayCaptions`（第 15 个键）：`platform.rs` 的 `CAP_KEYS` 扩到 `[&str; 15]`，
+`caps_value()` 报 `cfg!(target_os = "android")`；`18-platform.js` 的 `BOOL_KEYS`/`BASE`
+同步；`tests/platform-caps.test.mjs` 夹具断言安卓 true、`floatingCaptions` 仍 false。
+
+**实现**：`android-overlay/kotlin/CaptionOverlay.kt` 用 `WindowManager` +
+`TYPE_APPLICATION_OVERLAY`（<26 回 `TYPE_PHONE`）、`FLAG_NOT_FOCUSABLE|NOT_TOUCHABLE|
+LAYOUT_IN_SCREEN`，贴在底部导航上方（`y=150dp`，宽 92% 屏宽），圆角 14dp、底色
+`0xF20B0F17`、描边 `0x33FFFFFF`，英文 15sp / 中文 13sp 各最多 3 行。Rust 新增
+`overlay_caption_update(json_text)`、`overlay_caption_permission(request)`（`Settings.
+canDrawOverlays`，未授权时跳系统设置），经 `android_bridge::app_class()` 取类；`MainActivity
+.onCreate` 调 `CaptionOverlay.attach(this)`。`patch_android.py` 的 `KOTLIN_FILES`/keep 块/
+`PERMISSIONS` 同步加 `CaptionOverlay.kt`、keep 类与 `SYSTEM_ALERT_WINDOW`。
+
+**前端**：`10-desktop-bridge-tail.js` 的 `pushOverlayCaption()` 只在
+`cap('overlayCaptions')` 为真时跑；实时识别开着就把最后一行字幕 + `zhText` 推过去，
+关掉识别推一次 `{show:false}`；首次推送顺带请求一次悬浮窗权限。与媒体会话共用 600ms
+节拍。
+
+**两个实测坑（都已修）**：
+
+1. **实时行没有 `.t`**：`LIVE.rows` 的 word 是 `{el,s,e}`，文字只在 DOM span 的
+   `textContent` 里。第一版 `map(w => w.t).join(' ')` 推上去的是纯空格串（`en=23` 但全空白），
+   悬浮层看着「什么都不显示」。现在 `w.t ?? w.el.textContent` 兜底并折叠空白。
+2. **叠加层不刷新**：只 `setText` 不重新下发 `WindowManager.LayoutParams` 时，窗口停在
+   上一帧（实测 webview 宿主下 en 长度在变、画面不动）。现在每次文本变化都
+   `updateViewLayout(card, params)` + `invalidate()`；同时去掉 `elevation`（阴影在
+   overlay 上会吞掉背景绘制），窗口 `alpha=1f` 显式声明。
+
+**验收（MuMu Android 15 / x86_64，debug 包带 WebView 调试口）**：
+点首页播放 → `#liveBtn` 开启实时识别，logcat 看到 `apply text=162`，页面内与回到桌面后
+均可见三行实时英文（`after say that you recognize israel as the jewish democratic state…`），
+点 `liveStopBtn` 后 `hide()` 且桌面截图无残留。release 包启动、`dumpsys media_session`
+PLAYING、dex 里 `CaptionOverlay` 符号保留（keep 生效）。截图：`D:\tmp\p8.png`（应用内）、
+`D:\tmp\p9.png`（桌面可见）、`D:\tmp\p10.png`（停止后消失）。
+
+**能力表现状**：Android 15 项中 true 9 项（`nativeAsr / localTranscribe / clipTranscribe /
+videoAsr / overlayCaptions / media / offline / assetProtocol / llm`），false 6 项
+（`systemAudioCapture / floatingCaptions / miniWindow / tray / mediaKeys / localFiles`）。
+`floatingCaptions` 在安卓继续为 false，语义由 `overlayCaptions` 承担。
+
+## 2026-12-05 · 跨端收敛（三）：分享接收 / 平板布局 / 外接键盘
+
+三件"安卓缺但 Windows 有"的事一次补齐，只在前端 + Kotlin，不新增页面。
+
+**1）系统分享接收（能力键 `shareTarget`，第 16 个）**
+
+- Kotlin：新 `ShareBridge.kt`（`com.myt.transcript.desktop.ShareBridge`，`@JvmStatic push/take`，
+  `synchronized` 暂存、取一次清空）。`MainActivity.handleIntent` 先看 `ACTION_SEND`：取
+  `EXTRA_TEXT`（回落 `EXTRA_SUBJECT`），含 `http` 就 `ShareBridge.push` 并 return；`ACTION_VIEW`
+  的 http(s) 也进桥；`content://` 音频仍走原来的 `ImportBridge`。
+- 清单：`patch_android.py` 在 `<!-- myt:android-share -->` 下幂等注入
+  `ACTION_SEND` + `text/plain` 的 filter；**不注册 http(s) 的 VIEW**，避免抢浏览器。
+- Rust：`android_bridge::share_take()`（取类 → `call_static_method("take")` → `JString`）+
+  `lib.rs` 的 `#[tauri::command] fn share_take()`，非安卓恒 `Ok(None)`。
+- 能力表：`CAP_KEYS` 16 键，`shareTarget = cfg!(target_os="android")`；`18-platform.js`
+  的 `BOOL_KEYS`/`BASE` 与 `tests/platform-caps.test.mjs` 同步。
+- 前端：`pullSharedTarget()`（`cap('shareTarget')` 门控、防重入，800ms 首拉 + 3s 轮询 +
+  `visibilitychange`）→ `handleSharedTarget(raw)`：正则抽首个链接 → `normalizeFeedUrl` →
+  命中内置 feed 或路径像 feed（`.xml/.rss/.atom`、`/feed|/rss`）就 `addFeedFromUrl`，
+  否则填进「添加播客」对话框让用户确认。
+- **要认原始 feed 地址，`site/shows.json` 每条新增 `origin`**（发布方原始 feed_url，
+  来自 `feeds.json`）。`findBuiltinByFeed()` 现在同时比 `feed`（站点镜像）和 `origin`；
+  否则从别的 App 分享 `https://rss.amperwave.net/...` 会被当成"站外"重复订阅（实测：
+  站外 129 集、无文字稿；认成内置后 124 集双语词级）。
+- 冷启动竞态：`app.builtinShows` 是异步拉 `shows.json` 的，首帧为空。`decide(attempt)`
+  每 200ms 重试、最多 2s 再下结论。实测冷启动分享内置 feed → 直接进节目页 +
+  「已订阅 How We Made Your Mother」。截图 `D:\tmp\share4.png`。
+
+**2）平板 / 分屏布局（纯 CSS）**
+
+`site/player-mobile.css` 末尾第 11 段 `@media (min-width: 840px)`：底栏改左轨
+（`.mobile-bottom` 竖排 84px、`--nav-rail`）、`body:not(.player-open) .app` 让出左轨、
+迷你条/停靠面板/顶栏跟着内缩、内容上限 1040px 居中、`.pod-grid` 4 列、设置页芯片 4 列、
+「更多」侧栏从左轨起 400px。手机竖屏（<840px）零改动。预览：
+`D:\tmp\tab-home.png`（1024×1366）、`tab-lib.png`（1280×800）、`tab-set.png`、
+`ph-home.png`（375×834 回归）。**未做**：设置页左菜单 + 右面板、阅读页双栏。
+
+**3）外接键盘映射**
+
+全局快捷键本来就在 `05` 的 `document.addEventListener('keydown')`。这次补三处：
+
+- **`e.code` 在安卓上经常是空串**：`adb shell input keyevent` 合成的按键（以及不少外接
+  键盘/远程输入）只有 `e.key` / `keyCode`，`e.code === ''`。实测 `ArrowRight` 事件到达
+  页面但 `defaultPrevented=false`。现在统一 `const navCode = e.code || (e.key === ' ' ?
+  'Space' : e.key)`，range/跳转分支全用它；`17-mobile-nav.js` 的首按提示也加了 `key`
+  兜底。
+- **焦点停在按钮上会被"保护"掉**：原逻辑遇到 `button/a` 直接 return（怕空格去按按钮）。
+  现在媒体控件区（`.dock/.docksheet/.mini-player/.player/.playbar`）与整个安卓端放行，
+  先 `blur()` 再执行；桌面保持浏览器默认。
+- Esc 链尾：面板都关完后调 `window.__mtAndroidBack()`，等同系统返回（桌面无此函数，
+  行为不变）。首次按键弹一次
+  「⌨ 空格 播放/暂停 · ←→ −15/+30s · ↑↓ 逐句 · M 静音 · / 搜本集」，
+  `sessionStorage['myt-key-hint']` 记忆。
+- 实测（MuMu，`dumpsys media_session` + 页面 `audio.currentTime`）：Space 暂停/继续、
+  ArrowRight +30s、ArrowLeft −15s、M 静音、Esc 从播客页回 `#/home`、首按提示出现
+  （`D:\tmp\kb4.png`）。
+
+**门禁**：`check_layers.py` / `check_arch.py`（16 键两端一致）/ `platform-caps.test.mjs` /
+`check_theme_specificity.mjs` / `test_player.py`（110 tests OK）/ `cargo test --lib` 全绿。
+
+### 2026-12-05 · 平板双栏（设置 / 阅读）与分享分支收口
+
+**设置页**：`#page-settings` 在 ≥840dp 变成 `216px + 1fr` 两栏——手机那排
+`.settings-anchors` 芯片竖成左侧菜单（sticky，贴在顶栏下），右栏只显示激活面板；
+`.settings-gtitle`（手机上给每组加的分组标题）隐藏，避免和左菜单重复。
+
+**阅读页**：`body.player-open` 下把 `.reader-series` / `.reader-notes` 从底部抽屉
+改成固定左右栏（300 / 320dp，`top: safe-t + 76px`），正文区 `.reader` 随开合让位，
+`#transcript` 行宽上限 760px 居中；`#readerTop` 不换行、节目名右对齐省略；
+`.dock` 让出侧栏宽度（left 310 / right 330），不再压在侧栏下面。
+手机 UI ≥840dp 时默认展开剧集栏（`09` 的 `bindLedgerUI`：`mobileWide && name === 'series'`），
+笔记栏仍由用户手动开——1024dp 三栏会把正文挤成一条。
+顺手修 `.shell-main`：桌面 `main{margin:0 auto}` 在手机壳里把它变成 fit-content
+（1024 上只有 757px），平板要 `margin-left/right: 0` 撑满再让 `.page` 自己居中。
+
+**分享分支**（上一轮遗留的两个走查项）：
+
+1. **无链接文本**：`MainActivity` 原来只在文本含 `http` 时推进 `ShareBridge`，纯文字被静默吞掉。
+   现在 `ACTION_SEND` 且没有 `EXTRA_STREAM` 时一律推给前端，前端提示
+   「收到分享内容，但里面没有链接。」（实测冷启动 4 秒内可见）。
+2. **content:// 音频**：实测直接 `openInputStream` 报
+   `SecurityException: has no access to content://media/external/audio/media/...`——应用没读媒体权限。
+   `patch_android.py` 补 `READ_MEDIA_AUDIO / READ_MEDIA_VIDEO / READ_EXTERNAL_STORAGE`；
+   `MainActivity` 先按 MIME 判权限，没授权就 `RequestPermission` 并把 uri 挂在
+   `pendingImport`，回调授予后补拷。授权后实测 `import -> .../Import/clip3m.wav (5760142 bytes)`。
+3. **冷启动扫描空档**：`local-import` 事件比 WebView 里的监听早，而扫盘原来只挂在
+   「本地」页渲染里，分享完停在首页像什么都没发生。`07` 在注册监听后 `1200ms` 补一次
+   `scheduleImportSync()`，新文件走 `mergeLocalFiles` 的「已自动导入 N 个音频文件」提示。
+
+验收截图：`D:\tmp\tab-set5.png`（设置两栏）、`D:\tmp\tab-reader2.png`（阅读双栏）、
+`D:\tmp\ph-reader.png`（375dp 回归）、`D:\tmp\share-nolink2.png`、`D:\tmp\share-perm.png`、
+`D:\tmp\share-import2.png`。
+
+### 2026-12-05 · 主题解耦：安卓内置主题锁定，自定义主题保留
+
+**目标**：桌面保留整套内置主题（13 套 + 主题包）与自定义主题；安卓的内置主题只留随包
+那一套（`news`，手机版式按它调过），但**自定义主题（CSS/HTML）仍然可用**；两端主题互不影响。
+
+**能力表**：新增第 17 个布尔键 `themeSwitch`——Rust `platform.rs`
+`!cfg!(target_os = "android")`，`18-platform.js` 的 BASE 默认 `true`（浏览器/桌面壳都开）。
+它只表示「能不能切换内置主题」，不代表不能自定义。注意 `normalizeCaps` 改成按壳返回的
+布尔值原样落库：旧实现只接受 `true`，安卓报的 `false` 会被 BASE 的 `true` 覆盖，锁不住。
+
+**锁定实现（`13-theme.js`）**
+
+- `LOCKED_THEME = 'news'`；`themeSwitchOff()` = 能力表已水合且 `!cap('themeSwitch')`。
+- `lockedThemeAllows(id)`：放行 `news` 与用户自建主题（`ct-xxxx`）；挡住其它内置 id 和
+  随包主题包（`ct-pack-xxxx`，它们也算内置）。
+- `setTheme`：锁定端用户侧切换到不允许的主题直接 return；启动/恢复时强制 `news`。
+  自定义主题卡、编辑器「保存并应用」不受影响。
+- `applyCustomTheme` 保持正常工作，不再清 `ctStyle` / `ctMobileStyle`；自定义主题在锁定期
+  照常注入并生效。
+- `bootCustomTheme` 先 `await loadPlatformCaps()` 再决定；锁定时 `lockTheme()` 把
+  `data-theme` 钉在 `news`、写 `data-theme-locked="1"`、把陈旧的其它内置主题
+  `myt-theme` 归一（否则老用户每次冷启动会先闪一下旧主题）。如果旧配置的 `activeId`
+  指向随包主题包，会清掉它，避免 `applyCustomTheme` 把包注入回来。
+
+**入口收敛**：设置页「外观与主题」保留，芯片条保留；`site/player-mobile.css` 在
+`html[data-theme-locked="1"]` 下只隐藏 `.swatch[data-theme]:not([data-theme="news"])`
+（其它内置主题卡）、`[data-custom-builtin]`（随包主题包卡）、`#themePop`、`#themeTopBtn`、
+`#themeBtn`（明暗切换）。「更多」面板的「主题」快捷入口恢复。
+
+**数据同步**：`10-desktop-bridge-tail.js` 导出对象只在 `cap('themeSwitch')` 为真时
+写 `theme` / `customTheme`；导入时 `customTheme` 同样按能力表判断。安卓导出的 JSON
+只有订阅/进度/队列/书签/笔记/收藏/偏好，桌面导入不会改主题；反过来桌面导出的主题
+安卓也不会应用。手机上的自定义主题只存本机。
+
+**验收**：MuMu（Android 15）实测 `platform=android`、`data-theme=news`、
+`data-theme-locked=1`；设置页芯片含「外观与主题」，面板里内置主题仅「报纸」一张、
+「存为自定义主题」入口可见；点被隐藏的 `plate` 色卡仍是 `news`；在手机 CSS 里写
+`--accent:#c2185b` 点「保存并应用」后计算值生效（`#2f5fe0 → #c2185b`）、主题落到自建
+`ct-*` 且显示「已切换到… · 手机端」；点「停用」回到 `#2f5fe0`、主题回到 `news`、面板状态
+回到「未启用」；导出 JSON 的 key 不含 `theme`、`customTheme`；把 `myt-theme` 改成
+`plate` 再 reload 仍落回 `news` 且写回 `news`。桌面主题网格与切换不受影响。
+门禁：`check_layers` / `check_arch`（17 键一致）/ `platform-caps` /
+`check_theme_specificity` / 全部 Python 测试通过；`arch_baseline.json` 里
+`13-theme.js` 的 localStorage 直连为 24（锁定主题时归一陈旧值那一次写）。
+
+
+### 2026-12-05 · 安卓 UI/UX 第二轮 13 条收口
+
+清单与逐条落地见 `docs/android-ux-2026-12-05-round2.md`。这一轮**改动只在手机样式表与两个前端分片**，
+没有动 Kotlin/Rust；为真机复核重编了 debug 包，release 未出。
+
+**播放传输条（P0）**：标题 clamp 从 3 降到 2，`.pcontrols` 加 4px 间距，`−15″/+30″` 字号 11.5；
+进度条 `.track` 高度 44、用 `margin:-13px 0` 把多出来的高度吃掉（视觉仍是 3px 细线，`#seek`
+实测 52px 命中），`#dockToolsBtn` 40→44。
+
+**裸挂元素**：`.folia-locate` 只在桌面表里有 `display:none`，手机端补同一条，按钮不再在
+视口底边外可点。
+
+**首页引导**：三步从 div 改成 button（`data-route` 走全局委派），点任意一步跳到当前 route；
+删掉「跳过/去发现节目」两个等宽按钮，改成一行说明 + ghost「不再提示」，卡高约 360→172。
+「继续收听」空态去掉重复的「去发现节目」主按钮。
+
+**触控与空态**：后期覆盖块把 chip 压回 36px 的那条改回 `var(--tap)`，搜索按钮 40→44；
+`.switch` 视觉 52×32 但 `::before{inset:-6px -4px}` 已是 44 命中（复核过，不要为了探针数字改视觉）；
+搜索/本地页空态去掉 `surface-2` 底色，避免看起来像第二个输入框。
+
+**入口**：`route=settings` 时隐藏顶栏 `#settingsTopBtn`（`17` 的 `syncMoreActive`），
+设置页不再有指向自己的入口；没有把它换成主题按钮——安卓已锁定随包主题。
+
+## 手机壳 v2（2026-12-05，`21-mobile-shell.js`）
+
+按 `docs/android-redesign-2026-12-05.md` 重做手机壳的第一批（B1）。桌面一行不动：
+新节点全部只在 `html[data-ui="mobile"]` 下显示，桌面端 `.mt-home-head` 由 `player.css` 显式 `display:none`。
+
+- **壳型按页面层级切**：`data-mt-layout=primary`（home/library/radio/discover/me）时 `.topbar` 整条收起，
+  页面自己出大标题；其余页面是 `detail`，顶栏变成「返回 + 页面名 + 设置」。返回键 `#mtBack`
+  先走 `history.back()`，没有历史才 `navigate('home')`。
+- **底栏固定五项**：`home/library/radio/discover/me`，不再有「更多」，旧的 `myt-bottom-nav` 槽位配置
+  读取路径已删（键仍会被清掉）。其余目的地从「我的 → 全部功能」打开原 sheet。
+- **新增路由 `me`**：`PAGE_NAMES`、`BACK_PAGES` 都要有它；`#page-me` 放在 `home` 区域之后、
+  `shell-main` 里，不进 `shell` 区域——主题整块换 shell 也丢不掉这一页。
+- **我的页计数**：`meSubCount/meListenedCount/meQueueCount/...` 在切页时由 `paintMeCounts()` 填，
+  数据源是 `app.subs/queue/favorites/notes/inbox/bookmarks` 与 `readAllProgress()`，不引新存储。
+- **验收**：`node scripts/check_android_shell.mjs`（A1–A18，见 `docs/android-shell-baseline.md`）；
+  纯 CSS 用 `preview_mobile.mjs`，带 `--demo` 会有进度数据。
+- **顺手修的既有缺陷**：≥840dp 时 `#page-settings { display:grid }` 会把设置页顶到别的页面下面
+  （用 `.page:not(.active){display:none!important}` 兜住）；非播放页在横屏/平板会浮出
+  `#seriesRail`「当前节目」，已按 `body:not(.player-open)` 收起。
+
+### 手机壳 v2 · B2–B8（2026-12-05 收口）
+
+- **主题结构（B1.5）**：新壳节点放在 `<!--@region:*-->` 区域之外，主题整块覆盖区域也换不掉；
+  骨架引导脚本改成**区域级回落**（`regionAnchors` / `mergeChecked`），缺锚点只回落该区域并记
+  `root.dataset.skeletonDropped`。主题包 id 是 `ct-pack-<slug>`。验收 A19–A21 扫 a/b/c 变体与 6 套包。
+- **更多面板（B2）**：`bindSheetDrag` 三档（`SHEET_DETENTS = [0, .34, .62]`）+ 纯函数
+  `detentAfter()`（`19-motion-physics.js`，单测在 `tests/test_motion_physics.py`）；
+  位移写 `style.translate`（面板动画只过渡 `transform`），合成 PointerEvent 的
+  `setPointerCapture` 要 try/catch。
+- **播放页（B3）**：`coverAccent(url)` 24×24 采样取主色 → `--accent-runtime`；
+  读不到像素（跨域/透明/加载失败）回落主题 `--accent`。封面缩略由 `ensurePlayerCover()` 插进
+  `#readerTop .reader-top-left`。进度条 `#seek` 命中 48dp、轨道外观不变。
+  `window.__mtShell` 只暴露 `coverAccent/paintPlayerAccent/syncMobileShell` 给验收脚本用。
+- **阅读页（B4）**：`.cue`/`.word` 类名一个没改（词级高亮、词卡、实时跟随都挂在这上面），
+  只调容器间距；手机 `followMode()` 返回 `anchor`，当前句贴内容区 35%；未听句淡到 72%。
+- **一级页（B5）**：`.page-head` 统一大标题层级 + 副标题两行截断；动作按钮横滑不换行；
+  电台直播卡强调色描边、发现三视图改段控。
+- **列表（B6）**：行高 64dp、分隔线、按下状态、空态中置。左滑动作集未做（见 baseline「还没做」）。
+- **设置（B7）**：一级 13 行列表（名称 + 摘要 + 箭头），点进分组独占面板并出「‹ 返回设置列表」；
+  系统返回键先退设置列表。桌面把 `reader/study/models` 改落到 `plugins` 时，返回条按实际分组显示。
+- **状态（B8）**：骨架呼吸、减少动态、横屏矮屏封面 28dp；四尺寸 × 六路由横向零溢出（A31）。
+
+### 手机壳 v2 · 收尾补丁（2026-12-05）
+
+- **列表行左滑**（`16-mobile-gestures.js`）：`SWIPE_ACTIONS` 把每页已有的那枚按钮当成动作——
+  队列 `[data-remove-queue]`=移除、收藏 `[data-fav-episode]`=取消收藏、收件箱
+  `[data-inbox-remove]`=忽略、书签/下载同理。左滑过程中行 `translate` 跟手（`mt-swiping` 关过渡），
+  松手过 55% 停在 -88px 露出红块，否则 200ms 归位。左滑后 100ms 内的 click 会被吞掉，
+  避免 Chromium 合成的那一下点击顺手把单集播起来。
+- **离线条**（`21-mobile-shell.js`）：`syncNetBar()` 监听 `offline/online`，32dp + 安全区，
+  `body.mt-offline` 给 `.shell-main` 让 34dp，二级页顶栏下移同样距离。`syncNetBar(true/false)`
+  可强制指定（验收模拟断网用，`navigator.onLine` 在 headless 里改不了）。
+- **封面共享元素**：`markCoverOrigin()` 在 `pointerdown/click` 捕获阶段记住被点单集的 `.ep-art`
+  矩形，进播放页时 `playSharedCover()` 让 `#mtPlayerCover` 从那个位置 `animate()` 到顶栏缩略位
+  （420ms，`prefers-reduced-motion` 直接跳过）。深链进播放页没有源图，就不做。
+- **规格文档三行已改**（`docs/android-redesign-2026-12-05.md` §2.1/§5/§8）：
+  `#page-player` 不存在、电台已可播放、滚动条已全局隐藏。

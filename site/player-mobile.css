@@ -1791,7 +1791,9 @@ body.player-open .dock {
   box-shadow: var(--shadow-2);
 }
 .dock .pbar { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--variant); font-variant-numeric: tabular-nums; }
-.dock .pbar .track { position: relative; flex: 1; display: flex; align-items: center; height: 18px; }
+/* 进度条可拖区要 44：视觉仍是 3px 细线，用负外边距把多出来的高度吃掉，
+   传输条整体高度不变（否则会进一步挤压标题与控件）。 */
+.dock .pbar .track { position: relative; flex: 1; display: flex; align-items: center; height: 44px; margin: -13px 0; }
 .dock .pbar .track::before {
   content: "";
   position: absolute;
@@ -1815,7 +1817,7 @@ body.player-open .dock {
   font-weight: 600;
   line-height: 1.24;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
@@ -1825,7 +1827,7 @@ body.player-open .dock {
 /* 日期/编号这一段在传输条里永远只剩「2026/…」，交给播页去显示 */
 .dock .pmeta .sep,
 .dock .pmeta #epMeta { display: none; }
-.dock .pcontrols { display: flex; align-items: center; gap: 0; }
+.dock .pcontrols { display: flex; align-items: center; gap: 4px; }
 .dock .deck-lab { display: none; }
 /* 手机上不给传输条塞上一集/下一集，标题才有地方 */
 .dock .epstep { display: none; }
@@ -1840,7 +1842,7 @@ body.player-open .dock {
   height: 44px;
   border-radius: var(--r-full);
   background: transparent;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--on-surface-variant);
 }
@@ -1879,7 +1881,7 @@ body.player-open .dock {
 .dock .dockquick,
 .dock .docktools .toolsbadge { display: none; }
 .dock .docktools { display: flex; }
-.dock .toolsbtn { width: 40px; height: 40px; border-radius: var(--r-full); color: var(--on-surface-variant); font-size: 17px; }
+.dock .toolsbtn { width: 44px; height: 44px; border-radius: var(--r-full); color: var(--on-surface-variant); font-size: 17px; }
 
 .anim-sheet {
   position: fixed;
@@ -3084,12 +3086,12 @@ textarea { min-height: 52px; border-radius: var(--r-s); }
   box-shadow: none;
 }
 .search-box { height: 52px; }
-.search-box button { height: 40px; padding: 0 16px; }
+.search-box button { height: 44px; padding: 0 16px; }
 .tabs button,
 .ep-filter-row button,
 .online-chips button,
 .idx-bar button,
-.pod-filter button { min-height: 36px; }
+.pod-filter button { min-height: var(--tap); }
 
 /* 13.6 电台页：radio.css 吃的是桌面令牌，移动端版式要自己定。
    问题集中在「卡片背景透明、收藏按钮 32dp、芯片挤到右边界」。 */
@@ -3225,3 +3227,817 @@ textarea { min-height: 52px; border-radius: var(--r-s); }
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* ============ 11 平板 / 分屏：底栏改左轨，内容放宽 ============
+   手机底栏在 840dp 以上竖成 MD3 navigation rail：内容整体右移 84dp，
+   顶栏/传输条跟着让位；首页/播客库从 2 列提到 4 列，内容上限由 840 放到 1040。
+   和「横屏手机」那条规则同一套做法，只是这里按宽度而不是高度触发。 */
+@media (min-width: 840px) {
+  :root { --nav-h: 0px; --nav-rail: 84px; }
+  .mobile-bottom {
+    top: 0;
+    bottom: 0;
+    right: auto;
+    left: 0;
+    width: var(--nav-rail);
+    height: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 6px;
+    padding: calc(var(--safe-t) + 8px) 8px calc(var(--safe-b) + 10px);
+    border-top: 0;
+    border-right: 1px solid var(--line);
+  }
+  .mobile-bottom > button { flex: 0 0 auto; min-height: 58px; }
+  body:not(.player-open) .app { padding-left: var(--nav-rail); }
+  .mini-player,
+  .dock { left: calc(var(--nav-rail) + 10px); right: 10px; }
+  .msheet-panel { left: var(--nav-rail); }
+  .shell-main { padding-bottom: calc(16px + var(--safe-b)); }
+  /* 桌面的 main{margin:0 auto} 在手机壳里把 shell-main 变成 fit-content（1024 上只剩 757px），
+     平板要撑满可视区再让 .page 自己居中。 */
+  .shell-main { margin-left: 0; margin-right: 0; }
+  .topbar {
+    left: var(--nav-rail);
+    right: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+  .shell,
+  main,
+  #view,
+  .page,
+  .content { max-width: 1040px; }
+  .pod-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  body.mobile-more .sidebar { left: var(--nav-rail); width: 400px; }
+
+  /* ---- 12 平板：设置页左菜单 + 右面板 ----
+     手机是「顶部 4 列芯片 + 单面板」，平板宽度够，把芯片竖成左栏，
+     面板留在右栏；.settings-menu（桌面竖菜单）继续隐藏，避免两套菜单并存。 */
+  #page-settings {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: start;
+  }
+  #page-settings > .page-head { grid-column: 1 / -1; }
+  #page-settings > .settings-anchors {
+    grid-column: 1;
+    position: sticky;
+    top: calc(var(--safe-t) + var(--appbar-h) + 12px);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 8px;
+    border-radius: var(--r-l);
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+  }
+  #page-settings > .settings-anchors[class] button {
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    padding: 0 14px;
+    min-height: 42px;
+    border-radius: var(--r-s);
+    background: transparent;
+    font-size: 13px;
+  }
+  #page-settings > .settings-anchors button.active {
+    background: var(--accent-container);
+    color: var(--accent-ink);
+  }
+  #page-settings > .settings-layout { grid-column: 2; }
+  #page-settings .settings-gtitle { display: none; }
+
+  /* ---- 13 平板：阅读页双栏正文 ----
+     剧集栏/笔记栏从底部抽屉改成左右固定栏，正文在剩余区域居中（行宽上限 760px）；
+     没展开侧栏时正文仍占满，两个「剧集/笔记」按钮照常开合。 */
+  body.player-open .reader {
+    left: 0;
+    right: 0;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  body.player-open.reader-series-open .reader { left: 300px; }
+  body.player-open.reader-notes-open .reader { right: 320px; }
+  body.player-open .reader #transcript,
+  body.player-open .reader .livebar,
+  body.player-open .reader .intensive { max-width: 760px; margin-left: auto; margin-right: auto; }
+  body.player-open .reader-series,
+  body.player-open .reader-notes {
+    top: calc(var(--safe-t) + 76px);
+    bottom: 0;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding-bottom: var(--safe-b);
+  }
+  body.player-open .reader-series {
+    left: 0;
+    right: auto;
+    width: 300px;
+    border-right: 1px solid var(--line);
+  }
+  body.player-open .reader-notes {
+    left: auto;
+    right: 0;
+    width: 320px;
+    border-left: 1px solid var(--line);
+  }
+  body.player-open.reader-series-open .reader-series,
+  body.player-open.reader-notes-open .reader-notes {
+    transform: none;
+    visibility: visible;
+  }
+  /* 顶栏不换行：手机上「主页 / 剧集 / 笔记 / 精听刚才」和节目名分两行是常态，
+     平板一行放得下，节目名跑到第二行会把剧集栏顶下去 24px。 */
+  body.player-open #readerTop { flex-wrap: nowrap; }
+  body.player-open .reader-top-left { flex: 0 1 auto; }
+  body.player-open .reader-top-right { flex: 0 0 auto; margin-left: auto; }
+  body.player-open .reader-show-pill { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 播放条不压在侧栏下面：侧栏 z-index 比 dock 高，dock 必须让出侧栏宽度。 */
+  body.player-open.reader-series-open .dock { left: 310px; }
+  body.player-open.reader-notes-open .dock { right: 330px; }
+}
+
+/* 锁定内置主题的端（安卓）：外观与主题仍在，自定义主题可用；
+   内置主题只留随包那一张，主题包与明暗切换入口收起。 */
+html[data-theme-locked="1"] .swatch[data-theme]:not([data-theme="news"]),
+html[data-theme-locked="1"] [data-custom-builtin],
+html[data-theme-locked="1"] #themePop,
+html[data-theme-locked="1"] #themeTopBtn,
+html[data-theme-locked="1"] #themeBtn { display: none !important; }
+
+/* ---- 2026-12-05 第二轮 UX 收口 ---- */
+/* Folia 桌面墙的定位按钮在手机端没地方可去；桌面表不加载时它会裸挂在视口外。 */
+.folia-locate { display: none !important; }
+
+/* 搜索/本地页的空态原来是一块 surface-2 圆角，和上方的搜索框长得一样，像多出一个输入框；
+   空态是提示不是控件，直接铺在卡片底上。 */
+#page-search .empty-line,
+#page-local .empty,
+#page-local .empty-line { padding: 14px 8px; background: transparent; }
+
+/* 引导三步改成按钮：整格可点，省掉「跳过 / 去发现节目」那一行等宽按钮。 */
+.home-onboard .onb-step {
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-onboard .onb-step:active { background: var(--surface-3); }
+.home-onboard > footer { display: flex; align-items: center; gap: 10px; }
+.home-onboard > footer small { flex: 1; min-width: 0; }
+.home-onboard > footer .btn { flex: 0 0 auto; min-height: 44px; padding: 0 14px; }
+
+/* 自定义主题编辑器在窄屏排成「标题＋说明」两行：状态做成小胶囊，标签说明另起一行，
+   否则「未启用」「主题名称存成…」会看着像一串小标题。 */
+html[data-ui="mobile"] #pane-theme .ct-head { display: block; }
+html[data-ui="mobile"] #pane-theme .ct-state {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--dim);
+  font: 500 11.5px/1.5 var(--sans);
+  text-align: left;
+}
+html[data-ui="mobile"] #pane-theme .ct-label { display: block; margin: 16px 0 6px; }
+html[data-ui="mobile"] #pane-theme .ct-label strong { display: block; font-size: 14px; }
+html[data-ui="mobile"] #pane-theme .ct-label span {
+  display: block;
+  margin-top: 2px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--dim);
+}
+/* ============================================================
+   14 手机外壳 v2（2026-12 重构）
+   一级页：顶栏整条收起，页面自己出大标题 / 搜索入口。
+   二级页：顶栏 = 返回 + 页面名 + 动作。
+   底栏固定五项、图标优先，文字只留给读屏。
+   ============================================================ */
+
+/* ---- 14.1 顶栏：只在二级页出现 ---- */
+html[data-ui="mobile"] .mt-back {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -6px;
+  border-radius: 50%;
+  color: var(--on-surface);
+}
+html[data-ui="mobile"] .mt-back[hidden] { display: none; }
+html[data-ui="mobile"] .mt-back svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-ui="mobile"] .mt-back:active { background: var(--surface-3); }
+
+/* 一级页没有顶栏：内容自己从状态栏下面开始 */
+html[data-ui="mobile"][data-mt-layout="primary"] .topbar { display: none; }
+html[data-ui="mobile"][data-mt-layout="primary"] .shell-main { padding-top: 0; }
+html[data-ui="mobile"][data-mt-layout="detail"] .topbar .crumb b { font-size: 18px; }
+
+/* ---- 14.2 首页大标题 ---- */
+html[data-ui="mobile"] .mt-home-head { display: block; padding: 8px 16px 16px; }
+html[data-ui="mobile"] .mt-home-head[hidden] { display: none; }
+html[data-ui="mobile"] .mt-home-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] .mt-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--on-surface);
+}
+html[data-ui="mobile"] .mt-avatar svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-ui="mobile"] .mt-home-title {
+  margin: 12px 0 16px;
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--on-surface);
+}
+html[data-ui="mobile"] .mt-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 48px;
+  padding: 0 18px;
+  border-radius: var(--r-full, 999px);
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  color: var(--on-surface-variant);
+  font-size: 14px;
+}
+html[data-ui="mobile"] .mt-search svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+html[data-ui="mobile"] .mt-search:active { background: var(--surface-3); }
+html[data-ui="mobile"] .mt-home-head + .ledger-home .ledger-section:first-of-type { margin-top: 18px; }
+
+/* ---- 14.3 底栏：五项、图标优先（只在手机竖屏；平板/横屏仍是左轨） ---- */
+@media (max-width: 839px) {
+html[data-ui="mobile"] .mobile-bottom {
+  height: calc(62px + var(--safe-b));
+  padding: 8px 6px var(--safe-b);
+  gap: 2px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+}
+html[data-ui="mobile"] .mobile-bottom > button {
+  min-height: 46px;
+  gap: 0;
+  border-radius: var(--r-full, 999px);
+}
+html[data-ui="mobile"] .mobile-bottom > button > span:first-child {
+  width: 52px;
+  height: 32px;
+  border-radius: var(--r-full, 999px);
+}
+html[data-ui="mobile"] .mobile-bottom > button > span:first-child svg { width: 21px; height: 21px; stroke-width: 1.9; }
+html[data-ui="mobile"] .mobile-bottom > button > em {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  font-style: normal;
+}
+html[data-ui="mobile"] .mobile-bottom > button.active > span:first-child {
+  background: var(--accent-container);
+  color: var(--accent-ink);
+}
+html[data-ui="mobile"] .mobile-bottom > button.active { color: var(--accent-ink); }
+}
+
+/* ---- 14.4 我的 ---- */
+html[data-ui="mobile"] #page-me { padding: 10px 16px 0; }
+html[data-ui="mobile"] .me-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0 18px;
+}
+html[data-ui="mobile"] .me-avatar {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent-container);
+  color: var(--accent-ink);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+html[data-ui="mobile"] .me-id { flex: 1; min-width: 0; }
+html[data-ui="mobile"] .me-id h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+html[data-ui="mobile"] .me-id p { margin-top: 3px; font-size: 12.5px; color: var(--on-surface-variant); }
+html[data-ui="mobile"] .me-settings { flex: none; }
+html[data-ui="mobile"] .me-settings svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-ui="mobile"] .me-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+html[data-ui="mobile"] .me-grid > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 74px;
+  padding: 12px;
+  border-radius: var(--r-l);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+html[data-ui="mobile"] .me-grid b { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: var(--on-surface); }
+html[data-ui="mobile"] .me-grid span { font-size: 11.5px; color: var(--on-surface-variant); }
+html[data-ui="mobile"] .me-sec { margin-top: 22px; }
+html[data-ui="mobile"] .me-sec h2 {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] .me-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 4px;
+  border-radius: var(--r-m);
+  color: var(--on-surface);
+  font-size: 15px;
+  text-align: left;
+}
+html[data-ui="mobile"] .me-row + .me-row { border-top: 1px solid var(--line); border-radius: 0; }
+html[data-ui="mobile"] .me-row:active { background: var(--surface-2); }
+html[data-ui="mobile"] .me-row svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] .me-row > span { flex: 1; min-width: 0; }
+html[data-ui="mobile"] .me-row small { font-size: 12px; color: var(--on-surface-variant); }
+html[data-ui="mobile"] .me-row i { font-style: normal; color: var(--dim, var(--on-surface-variant)); }
+html[data-ui="mobile"] .me-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 28px 4px 8px;
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="mobile"] .mobile-bottom > button { transition: none; }
+}
+/* 14.5 一级页标题：顶栏收起来后，标题得由页面自己出（14.5 之前这几条 h1
+   被隐藏是因为顶上那条 bar 已经写了页面名）。 */
+html[data-ui="mobile"][data-mt-layout="primary"] #page-library .page-head h1,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-discover .page-head h1,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-radio .page-head h1,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-library .page-head .eyebrow,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-discover .page-head .eyebrow {
+  display: block;
+}
+html[data-ui="mobile"][data-mt-layout="primary"] #page-library .page-head h1,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-discover .page-head h1,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-radio .page-head h1 { font-size: 28px; }
+html[data-ui="mobile"][data-mt-layout="primary"] #page-library .page-head,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-discover .page-head,
+html[data-ui="mobile"][data-mt-layout="primary"] #page-radio .page-head { padding-top: 14px; }
+/* 14.6 非当前页一律不渲染：平板规则里 #page-settings 用了 display:grid，
+   会把设置页顶到「我的」下面一起显示（.page 的隐藏被它盖掉）。 */
+html[data-ui="mobile"] .page:not(.active) { display: none !important; }
+/* 剧集/笔记侧栏只在播放页存在；横屏和平板规则给了它们 fixed 定位，
+   非播放页时要显式收起来，否则首页底部会浮出一条「SERIES 当前节目」。 */
+html[data-ui="mobile"] body:not(.player-open) #seriesRail,
+html[data-ui="mobile"] body:not(.player-open) #notesRail { display: none !important; }
+
+/* ============================================================
+   15 播放页（档 1）：封面 + 主色 + 大命中进度
+   ============================================================ */
+html[data-ui="mobile"] .mt-player-cover {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: none;
+  background: var(--surface-2);
+}
+html[data-ui="mobile"] .mt-player-cover[hidden] { display: none; }
+html[data-ui="mobile"] body.player-open #readerTop {
+  gap: 8px;
+  align-items: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(14px);
+}
+/* 封面取自这一集，主色只在这一页生效：--accent-runtime 由 21 写入，
+   读不到像素（跨域封面）时自动回到主题的 --accent。 */
+html[data-ui="mobile"] body.player-open { --accent-active: var(--accent-runtime, var(--accent)); }
+html[data-ui="mobile"] body.player-open .cue.active {
+  background: color-mix(in srgb, var(--accent-active) 16%, transparent);
+}
+html[data-ui="mobile"] body.player-open .dock .pfill,
+html[data-ui="mobile"] body.player-open .dockpill .pfill { background: var(--accent-active); }
+html[data-ui="mobile"] body.player-open .dock .playbtn { background: var(--accent-active); }
+
+/* 进度条命中 48dp：轨道保持细，靠上下内边距把 range 撑开（滑动区域变大、外观不变） */
+html[data-ui="mobile"] body.player-open #track,
+html[data-ui="mobile"] body.player-open .track { min-height: 48px; display: flex; align-items: center; }
+html[data-ui="mobile"] body.player-open #seek {
+  height: 48px;
+  margin: -18px 0;
+}
+
+/* ============================================================
+   16 阅读页（档 2）：句块
+   容器仍是 .cue / .word（词级高亮、词卡、跟随都挂在这两个类上，不能换），
+   这里只调间距与「当前句」的位置提示：左侧 3dp 竖条 + 浅底。
+   ============================================================ */
+html[data-ui="mobile"] .transcript .cue {
+  position: relative;
+  margin: 0 0 8px;
+  padding: 12px 14px 12px 16px;
+  border-radius: var(--r-m);
+  background: transparent;
+  transition: background var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+}
+html[data-ui="mobile"] .transcript .cue::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background var(--dur-1) var(--ease);
+}
+html[data-ui="mobile"] .transcript .cue.active::before { background: var(--accent-active, var(--accent)); }
+/* 没在听的句子淡一档；当前句全亮，读的时候只有一个焦点。 */
+html[data-ui="mobile"] .transcript .cue:not(.active) { opacity: 0.72; }
+html[data-ui="mobile"] .transcript .cue.active { opacity: 1; }
+html[data-ui="mobile"] .transcript .cue .stamp { opacity: 0.55; font-variant-numeric: tabular-nums; }
+
+/* 底部传输条（阅读页）：播放条压在文字稿上方，不遮最后一行 */
+html[data-ui="mobile"] body.player-open #transcript { padding-bottom: calc(var(--dock-h, 120px) + 8px); }
+
+/* ============================================================
+   17 一级页（B5）：标题层级、动作条、卡片节奏
+   顶栏在五个一级页都收起，页面自己承担大标题；这里统一量级，
+   避免每页各写一套。桌面不生效（选择器全部带 data-ui=mobile）。
+   ============================================================ */
+html[data-ui="mobile"] .page-head {
+  padding: 10px 0 16px;
+  align-items: flex-start;
+}
+html[data-ui="mobile"] .page-head .subtitle {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 动作按钮：一行放不下就横滑，别换行把标题挤成两行 */
+html[data-ui="mobile"] .page-head .head-actions {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  padding: 2px 0 2px;
+  -webkit-overflow-scrolling: touch;
+}
+html[data-ui="mobile"] .page-head .head-actions::-webkit-scrollbar { display: none; }
+html[data-ui="mobile"] .page-head .head-actions > * { flex: 0 0 auto; }
+html[data-ui="mobile"] .page-head .head-actions .btn { height: 40px; border-radius: var(--r-full); }
+
+/* 卡片：统一 20dp 圆角、横向 16dp 内边距，块间距 12dp */
+html[data-ui="mobile"] .page > .card,
+html[data-ui="mobile"] .page .card {
+  border-radius: var(--r-l, 20px);
+  padding: 14px 16px;
+}
+html[data-ui="mobile"] .section-title { margin-bottom: 10px; }
+html[data-ui="mobile"] .section-title h3,
+html[data-ui="mobile"] .section-title { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+
+/* 电台：正在直播卡用强调色描边；分类芯片一行横滑 */
+html[data-ui="mobile"] .radio-now {
+  border-radius: var(--r-l, 20px);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-1));
+  padding: 14px 16px;
+}
+html[data-ui="mobile"] .radio-tabs,
+html[data-ui="mobile"] .online-chips,
+html[data-ui="mobile"] .chart-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+}
+html[data-ui="mobile"] .radio-tabs::-webkit-scrollbar,
+html[data-ui="mobile"] .online-chips::-webkit-scrollbar { display: none; }
+html[data-ui="mobile"] .radio-tabs > *,
+html[data-ui="mobile"] .online-chips > * { flex: 0 0 auto; }
+html[data-ui="mobile"] .radio-search { flex: 1 1 100%; }
+html[data-ui="mobile"] .radio-search input { height: 44px; border-radius: var(--r-full); }
+
+/* 发现：三个视图标签做成段控；结果行长 64dp */
+html[data-ui="mobile"] #discoverTabs {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+}
+html[data-ui="mobile"] #discoverTabs button {
+  height: 40px;
+  border-radius: var(--r-full);
+  background: transparent;
+  border: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+html[data-ui="mobile"] #discoverTabs button.active {
+  background: var(--surface-1);
+  color: var(--accent-ink);
+  box-shadow: var(--elev-1, 0 1px 2px rgba(0,0,0,.08));
+}
+
+/* ============================================================
+   18 列表（B6）：统一行模板
+   收件箱 / 队列 / 历史 / 收藏 / 书签 / 笔记 / 下载 / 本地共用一套行高与分隔线。
+   ============================================================ */
+html[data-ui="mobile"] .anim-list > .ep-row,
+html[data-ui="mobile"] .anim-list > .list-row,
+html[data-ui="mobile"] .list > .row {
+  min-height: 64px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+html[data-ui="mobile"] .anim-list > :last-child { border-bottom: 0; }
+html[data-ui="mobile"] .anim-list > .ep-row:active,
+html[data-ui="mobile"] .me-row:active { background: var(--surface-2); }
+
+/* 空态：图标 + 一句说明 + 一个动作，别只留一行灰字 */
+html[data-ui="mobile"] .empty,
+html[data-ui="mobile"] .empty-state {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--on-surface-variant);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* ============================================================
+   19 设置（B7）：一级列表 + 二级页
+   取代原来的 12 芯片网格：一行一个分组，右侧一行灰字说清「点进去干什么」。
+   ============================================================ */
+html[data-ui="mobile"] .settings-anchors {
+  display: block;
+  overflow: visible;
+  padding: 0;
+  border-radius: var(--r-l, 20px);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+html[data-ui="mobile"] .settings-anchors[hidden] { display: none; }
+html[data-ui="mobile"] .settings-anchors button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "name chev" "sum chev";
+  align-items: center;
+  gap: 1px 10px;
+  width: 100%;
+  max-width: none;
+  min-height: 58px;
+  padding: 9px 14px 9px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+  color: var(--on-surface);
+}
+html[data-ui="mobile"] .settings-anchors button:last-child { border-bottom: 0; }
+html[data-ui="mobile"] .settings-anchors button b {
+  grid-area: name;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--on-surface);
+}
+html[data-ui="mobile"] .settings-anchors button small {
+  grid-area: sum;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui="mobile"] .settings-anchors button i {
+  grid-area: chev;
+  font-style: normal;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--variant, var(--on-surface-variant));
+}
+html[data-ui="mobile"] .settings-anchors button.active,
+html[data-ui="mobile"] .settings-anchors button:active { background: var(--surface-2); color: inherit; }
+/* 侧边栏在手机端没有可调项（底栏固定五项），列表里也不占一行 */
+html[data-ui="mobile"] .settings-anchors [data-settings-anchor="sidebar"] { display: none; }
+
+html[data-ui="mobile"] .settings-backbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 2px 0 8px;
+  background: linear-gradient(var(--bg) 76%, transparent);
+}
+html[data-ui="mobile"] .settings-backbar[hidden] { display: none; }
+html[data-ui="mobile"] .settings-backbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+/* 二级页里分组名不再重复（返回条已表态），面板直接从第一行设置项开始 */
+html[data-ui="mobile"] #page-settings[data-mt-pane] .settings-gtitle { display: none; }
+html[data-ui="mobile"] #page-settings[data-mt-pane] .settings-layout { gap: 0; }
+html[data-ui="mobile"] #page-settings[data-mt-pane] .settings-pane { padding-top: 2px; }
+
+/* 一级列表里没有「当前分组」这回事，别把第一项画成选中 */
+html[data-ui="mobile"] #page-settings:not([data-mt-pane]) .settings-anchors button.active { background: transparent; }
+
+/* 二级页里不再显示「播放、外观、RSS 与本地数据」这句总述 */
+html[data-ui="mobile"] #page-settings[data-mt-pane] .page-head .subtitle { display: none; }
+
+/* ============================================================
+   20 状态与收尾（B8）
+   ============================================================ */
+/* 加载骨架：卡片占位统一呼吸，别让空白卡看起来像渲染失败 */
+html[data-ui="mobile"] .rs-skel-card,
+html[data-ui="mobile"] .skeleton,
+html[data-ui="mobile"] .loader {
+  border-radius: var(--r-l, 20px);
+  background: linear-gradient(100deg,
+    var(--surface-2) 0%, color-mix(in srgb, var(--on-surface) 6%, var(--surface-2)) 42%,
+    var(--surface-2) 84%);
+  background-size: 220% 100%;
+  animation: mt-shimmer 1.4s var(--ease, ease-in-out) infinite;
+}
+@keyframes mt-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -40% 0; }
+}
+
+/* 底栏选中态只靠那枚药丸底（两侧气泡已经说清「在哪」，
+   再加一条顶部指示线会跟图标挤在一起，看着像重复标注）。 */
+
+/* 横屏（矮屏）播放页：封面缩到 28dp、顶栏压薄，给文字稿多留两行 */
+@media (orientation: landscape) and (max-height: 520px) {
+  html[data-ui="mobile"] .mt-player-cover { width: 28px; height: 28px; border-radius: 7px; }
+  html[data-ui="mobile"] body.player-open #transcript { padding-bottom: calc(var(--dock-h, 88px) + 4px); }
+}
+
+/* 减少动态：新壳里的位移/淡入一律 120ms 内收掉 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="mobile"] .rs-skel-card,
+  html[data-ui="mobile"] .skeleton,
+  html[data-ui="mobile"] .loader { animation: none; }
+  html[data-ui="mobile"] .transcript .cue,
+  html[data-ui="mobile"] .settings-anchors button { transition-duration: 120ms; }
+}
+
+/* ============================================================
+   21 左滑动作 + 离线提示（B6/B8 收尾）
+   ============================================================ */
+html[data-ui="mobile"] .ep-row,
+html[data-ui="mobile"] .me-row {
+  position: relative;
+  overflow: hidden;
+}
+html[data-ui="mobile"] .ep-row { transition: translate 200ms var(--ease, ease); }
+html[data-ui="mobile"] .ep-row.mt-swiping { transition: none; }
+html[data-ui="mobile"] .mt-swipe-act {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 88px;
+  display: grid;
+  place-items: center;
+  background: var(--danger, #b3261e);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  z-index: 2;
+}
+
+/* 离线条：贴在安全区下面，给内容区让出 34dp，不压标题 */
+html[data-ui="mobile"] .mt-netbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(32px + var(--safe-t, 0px));
+  padding-top: var(--safe-t, 0px);
+  background: color-mix(in srgb, var(--danger, #b3261e) 14%, var(--surface-1));
+  border-bottom: 1px solid color-mix(in srgb, var(--danger, #b3261e) 34%, var(--line));
+  color: var(--on-surface);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+html[data-ui="mobile"] .mt-netbar[hidden] { display: none; }
+html[data-ui="mobile"] body.mt-offline .shell-main { padding-top: 34px; }
+html[data-ui="mobile"] body.mt-offline .topbar { top: calc(32px + var(--safe-t, 0px)); }

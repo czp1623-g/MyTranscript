@@ -2170,6 +2170,8 @@ document.addEventListener('keydown', e => {
     else if (dockSheet.classList.contains('on')) closeDockSheet();
     else if ($('drawer').classList.contains('on') || $('details').classList.contains('on')) closeOverlays();
     else if (state.immersive) setImmersive(false);
+    // 安卓外接键盘：面板都关完了，Esc 等同系统返回（桌面没有这个全局函数）。
+    else if (typeof window.__mtAndroidBack === 'function') window.__mtAndroidBack();
     return;
   }
   if ($('modal').open) return;
@@ -2184,33 +2186,37 @@ document.addEventListener('keydown', e => {
   
   
   if (e.defaultPrevented) return;
+  // 安卓外接键盘 / 系统注入的按键经常没有 code（无物理扫描码），只有 key，回落到 key 判定。
+  const navCode = e.code || (e.key === ' ' ? 'Space' : e.key);
   const onRange = e.target.closest('input[type="range"]');
-  if (onRange && (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
+  if (onRange && (navCode === 'ArrowLeft' || navCode === 'ArrowRight' || navCode === 'ArrowUp' || navCode === 'ArrowDown')) {
     
     
-    if (e.target.id === 'seek' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+    if (e.target.id === 'seek' && (navCode === 'ArrowLeft' || navCode === 'ArrowRight')) {
       e.preventDefault();
-      seekBy(e.code === 'ArrowLeft' ? -15 : 30);
+      seekBy(navCode === 'ArrowLeft' ? -15 : 30);
     }
     return;
   }
   
   
-  const shortcutKey = e.code === 'Space' || e.code === 'ArrowLeft' || e.code === 'ArrowRight'
-    || e.code === 'ArrowUp' || e.code === 'ArrowDown'
+  const shortcutKey = navCode === 'Space' || navCode === 'ArrowLeft' || navCode === 'ArrowRight'
+    || navCode === 'ArrowUp' || navCode === 'ArrowDown'
     || ['/', 'j', 'J', 'k', 'K', '[', ']', 'm', 'M', 'n', 'N', 'p', 'P', 's', 'S'].includes(e.key);
   if (shortcutKey && e.target.closest('button, a, summary, [role="link"], [role="button"]')) {
-    
-    
-    if (!e.target.closest('.dock, .docksheet')) return;
+    // 焦点停在按钮上时空格会去「按」这个按钮；外接键盘的安卓端要的是全局播放控制，
+    // 媒体控件区（底栏/迷你条/播放页）一律放行，安卓整体放行，桌面保持浏览器默认。
+    const mediaUi = e.target.closest('.dock, .docksheet, .mini-player, .player, .playbar');
+    const android = document.documentElement.dataset.platform === 'android';
+    if (!mediaUi && !android) return;
     if (typeof e.target.blur === 'function') e.target.blur();
   }
   if (e.key === '/') { e.preventDefault(); openFind(); }
-  else if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
-  else if (e.code === 'ArrowLeft') { e.preventDefault(); seekBy(-15); }
-  else if (e.code === 'ArrowRight') { e.preventDefault(); seekBy(30); }
-  else if (e.code === 'ArrowUp' || e.key === 'k' || e.key === 'K') { e.preventDefault(); jumpCue(-1); }
-  else if (e.code === 'ArrowDown' || e.key === 'j' || e.key === 'J') { e.preventDefault(); jumpCue(1); }
+  else if (navCode === 'Space') { e.preventDefault(); $('play').click(); }
+  else if (navCode === 'ArrowLeft') { e.preventDefault(); seekBy(-15); }
+  else if (navCode === 'ArrowRight') { e.preventDefault(); seekBy(30); }
+  else if (navCode === 'ArrowUp' || e.key === 'k' || e.key === 'K') { e.preventDefault(); jumpCue(-1); }
+  else if (navCode === 'ArrowDown' || e.key === 'j' || e.key === 'J') { e.preventDefault(); jumpCue(1); }
   else if (e.key === '[') { e.preventDefault(); jumpCue(-1); }
   else if (e.key === ']') { e.preventDefault(); jumpCue(1); }
   else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); toggleMute(); }
@@ -2285,10 +2291,11 @@ const PAGE_NAMES = {
   home: '首页', library: '播客库', local: '本地文件', downloads: '下载管理', video: '视频播放', discover: '发现', search: '搜索', podcast: '节目详情',
   episode: '单集详情', player: '播放器', inbox: '收件箱', queue: '播放队列', history: '收听历史',
   favorites: '收藏', bookmarks: '书签', notes: '笔记', listening: '收听模式', settings: '设置', stats: '统计与回顾', plugin: '插件', radio: '电台',
+  me: '我的',
 };
 
 const BACK_PAGES = ['home', 'library', 'search', 'discover', 'radio', 'local', 'downloads', 'inbox', 'queue', 'history',
-  'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings'];
+  'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings', 'me'];
 const SIDEBAR_TOP = ['home', 'library', 'local', 'downloads', 'discover', 'radio', 'search'];
 const SIDEBAR_BOTTOM = ['inbox', 'queue', 'history', 'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings'];
 const SIDEBAR_META = {
@@ -2475,7 +2482,11 @@ function cleanFeedTitle(title) {
 function findBuiltinByFeed(url) {
   const want = feedKey(url);
   if (!want) return null;
-  return app.builtinShows.find(show => show.feed && feedKey(absoluteFeed(show.feed)) === want) || null;
+  // origin 是节目在发布方的原始 feed 地址（站点内 feed 是镜像）：从系统分享收到原地址时也要认成内置节目。
+  return app.builtinShows.find(show => (
+    (show.feed && feedKey(absoluteFeed(show.feed)) === want)
+    || (show.origin && feedKey(show.origin) === want)
+  )) || null;
 }
 function showByKey(key) {
   return state.shows.find(s => s.slug === key || s.key === key)

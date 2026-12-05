@@ -5,13 +5,15 @@
 // 那套在手机上等于把桌面导航硬塞进窄屏，分组也读不出来（20 项一样紧）。
 // 现在收敛成一份 NAV_DESTS 描述，底栏和 sheet 都由它渲染，顺序/可见性只由配置决定。
 import { $ } from './00-runtime.js';
-import { esc } from './01-theme-reader-shell.js';
+import { esc, showToast } from './01-theme-reader-shell.js';
 import { layerObject, lazyFn, registerLayer } from './00-layers.js';
-import { cssDurationMs, dragClosesSheet, fingerVelocity, motionSpringStop, motionTranslateSpring } from './19-motion-physics.js';
+import { cssDurationMs, detentAfter, fingerVelocity, motionSpringStop, motionTranslateSpring } from './19-motion-physics.js';
 
 const BOTTOM_KEY = 'myt-bottom-nav';
-const BOTTOM_SLOTS = 4;
-const BOTTOM_DEFAULT = ['home', 'library', 'discover', 'search'];
+// 底栏固定五项（2026-12 重构）：一级页就是这五个，不再允许用户改槽位。
+// 其余目的地仍然可达：我的页「全部功能」打开 sheet，或者走设置/详情页。
+const BOTTOM_DEFAULT = ['home', 'library', 'radio', 'discover', 'me'];
+const BOTTOM_SLOTS = BOTTOM_DEFAULT.length;
 
 const moduleOn = lazyFn('05-transport-transcript-nav', 'moduleOn');
 const moduleRoutes = layerObject('05-transport-transcript-nav', 'MODULE_ROUTES');
@@ -22,6 +24,7 @@ const NAV_DESTS = [
   { id: 'library', label: '播客', icon: 'i-library' },
   { id: 'discover', label: '发现', icon: 'i-spark' },
   { id: 'radio', label: '电台', icon: 'i-radio' },
+  { id: 'me', label: '我的', icon: 'i-user' },
   { id: 'search', label: '搜索', icon: 'i-search' },
   { id: 'inbox', label: '收件箱', icon: 'i-inbox' },
   { id: 'queue', label: '队列', icon: 'i-queue' },
@@ -57,30 +60,17 @@ function navIcon(dest) {
   return '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#' + dest.icon + '"/></svg></span>';
 }
 
-/* ---------- 底栏配置 ---------- */
+/* ---------- 底栏（固定五项） ---------- */
 
 function bottomSlotIds() {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(BOTTOM_KEY) || 'null'); } catch (err) { saved = null; }
-  const ids = [];
-  if (Array.isArray(saved)) {
-    saved.forEach(id => {
-      if (ids.length < BOTTOM_SLOTS && navDest(id) && ids.indexOf(id) < 0) ids.push(id);
-    });
-  }
-  BOTTOM_DEFAULT.forEach(id => { if (ids.length < BOTTOM_SLOTS && ids.indexOf(id) < 0) ids.push(id); });
-  return ids;
+  // 旧版本存过自定义槽位，这里不再读：配置作废，顺序按产品定义走。
+  return BOTTOM_DEFAULT.filter(id => navDest(id));
 }
 
-function saveBottomSlots(ids) {
-  const clean = ids.slice(0, BOTTOM_SLOTS).filter(id => navDest(id));
-  try { localStorage.setItem(BOTTOM_KEY, JSON.stringify(clean)); } catch (err) {}
-}
-
+function saveBottomSlots() {}
 function resetBottomSlots() {
   try { localStorage.removeItem(BOTTOM_KEY); } catch (err) {}
   renderBottomNav();
-  renderNavSlots();
 }
 
 function renderBottomNav() {
@@ -89,18 +79,14 @@ function renderBottomNav() {
   const ids = bottomSlotIds().filter(destAllowed);
   const html = ids.map(id => {
     const dest = navDest(id);
-    return '<button data-route="' + dest.id + '">' + navIcon(dest) + esc(dest.label) + '</button>';
+    return '<button data-route="' + dest.id + '" aria-label="' + esc(dest.label) + '">' +
+      navIcon(dest) + '<em>' + esc(dest.label) + '</em></button>';
   }).join('');
-  nav.innerHTML = html +
-    '<button data-mobile-more="1" id="mobileMoreBtn" aria-haspopup="dialog" aria-expanded="false">' +
-    '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-more"/></svg></span>更多</button>';
-  const more = nav.querySelector('[data-mobile-more]');
-  if (more) more.onclick = openMoreSheet;
+  nav.innerHTML = html;
   syncMoreActive();
 }
 
-/* 「更多」是一级页：收件箱、统计、设置这些二级页现在没有自己的底栏项，
-   不高亮「更多」的话整条底栏全是灰的，看不出自己在哪里。 */
+/* 二级页没有自己的底栏项，靠顶栏标题显示位置；底栏只在一级页高亮。 */
 function currentRouteName() {
   return String(location.hash || '').replace(/^#\/?/, '').split('/')[0] || 'home';
 }
@@ -109,14 +95,9 @@ function syncMoreActive() {
   const nav = $('mobileNav');
   if (!nav) return;
   const page = currentRouteName();
-  const slots = bottomSlotIds();
-  const more = nav.querySelector('[data-mobile-more]');
-  if (more) {
-    const on = !slots.includes(page);
-    more.classList.toggle('active', on);
-    if (on) more.setAttribute('aria-current', 'page');
-    else more.removeAttribute('aria-current');
-  }
+  // 设置页自己不需要「设置」入口：同页重复，且点它没有任何反馈。
+  const settingsBtn = $('settingsTopBtn');
+  if (settingsBtn) settingsBtn.style.display = page === 'settings' ? 'none' : '';
   nav.querySelectorAll('button[data-route]').forEach(btn => {
     const on = btn.dataset.route === page;
     btn.classList.toggle('active', on);
@@ -188,8 +169,16 @@ function ensureSheet() {
 }
 
 // 只有顶部抓手可拖：面板正文要能正常上下滚动。
-// 位移走 CSS 的 translate（样式表只过渡 transform），松手交给 19-motion-physics 的弹簧，
-// 这样距离不够但甩得快的也能关，且中途再抓一次能续上而不是硬切回终点。
+// 位移走 CSS 的 translate（样式表只过渡 transform），松手交给 19-motion-physics 的弹簧。
+// 三档（2026-12）：全开 / 半开 / 只露标题，档位由 19 的 detentAfter 纯函数判定，
+// 这里只负责量高度和搬运 translate；往下一甩仍然直接关（和系统 bottom sheet 一致）。
+const SHEET_DETENTS = [0, 0.34, 0.62];
+
+function sheetDetentHeights(panel) {
+  const h = panel.getBoundingClientRect().height || 0;
+  return SHEET_DETENTS.map(ratio => Math.round(h * ratio));
+}
+
 function bindSheetDrag(panel, handle) {
   let startY = 0;
   let dy = 0;
@@ -207,28 +196,35 @@ function bindSheetDrag(panel, handle) {
     track(event);
     motionSpringStop(panel);
     panel.classList.add('dragging');
-    if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+    if (handle.setPointerCapture) { try { handle.setPointerCapture(event.pointerId); } catch (e) {} }
   });
   handle.addEventListener('pointermove', event => {
     if (!active) return;
-    dy = Math.max(0, event.clientY - startY);
+    // 当前档位的偏移 + 这次拖的距离 = 面板的实际位置；别让面板被拖到屏幕之外。
+    const base = sheetDetentHeights(panel)[Number(panel.dataset.detent) || 0] || 0;
+    dy = Math.max(-base, event.clientY - startY);
     track(event);
-    panel.style.translate = '0 ' + dy + 'px';
+    panel.classList.add('dragging');
+    panel.style.translate = '0 ' + (base + dy) + 'px';
   });
   const settle = () => {
     if (!active) return;
     active = false;
-    const velocity = fingerVelocity(samples);
-    const closeIt = dragClosesSheet({ distance: dy, velocity });
     panel.classList.remove('dragging');
     panel.style.transform = '';
-    if (closeIt) {
+    const velocity = fingerVelocity(samples);
+    const heights = sheetDetentHeights(panel);
+    const from = Number(panel.dataset.detent) || 0;
+    const verdict = detentAfter({ detent: from, dy, velocity, heights });
+    if (verdict.close) {
       // 关闭仍走原来那条路径（transform 回 102%），translate 留着一起滑出去，
       // hidden 之后再清，避免面板在收起途中被弹回一截。
       closeMoreSheet();
       return;
     }
-    motionTranslateSpring(panel, { from: dy, to: 0, velocity });
+    panel.dataset.detent = String(verdict.detent);
+    const to = heights[verdict.detent] || 0;
+    motionTranslateSpring(panel, { from: dy, to, velocity });
   };
   handle.addEventListener('pointerup', settle);
   handle.addEventListener('pointercancel', () => {
@@ -236,7 +232,8 @@ function bindSheetDrag(panel, handle) {
     active = false;
     panel.classList.remove('dragging');
     panel.style.transform = '';
-    motionTranslateSpring(panel, { from: dy, to: 0 });
+    const to = sheetDetentHeights(panel)[Number(panel.dataset.detent) || 0] || 0;
+    motionTranslateSpring(panel, { from: dy, to });
   });
 }
 
@@ -252,6 +249,7 @@ function openMoreSheet() {
     motionSpringStop(panel);
     // 上次是甩下去的，translate 还留在旧位移上；不清就会一打开就是半开状态。
     panel.style.translate = '';
+    panel.dataset.detent = '0';
   }
   if (body) body.scrollTop = 0;
   requestAnimationFrame(() => {
@@ -290,38 +288,18 @@ function closeMoreSheet() {
   const timer = setTimeout(finish, cssDurationMs('--dur-2', 300, panel) + 80);
 }
 
-/* ---------- 设置页：底栏槽位配置 ---------- */
+/* ---------- 设置页：底栏说明（固定五项，不再可配） ---------- */
 
 function renderNavSlots() {
   const box = $('navSlotList');
   if (!box) return;
-  const ids = bottomSlotIds();
-  box.innerHTML = ids.map((id, index) => {
-    const options = NAV_DESTS.map(dest =>
-      '<option value="' + dest.id + '"' + (dest.id === id ? ' selected' : '') + '>' + esc(dest.label) + '</option>').join('');
-    return '<label class="nav-slot"><span>第 ' + (index + 1) + ' 个</span>' +
-      '<select data-nav-slot="' + index + '">' + options + '</select></label>';
-  }).join('');
+  box.innerHTML = '<p class="smalltext nav-slot-fixed">手机底栏固定五项：首页 / 播客 / 电台 / 发现 / 我的。' +
+    '其他页面从「我的 → 全部功能」进入。</p>';
 }
 
 function bindNavSlots() {
-  const box = $('navSlotList');
-  if (box) {
-    box.onchange = event => {
-      const select = event.target.closest('[data-nav-slot]');
-      if (!select) return;
-      const index = Number(select.dataset.navSlot);
-      const ids = bottomSlotIds();
-      const taken = ids.indexOf(select.value);
-      if (taken >= 0 && taken !== index) ids[taken] = ids[index];
-      ids[index] = select.value;
-      saveBottomSlots(ids);
-      renderBottomNav();
-      renderNavSlots();
-    };
-  }
   const reset = $('navSlotsReset');
-  if (reset) reset.onclick = () => resetBottomSlots();
+  if (reset) reset.hidden = true;
 }
 
 /* ---------- 设置页：手机一次只显示一组（顶部芯片就是切换器） ----------
@@ -335,6 +313,23 @@ const SETTINGS_PANE_NAMES = {
   models: '模型管理', plugins: '插件', reader: '文字稿与字幕', theme: '外观与主题',
   auto: '订阅自动化', rss: 'RSS 与订阅', data: '数据管理', about: '关于',
 };
+/* 一级列表每行右侧那行灰字：回答「点进去能干什么」，不是重复分组名。 */
+const SETTINGS_PANE_SUMMARY = {
+  play: '速度 · 连播 · 睡眠 · 跳过片头',
+  modules: '逐项开关页面与功能',
+  nav: '底栏五项与侧栏入口',
+  sidebar: '侧栏分组与显示顺序',
+  study: '模型接口、密钥与缓存',
+  models: '本地 ASR / 翻译模型',
+  plugins: '内置插件与第三方插件',
+  reader: '字号 · 行距 · 双语 · 翻译',
+  theme: '主题、壁纸与强调色',
+  auto: '定时刷新与收件箱',
+  rss: '订阅管理、OPML 进出、代理',
+  data: '导出、导入、清除本地数据',
+  about: '版本与项目信息',
+};
+
 
 let settingsPaneObserver = null;
 
@@ -392,6 +387,7 @@ function switchSettingsPane(page, key) {  /* 先把芯片状态摆好再切组�
   }
   syncSettingsChips(page);
   centerActiveChip(page, key);
+  setSettingsMode(page, key);
   /* 只把页面自身的滚动容器顶到开头。早先这里用 page.scrollIntoView({block:'start'})，
      它会把所有能滚的祖先都滚一遍：挂载容器（.app 的父元素）overflow:hidden 但程序化可滚，
      底栏药丸在流里把它撑到 2114px，于是 scrollIntoView 把挂载容器滚了 80px —— 正好是一个顶栏的高度，
@@ -456,7 +452,9 @@ function paintSettingsMobile() {
     anchors.innerHTML = panes.map(pane => {
       const key = paneKeyOf(pane);
       return '<button type="button" role="tab" aria-selected="false" data-settings-anchor="' + key + '">' +
-        esc(SETTINGS_PANE_NAMES[key] || key) + '</button>';
+        '<b>' + esc(SETTINGS_PANE_NAMES[key] || key) + '</b>' +
+        '<small>' + esc(SETTINGS_PANE_SUMMARY[key] || '') + '</small>' +
+        '<i aria-hidden="true">›</i></button>';
     }).join('');
     const layout = page.querySelector('.settings-layout');
     if (layout) layout.parentNode.insertBefore(anchors, layout);
@@ -464,12 +462,70 @@ function paintSettingsMobile() {
     anchors.onclick = event => {
       const chip = event.target.closest('[data-settings-anchor]');
       if (!chip) return;
+      // 一级列表点进去 → 二级页：列表收起、面板单独显示、顶部留返回条。
       switchSettingsPane(page, chip.dataset.settingsAnchor);
+      setSettingsMode(page, chip.dataset.settingsAnchor);
     };
   }
+  ensureSettingsBack(page);
+  // 每次重新进入设置页都先回到一级列表；从主题入口/插件深链进来的分组由
+  // switchSettingsPane 在这之后自己打开。
+  setSettingsMode(page, '');
   ensureActivePane(page);
   syncSettingsChips(page);
   observeSettingsPanes(page);
+}
+
+/* ---------- 设置两级：列表 ↔ 分组 ----------
+   手机设置从「芯片标签页」改成「一级列表 + 二级页」：一屏就是 13 个分组，
+   点一行进去看内容，返回条把用户送回列表；系统返回键也走同一层。 */
+function ensureSettingsBack(page) {
+  let bar = page.querySelector('.settings-backbar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'settings-backbar';
+    bar.hidden = true;
+    bar.innerHTML = '<button type="button" data-settings-back aria-label="返回设置列表">‹ 返回设置列表</button>';
+    const layout = page.querySelector('.settings-layout');
+    if (layout && layout.parentNode) layout.parentNode.insertBefore(bar, layout);
+    else page.appendChild(bar);
+    bar.onclick = event => {
+      if (!event.target.closest('[data-settings-back]')) return;
+      setSettingsMode(page, '');
+    };
+  }
+  return bar;
+}
+
+function setSettingsMode(page, key) {
+  if (!page) return;
+  // 桌面那边会把「文字稿/AI/模型」在没有字幕插件时改落到「插件」分组；
+  // 手机列表要跟着显示真正打开的那一组，否则点哪都是插件页、返回条却写着别的名字。
+  const actual = key ? (paneKeyOf(page.querySelector('.settings-pane.active')) || key) : '';
+  if (actual) page.dataset.mtPane = String(actual);
+  else delete page.dataset.mtPane;
+  const bar = page.querySelector('.settings-backbar');
+  if (bar) bar.hidden = !actual;
+  const list = page.querySelector('.settings-anchors');
+  if (list) list.hidden = !!actual;
+  // 二级页里顶部不再重复分组名（返回条已说明「在哪、怎么退」）
+  page.querySelectorAll('.settings-pane').forEach(pane => {
+    const t = pane.querySelector(':scope > .settings-gtitle');
+    if (t) t.hidden = !!actual;
+  });
+  if (actual) {
+    try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); } catch (err) { window.scrollTo(0, 0); }
+    try { page.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (err) {}
+  }
+}
+
+/* 同一页再次进入（比如从首页主题入口）时回到列表态；深链点开的具体分组由
+   switchSettingsPane 自己设置 data-mt-pane，所以这里只处理没有目标分组的情况。 */
+function resetSettingsMode() {
+  const page = $('page-settings');
+  if (!page) return;
+  ensureSettingsBack(page);
+  if (!page.dataset.mtPane) setSettingsMode(page, '');
 }
 
 /* ---------- 安卓系统返回键 ---------- */
@@ -557,6 +613,9 @@ function goBackRoute() {
 /** 返回键总入口：返回 true 表示「页面处理了」，false 才让系统退应用。 */
 function handleAndroidBack() {
   try {
+    // 设置二级页：先退回一级列表，再谈退页面。
+    const settingsPage = $('page-settings');
+    if (settingsPage && settingsPage.dataset.mtPane) { setSettingsMode(settingsPage, ''); return true; }
     if (closeTopOverlay()) return true;
     // 播放页（body.player-open）先退出到上一页，音频继续在底栏走。
     if (document.body.classList.contains('player-open')) {
@@ -617,6 +676,20 @@ function initMobileNav() {
   document.addEventListener('myt:settings', () => { renderNavSlots(); bindNavSlots(); paintSettingsMobile(); });
   document.addEventListener('myt:open-sheet', () => openMoreSheet());
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMoreSheet(); });
+  // 外接键盘（平板/安卓盒子）：第一次按键给一次映射提示，之后不再打扰。
+  let keyHinted = false;
+  try { keyHinted = sessionStorage.getItem('myt-key-hint') === '1'; } catch (e) {}
+  document.addEventListener('keydown', event => {
+    if (keyHinted) return;
+    if (event.target && event.target.closest && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+    const codes = ['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyJ', 'KeyK', 'KeyM', 'Slash'];
+    // 安卓外接键盘/系统注入的按键可能没有 code，用 key 兜一层。
+    const keys = [' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'j', 'J', 'k', 'K', 'm', 'M', '/'];
+    if (!codes.includes(event.code) && !keys.includes(event.key)) return;
+    keyHinted = true;
+    try { sessionStorage.setItem('myt-key-hint', '1'); } catch (e) {}
+    showToast('⌨ 空格 播放/暂停 · ←→ −15/+30s · ↑↓ 逐句 · M 静音 · / 搜本集', 7000);
+  });
   // applyRoute 先跑、这里补一刀：让「更多」在二级页亮起来。
   window.addEventListener('hashchange', () => setTimeout(syncMoreActive, 0));
   // 返回键：Kotlin 侧 evaluateJavascript 调 window.__mtAndroidBack()，
@@ -637,3 +710,4 @@ export {
   NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
   openMoreSheet, recordBackEntry, renderBottomNav, renderNavSlots, resetBottomSlots,
 };
+

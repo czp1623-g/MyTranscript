@@ -6,17 +6,35 @@
 //   二级页（详情/设置/队列…）顶栏变成「返回 + 页面名」，标题就是来路。
 // 只改手机：桌面一行不动，靠 html[data-ui="mobile"] 和 data-mt-layout 两个开关。
 
-import { $ } from './00-runtime.js';
-import { app, navigate, readAllProgress } from './05-transport-transcript-nav.js';
-import { lazyFn, registerLayer } from './00-layers.js';
+import { $, audio, state } from './00-runtime.js';
+import { app, navigate, readAllProgress, episodesOf, playTarget, notifyPlayTargetFailure, showByKey, seekBy, isPlayed, isSubscribed, catalogLatest, offlineEntries, downloadInfo, fmtBytes, applyRate, toggleFavorite, isFavorite, downloadEpisode, copyPlain, routeHash } from './05-transport-transcript-nav.js';
+import { esc, fmt, showToast } from './01-theme-reader-shell.js';
+import { lazyFn, layerObject, registerLayer } from './00-layers.js';
+import { mtRouteApplied, mtCoverIn, mtCoverOut } from './22-mobile-motion.js';
+
+const THEME_NAMES = layerObject('05-transport-transcript-nav', 'THEME_NAMES');
+
+const coverHTML = lazyFn('06-catalog-feeds-search', 'coverHTML');
+const showCategoryText = lazyFn('07-routes-pages', 'showCategoryText');
+const categoryLabel = lazyFn('07-routes-pages', 'categoryLabel');
 
 const PRIMARY = ['home', 'library', 'radio', 'discover', 'me'];
-const WEEKDAY = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+/* 原型首页日期是「12月5日 周六」（短格式），不是「星期六」 */
+const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 const openMoreSheet = lazyFn('17-mobile-nav', 'openMoreSheet');
 
 function isMobile() {
   return document.documentElement.dataset.ui === 'mobile';
+}
+
+// 路由 hash 的片段是 encodeURIComponent 过的（slug 里可能有 %、/、中文）。
+// 直接 split 拿到的是编码态，`99%-invisible` 这类 slug 会查不到节目，页面只剩空壳。
+function mtHashArgs() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  return raw.split('/').filter(Boolean).map(part => {
+    try { return decodeURIComponent(part); } catch (err) { return part; }
+  });
 }
 
 function greeting(hour) {
@@ -32,14 +50,53 @@ function putCount(id, value) {
   if (el) el.textContent = String(Math.max(0, Number(value) || 0));
 }
 
-function paintHomeHead() {
+const mtIcon = name => '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#' + name + '"/></svg>';
+const mtIb = (attr, icon, label) =>
+  '<button class="mt-ib" type="button" ' + attr + ' aria-label="' + label + '" title="' + label + '">' + mtIcon(icon) + '</button>';
+
+/* 一级页大标题（原型 topBig）：52px 行（左页面名、右动作）+ 28px 标题 + 13px 副标题。
+   一级页共用这一块，二级页走 navbar 形态（返回键 + 标题）。 */
+function paintHomeHead(page) {
+  const pageName = page || (String(location.hash || '').replace(/^#\/?/, '').split('/')[0] || 'home');
+  const barTitle = $('mtHomeBarTitle');
   const date = $('mtHomeDate');
+  const title = $('mtHomeGreet');
+  const actions = $('mtHomeActions');
+  const now = new Date();
+  const today = (now.getMonth() + 1) + '月' + now.getDate() + '日 ' + WEEKDAY[now.getDay()];
+
+  const HEADS = {
+    home: { title: '首页', sub: today },
+    library: { title: '播客', sub: app.subs.length + ' 个订阅' },
+    radio: { title: '电台', sub: (app.stations?.length || 0) + ' 个台' },
+    discover: { title: '发现', sub: '全网播客与本站精选' },
+    // 「我的」原型没有副标题，统计都在本月卡里，这里留空；空副标题整行收掉。
+    me: { title: '我的', sub: '' },
+  };
+  const head = HEADS[pageName] || HEADS.home;
+  if (barTitle) barTitle.textContent = head.title;
+  if (title) title.textContent = head.title;
   if (date) {
-    const now = new Date();
-    date.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 · ' + WEEKDAY[now.getDay()];
+    date.textContent = head.sub;
+    date.parentElement.hidden = !head.sub;
   }
-  const greet = $('mtHomeGreet');
-  if (greet) greet.textContent = greeting(new Date().getHours());
+
+  if (actions) {
+    if (pageName === 'home') {
+      actions.innerHTML = mtIb('data-route="search"', 'i-search', '搜索');
+    } else if (pageName === 'library') {
+      actions.innerHTML =
+        mtIb('data-libview="' + (libView === 'grid' ? 'list' : 'grid') + '"',
+          libView === 'grid' ? 'i-list' : 'i-grid', libView === 'grid' ? '列表视图' : '网格视图') +
+        mtIb('data-mtadd="1"', 'i-plus', '添加播客');
+    } else if (pageName === 'radio') {
+      actions.innerHTML = mtIb('data-route="search"', 'i-search', '搜索') + mtIb('data-mtadd="1"', 'i-plus', '添加电台');
+    } else if (pageName === 'me') {
+      actions.innerHTML = mtIb('data-route="settings"', 'i-settings', '设置');
+    } else {
+      actions.innerHTML = '';
+    }
+  }
 }
 
 /* 骨架可以由主题整块换掉（a/b/c 变体与主题自带骨架），返回键不一定还在。
@@ -60,6 +117,2357 @@ function ensureBackButton() {
   return btn;
 }
 
+/* ---------- 首页内容（1:1 对齐原型 home()） ----------
+   原型结构：继续收听横滑 hero → 今日新单集 rows → 接下来播放 qcard 横滑
+   → 本周收听 week → 为你推荐 rec 横滑。分区间距/字号全部照 screens.css 抄。 */
+
+/* 推荐位「换一批」的游标：点一次往后挪 5 个，到末尾绕回。 */
+let homeRecOffset = 0;
+/* 播客库视图状态（原型 S.libView / S.libChip） */
+let libView = 'grid';
+let libChip = 'all';
+/* 列表页分段：历史（全部/今天/本周）、收藏（全部/节目/单集）、收件箱（全部/未听/有文字稿） */
+let histChip = 'all';
+let favChip = 'all';
+let inboxChip = 'all';
+let libQuery = '';
+
+const MP_CHEV = '<svg class="mp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 5.6 14.8 12 9.2 18.4"/></svg>';
+const MP_PLAY = '<svg class="mp-ic play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.4 5.8v12.4L19.2 12z"/></svg>';
+const MP_REFRESH = '<svg class="mp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.4a6.6 6.6 0 1 0 6.2 8.6"/><path d="M12.4 2.6v3.4h-3.4"/></svg>';
+/* 原型 ic('sort')：两列六点的拖拽把手 */
+const MP_SORT = '<svg class="mp-ic" viewBox="0 0 16 24" aria-hidden="true">' +
+  '<circle cx="5" cy="6" r="1.35"/><circle cx="11" cy="6" r="1.35"/>' +
+  '<circle cx="5" cy="12" r="1.35"/><circle cx="11" cy="12" r="1.35"/>' +
+  '<circle cx="5" cy="18" r="1.35"/><circle cx="11" cy="18" r="1.35"/></svg>';
+
+/* 原型 durText：分钟、小时两级，不显示秒。 */
+function mpDur(sec) {
+  const n = Number(sec) || 0;
+  if (!n) return '';
+  const m = Math.round(n / 60);
+  if (m <= 90) return m + ' 分钟';
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h + ' 小时' + (r ? ' ' + r + ' 分' : '');
+}
+
+/* 原型 ep.ago：今天/昨天/N 天前/N 个月前，粗粒度就够。 */
+function mpAgo(dateStr) {
+  const at = Date.parse(dateStr || '');
+  if (!at) return '';
+  const diff = Date.now() - at;
+  if (diff < 0) return '刚刚';
+  const h = diff / 3600000;
+  if (h < 1) return '刚刚';
+  if (h < 24) return Math.round(h) + ' 小时前';
+  const d = Math.floor(h / 24);
+  if (d === 1) return '昨天';
+  if (d < 30) return d + ' 天前';
+  return Math.round(d / 30) + ' 个月前';
+}
+
+function mpRow(item) {
+  const show = item.show || { slug: item.key, name: item.show || item.key, key: item.key };
+  const key = item.key || show.slug;
+  const epId = item.ep || item.id || '';
+  const meta = [
+    esc(show.name || item.show || ''),
+    esc(mpDur(item.duration)),
+    esc(mpAgo(item.date)),
+  ].filter(Boolean).join('<i class="mp-dot"></i>');
+  return '<div class="mp-row" data-open-episode data-key="' + esc(key) + '" data-ep="' + esc(epId) + '">' +
+    coverHTML(show, 'mp-art', 96) +
+    '<div class="mp-row-main"><span class="mp-row-t">' + esc(item.title || '(无标题)') + '</span>' +
+    '<span class="mp-row-s">' + meta + '</span></div>' +
+    '<span class="mp-row-play" data-play-episode data-key="' + esc(key) + '" data-ep="' + esc(epId) +
+      '" aria-label="播放" role="button">' + MP_PLAY + '</span></div>';
+}
+
+function paintHomeMobile() {
+  if (!isMobile()) return;
+  const page = $('page-home');
+  if (!page) return;
+  // 主题自带首页（customHomeMount 有内容）时不接管，避免和主题打架。
+  const custom = $('customHomeMount');
+  const themed = !!custom && !custom.hidden && custom.childElementCount > 0;
+  page.classList.toggle('mt-themed-home', themed);
+  let host = $('mtHomeBody');
+  if (themed) { if (host) host.hidden = true; return; }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtHomeBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const progress = readAllProgress() || {};
+  const continuing = Object.entries(progress).map(([progressId, rec]) => {
+    const key = rec.key || progressId.split(':')[0];
+    const epId = progressId.slice(key.length + 1).replace(/^:/, '');
+    const target = playTarget(key, epId);
+    if (!target.ok) return null;
+    return { key, epId, rec, show: target.show };
+  }).filter(Boolean)
+    .filter(item => Number(item.rec.t) > 5 && (!item.rec.d || Number(item.rec.t) < Number(item.rec.d) - 30))
+    .sort((a, b) => (Number(b.rec.at) || 0) - (Number(a.rec.at) || 0))
+    .slice(0, 8);
+
+  const subs = app.subs.map(s => showByKey(s.key)).filter(Boolean);
+  const recent = [];
+  for (const show of subs) for (const ep of episodesOf(show).slice(0, 3)) recent.push({ show, ep });
+  recent.sort((a, b) => (Date.parse(b.ep.date) || 0) - (Date.parse(a.ep.date) || 0));
+
+  const queue = (app.queue || []).slice(0, 12);
+
+  // 首次启动（一个订阅都没有）：原型 homeEmpty 只留一张三步引导卡 + 一段说明。
+  if (!subs.length && !continuing.length) {
+    host.innerHTML =
+      '<section class="mp-sec first"><div class="mp-onboard">' +
+        '<h2>你的播客还没有内容</h2><p>三步就能开始读播客。</p>' +
+        '<div class="mp-steps">' +
+          '<button type="button" class="mp-step" data-mt-onboard="builtin"><span class="mp-step-n">1</span>' +
+            '<span class="mp-step-t"><b>导入内置精选源</b><small>14 个带双语文字稿的节目</small></span>' + MP_CHEV + '</button>' +
+          '<button type="button" class="mp-step" data-mt-onboard="rss"><span class="mp-step-n">2</span>' +
+            '<span class="mp-step-t"><b>通过 RSS 添加</b><small>粘贴任意播客的 RSS 地址</small></span>' + MP_CHEV + '</button>' +
+          '<button type="button" class="mp-step" data-mt-onboard="discover"><span class="mp-step-n">3</span>' +
+            '<span class="mp-step-t"><b>先去发现页逛逛</b><small>排行榜里挑一个感兴趣的</small></span>' + MP_CHEV + '</button>' +
+        '</div></div></section>' +
+      '<section class="mp-sec"><div class="mp-head"><h2>为什么是「读」播客</h2></div>' +
+        '<div class="mp-note">每集都有逐词对齐的中英文字稿：点句子跳播、点单词查词、选中句子做笔记。听不懂的地方，读一遍就懂了。</div></section>';
+    return;
+  }
+
+  // 本周收听：最近 7 天（今天在右），按进度换算收听秒数
+  const records = Object.entries(progress).map(([, rec]) => rec);
+  const week = [];
+  let maxDay = 1, weekTotal = 0;
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i);
+    const next = new Date(d); next.setDate(next.getDate() + 1);
+    const sec = records
+      .filter(rec => Number(rec.at) >= d.getTime() && Number(rec.at) < next.getTime())
+      .reduce((sum, rec) => sum + Math.min(Number(rec.t) || 0, Number(rec.d) || Number(rec.t) || 0), 0);
+    week.push({ sec, label: ['日', '一', '二', '三', '四', '五', '六'][d.getDay()], on: i === 0 });
+    maxDay = Math.max(maxDay, sec);
+    weekTotal += sec;
+  }
+  // 连续收听：从今天（或昨天）往前数连续有记录的天数
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    const day = week.length && i < 7 ? week[week.length - 1 - i] : null;
+    let sec = 0;
+    if (day) sec = day.sec;
+    else {
+      const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i);
+      const next = new Date(d); next.setDate(next.getDate() + 1);
+      sec = records.filter(rec => Number(rec.at) >= d.getTime() && Number(rec.at) < next.getTime()).length;
+    }
+    if (!sec) { if (i === 0) continue; break; }
+    streak += 1;
+  }
+
+  const recPool = (app.builtinShows || []).filter(show => show.feed && !app.subs.some(s => s.key === show.slug));
+  const recs = recPool.length
+    ? Array.from({ length: Math.min(5, recPool.length) }, (_, i) => recPool[(homeRecOffset + i) % recPool.length])
+    : [];
+
+  const secHead = (title, more) =>
+    '<div class="mp-head"><h2>' + title + '</h2>' + (more || '') + '</div>';
+  const moreLink = (label, route, icon) =>
+    '<button type="button" class="mp-more" data-route="' + route + '">' + label + (icon || MP_CHEV) + '</button>';
+
+  let html = '';
+
+  // 1) 继续收听
+  html += '<section class="mp-sec first">' + secHead('继续收听', moreLink('全部', 'history')) +
+    (continuing.length
+      ? '<div class="mp-hscroll">' + continuing.map(item => {
+        const rec = item.rec;
+        const pct = rec.d ? Math.min(100, Math.round((Number(rec.t) / Number(rec.d)) * 100)) : 0;
+        const left = rec.d ? Math.max(1, Math.round((Number(rec.d) - Number(rec.t)) / 60)) : 0;
+        return '<div class="mp-hero" data-open-episode data-key="' + esc(item.key) + '" data-ep="' + esc(item.epId) + '">' +
+          '<div class="mp-hero-top">' + coverHTML(item.show, 'mp-hero-art', 256) +
+          '<div class="mp-hero-txt"><span class="mp-hero-show">' + esc(item.show.name || rec.show || '') + '</span>' +
+          '<div class="mp-hero-title">' + esc(rec.title || '') + '</div></div></div>' +
+          '<div class="mp-hero-prog"><div class="mp-prog"><i style="width:' + pct + '%"></i></div>' +
+          '<span>' + (left ? '剩 ' + left + ' 分钟' : '已听完') + '</span></div>' +
+          '<div class="mp-hero-act">' +
+          '<button type="button" class="mp-btn primary" data-play-episode data-key="' + esc(item.key) + '" data-ep="' + esc(item.epId) + '">' + MP_PLAY + '继续播放</button>' +
+          '<button type="button" class="mp-btn soft" data-open-episode data-key="' + esc(item.key) + '" data-ep="' + esc(item.epId) + '">读文字稿</button>' +
+          '</div></div>';
+      }).join('') + '</div>'
+      : '<p class="mp-empty">还没有收听记录；订阅后新单集会出现在这里。</p>') + '</section>';
+
+  // 2) 今日新单集
+  html += '<section class="mp-sec">' + secHead('今日新单集',
+    app.inbox.length ? moreLink('收件箱 ' + app.inbox.length, 'inbox') : '') +
+    (recent.length
+      ? '<div class="mp-rows">' + recent.slice(0, 5).map(item => mpRow({
+        key: item.show.slug, ep: item.ep.id, title: item.ep.title,
+        show: item.show, date: item.ep.date, duration: item.ep.duration,
+      })).join('') + '</div>'
+      : '<p class="mp-empty">订阅节目的最近更新会出现在这里。</p>') + '</section>';
+
+  // 3) 接下来播放
+  html += '<section class="mp-sec">' + secHead('接下来播放',
+    app.queue.length ? moreLink('队列 ' + app.queue.length, 'queue') : '') +
+    (queue.length
+      ? '<div class="mp-hscroll">' + queue.map(item => {
+        const show = showByKey(item.key) || { slug: item.key, name: item.show, key: item.key };
+        return '<button type="button" class="mp-qcard" data-open-episode data-key="' + esc(item.key) + '" data-ep="' + esc(item.ep) + '">' +
+          coverHTML(show, 'mp-ql-art', 296) + '<span class="mp-q-t">' + esc(item.title || '(无标题)') + '</span>' +
+          '<span class="mp-q-m">' + esc(mpDur(item.duration)) + '</span></button>';
+      }).join('') + '</div>'
+      : '<p class="mp-empty">队列是空的。在播客或单集页点「＋ 队列」。</p>') + '</section>';
+
+  // 4) 本周收听
+  const wh = Math.floor(weekTotal / 3600);
+  const wm = Math.floor((weekTotal % 3600) / 60);
+  html += '<section class="mp-sec">' + secHead('本周收听', weekTotal ? moreLink('详情', 'stats') : '') +
+    (weekTotal
+      ? '<div class="mp-week"><div class="mp-week-nums"><div class="mp-week-big">' + wh + '<small>小时</small>' + wm +
+        '<small>分</small></div><div class="mp-week-sub">连续收听 ' + streak + ' 天</div></div>' +
+        '<div class="mp-week-bars">' + week.map(d => '<div><i' + (d.on ? ' class="on"' : '') +
+          ' style="height:' + Math.max(3, Math.round(d.sec / maxDay * 34)) + 'px"></i><span>' + d.label + '</span></div>').join('') +
+        '</div></div>'
+      : '<p class="mp-empty">听过的单集会计入本周统计。</p>') + '</section>';
+
+  // 5) 为你推荐
+  html += '<section class="mp-sec">' + secHead('为你推荐',
+    recs.length ? '<button type="button" class="mp-more mp-refresh">' + MP_REFRESH + '换一批</button>' : '') +
+    (recs.length
+      ? '<div class="mp-hscroll">' + recs.map(show =>
+        '<div class="mp-rec"><div class="mp-rec-top">' + coverHTML(show, 'mp-rec-art', 128) +
+        '<div class="mp-rec-txt"><div class="mp-rec-t">' + esc(show.name || show.slug) + '</div>' +
+        '<div class="mp-rec-s">' + esc(showCategoryText(show, 2) || '内置节目') + '</div></div></div>' +
+        (show.description ? '<div class="mp-rec-d">' + esc(show.description) + '</div>' : '') +
+        '<div class="mp-rec-foot"><span>' + episodesOf(show).length + ' 集</span>' +
+        mtSubBtn(show) + '</div></div>').join('') + '</div>'
+      : '<p class="mp-empty">所有内置节目都已订阅。</p>') + '</section>';
+
+  host.innerHTML = html;
+
+  // 底栏首页角标 = 收件箱未读数（原型 nav 上的 .dot.num）
+  const badge = $('navHomeBadge');
+  if (badge) {
+    const n = app.inbox.length;
+    badge.hidden = n <= 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+  }
+}
+
+/* ---------- 发现（1:1 对齐原型 discover()） ----------
+   field 搜索 → 分类 chips → 排行榜横卡（名次压在封面左下）→ 精选合集 → 本站目录。 */
+/* 原型发现页首屏默认选中「科技」（黑底 chip），不是全未选中 */
+let discChip = '科技';
+/* 发现页搜索框的输入值：重绘（切 chip、订阅变化）时留住已输入的文字 */
+let discQuery = '';
+
+function mtCatalogPool() {
+  const cat = Array.isArray(app.catalog) ? app.catalog : [];
+  return cat.length ? cat : (app.builtinShows || []).filter(show => show.feed);
+}
+
+function mtShowCats(show) {
+  // 目录里的分类是英文枚举，界面统一走 categoryLabel 翻成中文，别把 News 直接怼给人看。
+  const raw = Array.isArray(show.categories) && show.categories.length ? show.categories : [];
+  const labels = raw.map(value => categoryLabel(value)).filter(Boolean);
+  if (labels.length) return labels;
+  const text = showCategoryText(show, 2);
+  return text ? text.split(/[·/、]/).map(s => s.trim()).filter(Boolean) : [];
+}
+
+function mtSubBtn(show, cls) {
+  const on = app.subs.some(s => s.key === show.slug);
+  return '<button type="button" class="' + (cls || 'mp-btn soft sm') + '" data-sub-toggle="' + esc(show.slug) + '">' +
+    (on ? '✓ 已订阅' : '订阅') + '</button>';
+}
+
+function paintDiscoverMobile() {
+  if (!isMobile()) return;
+  const page = $('page-discover');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtDiscoverBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtDiscoverBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const pool = mtCatalogPool();
+  const cats = ['科技', '设计', '心理', '历史', '犯罪', '商业', '科学', '音乐'];
+  // 分类 chip 只做过滤；这一档没有节目时回落到全量，别把首屏清空
+  const filtered = discChip ? pool.filter(show => mtShowCats(show).includes(discChip)) : pool;
+  const chipPool = filtered.length ? filtered : pool;
+  // 原型排行榜不跟分类 chip 联动（chip 只切本站目录那一组），横滑固定 8 张
+  const ranked = pool.slice()
+    .sort((a, b) => (Number(b.episode_count) || episodesOf(b).length) - (Number(a.episode_count) || episodesOf(a).length))
+    .slice(0, 8);
+
+  const chart = ranked.map((show, i) =>
+    '<div class="mp-chart">' +
+      '<button type="button" class="mp-chart-hit" data-open-podcast="' + esc(show.slug) + '">' +
+        coverHTML(show, 'mp-chart-art', 300) +
+        '<span class="mp-rank">' + (i + 1) + '</span></button>' +
+      '<div class="mp-chart-name">' + esc(show.name || show.slug) + '</div>' +
+      '<div class="mp-chart-host">' + esc(mtShowCats(show)[0] || '播客') + '</div>' +
+      '<div class="mp-chart-sub">' + mtSubBtn(show) + '</div>' +
+    '</div>').join('');
+
+  // 精选合集：按现有目录里出现最多的分类拼两张卡（真实数据，不写死文案）
+  const catCount = new Map();
+  for (const show of pool) for (const c of mtShowCats(show)) catCount.set(c, (catCount.get(c) || 0) + 1);
+  const topCats = [...catCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
+  const collects = topCats.map(([cat, count]) => {
+    const inCat = pool.filter(show => mtShowCats(show).includes(cat)).slice(0, 3);
+    const eps = inCat.reduce((sum, show) => sum + (Number(show.episode_count) || episodesOf(show).length), 0);
+    return '<div class="mp-collect"><div class="mp-collect-h">' + coverHTML(inCat[0], 'mp-collect-art', 112) +
+      '<div><div class="mp-collect-t">' + esc(cat) + '精选</div>' +
+      '<div class="mp-collect-s">' + count + ' 个节目 · 共 ' + eps + ' 集</div></div></div>' +
+      '<div class="mp-collect-b">' + esc((inCat[0]?.description || '按顺序听完这一组，是理解这个门类最快的路。').slice(0, 80)) + '</div>' +
+      '<div class="mp-collect-row">' + inCat.map(show =>
+        '<button type="button" class="mp-collect-cell" data-open-podcast="' + esc(show.slug) + '">' +
+        coverHTML(show, 'mp-collect-thumb', 112) + '</button>').join('') + '</div></div>';
+  }).join('');
+
+  const catalogRows = chipPool.slice(0, 4).map(show =>
+    '<div class="mp-row">' + coverHTML(show, 'mp-art', 112) +
+    '<div class="mp-row-main" data-open-podcast="' + esc(show.slug) + '"><span class="mp-row-t">' + esc(show.name || show.slug) + '</span>' +
+    '<span class="mp-row-s">' + esc((show.description || mtShowMeta(show)).slice(0, 30)) + '</span></div>' +
+    '<span class="mp-row-act">' + mtSubBtn(show) + '</span></div>').join('');
+
+  host.innerHTML =
+    '<div class="mlib-search"><div class="mp-field">' + MP_SEARCH +
+      '<input id="mtDiscQ" placeholder="搜索全网播客、节目、主题" autocomplete="off" enterkeyhint="search" value="' + esc(discQuery) + '"></div></div>' +
+    '<div class="mp-chips">' + cats.map(c =>
+      '<button type="button" class="mp-chip' + (discChip === c ? ' on' : '') + '" data-discchip="' + esc(c) + '">' + c + '</button>'
+    ).join('') + '</div>' +
+    '<section class="mp-sec"><div class="mp-head"><h2>排行榜</h2>' +
+      '<button type="button" class="mp-more" data-route="search">美国 · 总榜' + MP_CHEV + '</button></div>' +
+      (chart ? '<div class="mp-hscroll mp-charts">' + chart + '</div>' : '<p class="mp-empty">没有可排行的节目。</p>') + '</section>' +
+    (collects ? '<section class="mp-sec"><div class="mp-head"><h2>精选合集</h2></div>' + collects + '</section>' : '') +
+    (catalogRows ? '<section class="mp-sec"><div class="mp-head"><h2>本站目录</h2>' +
+      '<span class="mp-sub">' + chipPool.length + ' 个节目 · 全部有双语文字稿</span></div>' +
+      '<div class="mp-rows">' + catalogRows + '</div></section>' : '');
+
+  // 搜索框原来是可以打字、但回车什么都不发生（原型那边同样是假输入框）。
+  // 这里接到真搜索：回车 / 软键盘「搜索」→ #/search/<关键词>，07 会渲染结果。
+  const discQ = $('mtDiscQ');
+  if (discQ) {
+    const go = () => {
+      const q = String(discQ.value || '').trim();
+      if (!q) return;
+      discQuery = q;
+      mtSaveRecent(q);
+      navigate('search', [q]);
+    };
+    discQ.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === 'Go' || event.keyCode === 13) { event.preventDefault(); go(); }
+    });
+    discQ.addEventListener('search', go);
+  }
+}
+
+/* ---------- 播客库（1:1 对齐原型 library()） ----------
+   搜索 field → 4 个 chip → 两列封面网格（右上未读角标）+ 名称/集数；
+   列表视图是 56 封面 + 名称/集数 + ›。 */
+const MP_BACK = mtIcon('i-back');
+const MP_SEARCH = '<svg class="mp-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4 20 20"/></svg>';
+
+function mtUnread(show) {
+  // 「未读」按收件箱算：只有真正新到、还没点开过的单集才画角标。
+  return app.inbox.filter(item => item.showKey === show.slug).length;
+}
+
+function mtShowMeta(show) {
+  const eps = episodesOf(show).length;
+  const unread = mtUnread(show);
+  // 0 集的节目什么都不标：以前会写「0 集 · 已听完」，读起来像在自相矛盾。
+  if (!eps) return '0 集';
+  return eps + ' 集' + (unread ? ' · ' + unread + ' 集未读' : ' · 已听完');
+}
+
+function paintLibraryMobile() {
+  if (!isMobile()) return;
+  const page = $('page-library');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtLibraryBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtLibraryBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const query = libQuery.trim().toLowerCase();
+  let list = app.subs.map(s => showByKey(s.key)).filter(Boolean);
+  if (libChip === 'unread') list = list.filter(show => mtUnread(show) > 0);
+  if (libChip === 'recent') list = list.slice().sort((a, b) => {
+    const at = show => Date.parse(catalogLatest(show)[0]?.date || '') || 0;
+    return at(b) - at(a);
+  });
+  // 「按分类」：原型是按主分类归并，这里等价成「按分类名 + 节目名」排序
+  // （没有分组标题时，排序比什么都不做更接近原型的阅读顺序）。
+  if (libChip === 'cat') list = list.slice().sort((a, b) => {
+    const ka = (mtShowCats(a)[0] || '') + '\u0000' + (a.name || '');
+    const kb = (mtShowCats(b)[0] || '') + '\u0000' + (b.name || '');
+    return ka.localeCompare(kb, 'zh-Hans-CN');
+  });
+  const filtered = query
+    ? list.filter(show => (show.name + ' ' + (show.description || '')).toLowerCase().includes(query))
+    : list;
+
+  const chips = [['all', '全部'], ['recent', '最近更新'], ['unread', '有未读'], ['cat', '按分类']];
+
+  let html = '<div class="mlib-search"><div class="mp-field">' + MP_SEARCH +
+    '<input id="mtLibQ" placeholder="在我的播客中搜索" autocomplete="off" value="' + esc(libQuery) + '"></div></div>' +
+    '<div class="mp-chips">' + chips.map(c =>
+      '<button type="button" class="mp-chip' + (libChip === c[0] ? ' on' : '') + '" data-libchip="' + c[0] + '">' + c[1] + '</button>'
+    ).join('') + '</div>';
+
+  if (!filtered.length) {
+    html += '<p class="mp-empty" style="padding:12px 20px">' +
+      (query ? '没有匹配的播客。' : '还没有订阅；去发现页挑几个节目。') + '</p>';
+  } else if (libView === 'grid') {
+    html += '<div class="mp-pgrid">' + filtered.map(show => {
+      const unread = mtUnread(show);
+      return '<button type="button" class="mp-pcell" data-open-podcast="' + esc(show.slug) + '">' +
+        '<div class="mp-cell-wrap">' + coverHTML(show, 'mp-cell-art', 320) +
+        (unread ? '<span class="mp-cell-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') + '</div>' +
+        '<div class="mp-pname">' + esc(show.name || show.slug) + '</div>' +
+        '<div class="mp-pmeta">' + esc(mtShowMeta(show)) + '</div></button>';
+    }).join('') + '</div>';
+  } else {
+    html += '<div class="mp-rows">' + filtered.map(show =>
+      '<div class="mp-row" data-open-podcast="' + esc(show.slug) + '">' +
+      coverHTML(show, 'mp-art', 112) +
+      '<div class="mp-row-main"><span class="mp-row-t">' + esc(show.name || show.slug) + '</span>' +
+      '<span class="mp-row-s">' + esc(mtShowMeta(show)) + '</span></div>' +
+      '<span class="mp-rowsep">' + MP_CHEV + '</span></div>').join('') + '</div>';
+  }
+
+  host.innerHTML = html;
+  // 边输入边筛：只隐藏不匹配的单元，不重排 DOM，输入焦点不丢。
+  const input = $('mtLibQ');
+  if (input) {
+    input.addEventListener('input', () => {
+      libQuery = input.value;
+      const q = libQuery.trim().toLowerCase();
+      host.querySelectorAll('.mp-pcell').forEach(cell => {
+        const name = cell.querySelector('.mp-pname')?.textContent || '';
+        cell.hidden = !!q && !name.toLowerCase().includes(q);
+      });
+    });
+  }
+}
+
+/* 电台页的原型版式（正在直播 hero + 台列表）要等 20-radio 暴露目录数据后再接，
+   这里先不改旧版式，只保证 syncMobileShell 不炸。 */
+/* ---------- 播放器封面页（对齐原型 playerCover：大封面 + 进度 + 三键 + 快捷芯片） ----------
+   只为手机做：桌面播放器/字幕区在手机播放态整体让位，这一层直接读 state + audio，
+   控制都转发给底部原有按钮（#play / #prevEpBtn / #nextEpBtn / #back），不重造播放逻辑。 */
+let mtPcBound = false;
+let mtPcClassObserver = null;
+let mtPcHideTimer = 0;
+
+function mtPlayerShowInfo() {
+  const show = state.show || {};
+  return {
+    title: state.current?.title || '(无标题)',
+    show: show.name || '',
+    key: show.slug || '',
+  };
+}
+
+function mtPlayerSync() {
+  const el = $('mtPlayerCover');
+  if (!el) return;
+  const open = document.body.classList.contains('player-open') && isMobile();
+  if (!open) {
+    /* 收起：整页 240ms 加速滑出 + 封面飞回药丸（原型 detent10 / cover FLIP），
+       播完再 hidden —— 直接 hidden 会把退场动画一起吞掉。 */
+    if (el.dataset.opened) {
+      el.dataset.opened = '';
+      el.hidden = false;
+      el.classList.remove('mt-pv-in');
+      el.classList.add('mt-pv-out');
+      mtCoverOut($('mtPcArt'));
+      document.body.classList.add('mt-mini-back');
+      clearTimeout(mtPcHideTimer);
+      mtPcHideTimer = setTimeout(() => {
+        if (document.body.classList.contains('player-open')) return;
+        el.hidden = true;
+        el.classList.remove('mt-pv-out');
+        document.body.classList.remove('mt-mini-back');
+      }, 260);
+    } else if (!el.classList.contains('mt-pv-out')) {
+      el.hidden = true;
+    }
+    return;
+  }
+  el.hidden = false;
+  if (!el.dataset.opened) {
+    el.dataset.opened = '1';
+    clearTimeout(mtPcHideTimer);
+    document.body.classList.remove('mt-mini-back');
+    el.classList.remove('mt-pv-out');
+    /* 整页从下方滑入（原型 mPvIn 420ms 减速），封面单独从药丸那张长过来（FLIP 420ms）。 */
+    el.classList.add('mt-pv-in');
+    setTimeout(() => el.classList.remove('mt-pv-in'), 560);
+    mtCoverIn($('mtPcArt'));
+  }
+  const info = mtPlayerShowInfo();
+  const title = $('mtPcTitle');
+  const sub = $('mtPcShow');
+  if (title) title.textContent = info.title;
+  if (sub) sub.textContent = info.show;
+  const art = $('mtPcArt');
+  if (art && art.dataset.key !== info.key + '|' + (state.current?.id || '')) {
+    art.dataset.key = info.key + '|' + (state.current?.id || '');
+    art.innerHTML = '';
+    if (state.show) art.innerHTML = coverHTML(state.show, 'mt-pc-art', 320);
+    art.classList.toggle('is-live', !!state.stream);
+  }
+  // 音频元素由 00-runtime 创建，不在 DOM 里（$('audio') 恒为 null）：必须用运行时导出的 audio，
+  // 否则进度条不动、播放键永远显示「播放」——看起来就是「按钮全都没反应」。
+  const media = audio;
+  const dur = Number(media?.duration) || Number(state.current?.duration) || 0;
+  const cur = Number(media?.currentTime) || 0;
+  const pct = dur ? Math.min(100, (cur / dur) * 100) : 0;
+  const fill = $('mtPcFill');
+  if (fill) fill.style.width = pct + '%';
+  const knob = $('mtPcKnob');
+  if (knob) knob.style.left = pct + '%';
+  const curEl = $('mtPcCur');
+  if (curEl) curEl.textContent = fmt(cur);
+  const leftEl = $('mtPcLeft');
+  if (leftEl) leftEl.textContent = dur ? '−' + fmt(Math.max(0, dur - cur)) : '—';
+  const toggle = $('mtPcPlay');
+  const playing = !!(media && !media.paused && !media.ended);
+  if (toggle) toggle.classList.toggle('playing', playing);
+  el.classList.toggle('is-playing', playing);
+}
+
+function mtEnsurePlayerCover() {
+  if (!isMobile()) return;
+  let el = $('mtPlayerCover');
+  if (el) return;
+  el = document.createElement('div');
+  el.id = 'mtPlayerCover';
+  el.className = 'mt-pcover';
+  el.hidden = true;
+  el.innerHTML =
+    '<div class="mt-pc-grab"><button type="button" class="mt-pc-close" data-mtpc-close aria-label="收起播放器">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10.5 12 15.5 17 10.5"/></svg></button>' +
+      '<span class="mt-pc-kicker">正在播放</span>' +
+      '<button type="button" class="mt-pc-more" data-mtpc-more aria-label="更多">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg></button></div>' +
+    '<div class="mt-pc-artbox" id="mtPcArt"></div>' +
+    '<h2 id="mtPcTitle">—</h2>' +
+    '<div class="mt-pc-show" id="mtPcShow"></div>' +
+    '<div class="mt-pc-seek" data-mtpc-seek><div class="mt-pc-track"><i id="mtPcFill"></i><span id="mtPcKnob" class="mt-pc-knob"></span></div>' +
+      '<div class="mt-pc-times"><span class="num" id="mtPcCur">—</span><span class="num" id="mtPcLeft">—</span></div></div>' +
+    '<div class="mt-pc-ctl">' +
+      '<button type="button" class="mt-pc-btn" data-mtpc-prev aria-label="上一集">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-8 6 8 6z"/></svg></button>' +
+      '<button type="button" class="mt-pc-btn skip" data-mtpc-back aria-label="后退 15 秒">−15″</button>' +
+      '<button type="button" class="mt-pc-play" id="mtPcPlay" data-mtpc-toggle aria-label="播放/暂停">' +
+        '<svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 5.6 19 12 8.2 18.4z"/></svg>' +
+        '<svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="3.6" height="14" rx="1.4"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.4"/></svg></button>' +
+      '<button type="button" class="mt-pc-btn skip" data-mtpc-forward aria-label="前进 30 秒">+30″</button>' +
+      '<button type="button" class="mt-pc-btn" data-mtpc-next aria-label="下一集">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l8 6-8 6z"/></svg></button>' +
+    '</div>' +
+    '<div class="mt-pc-chips">' +
+      [['rate', 'i-speed', '速度'], ['sleep', 'i-sleep', '睡眠'], ['chapter', 'i-chapter', '章节'],
+       ['queue', 'i-queue', '队列'], ['translate', 'i-translate', '译文'], ['download', 'i-download', '下载'],
+       ['share', 'i-share', '分享'], ['star', 'i-star', '收藏']].map(([key, icon, label]) =>
+        '<button type="button" class="mp-chip icon" data-mtpc-action="' + key + '">' + mtIcon(icon) + '<span>' + label + '</span></button>').join('') +
+    '</div>';
+  document.body.appendChild(el);
+
+  // 遮罩显隐只认 body.player-open，但摘掉这个类的是路由渲染（异步、时机不受我们控制，
+  // 实测在慢设备上会晚于 close handler 里那三次 setTimeout 同步），遮罩就留在最上层。
+  // 监听 body class 里 player-open 的翻转作为兜底，任何来源的开关都能同步到。
+  if (!mtPcClassObserver) {
+    let wasOpen = document.body.classList.contains('player-open');
+    mtPcClassObserver = new MutationObserver(() => {
+      const nowOpen = document.body.classList.contains('player-open');
+      if (nowOpen === wasOpen) return;
+      wasOpen = nowOpen;
+      mtPlayerSync();
+    });
+    mtPcClassObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  const click = id => { const btn = $(id); if (btn) btn.click(); };
+  el.addEventListener('click', event => {
+    if (event.target.closest('[data-mtpc-close]')) {
+      goBack();
+      // 播放页遮罩的显隐由 mtPlayerSync 读 body.player-open 决定，而 goBack 只改路由、
+      // 渲染是异步的：只调 goBack 时遮罩会留在最上层（模拟器实测点「收起」后整页还是播放器）。
+      mtPlayerSync();
+      setTimeout(mtPlayerSync, 60);
+      setTimeout(mtPlayerSync, 260);
+      return;
+    }
+    // 封面即入口：点封面/标题进阅读页（原型靠上滑，这里补一个单指可达的动作）。
+    if (event.target.closest('#mtPcArt') || event.target.closest('#mtPcTitle')) { mtSetReaderMode(true); return; }
+    if (event.target.closest('[data-mtpc-prev]')) { click('prevEpBtn'); return; }
+    if (event.target.closest('[data-mtpc-next]')) { click('nextEpBtn'); return; }
+    if (event.target.closest('[data-mtpc-toggle]')) { click('play'); return; }
+    if (event.target.closest('[data-mtpc-back]')) { click('back'); return; }
+    if (event.target.closest('[data-mtpc-forward]')) { click('forward'); return; }
+    const action = event.target.closest('[data-mtpc-action]');
+    if (action) {
+      try { mtPcAction(action.dataset.mtpcAction, action); } catch (err) { console.error(err); }
+      return;
+    }
+    if (event.target.closest('[data-mtpc-more]')) { mtPcAction('more'); }
+  });
+
+  const bar = el.querySelector('[data-mtpc-seek]');
+  if (bar && !mtPcBound) {
+    mtPcBound = true;
+    const seek = ev => {
+      const media = audio;
+      if (!media || !Number.isFinite(media.duration)) return;
+      const rect = bar.getBoundingClientRect();
+      const pct = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+      media.currentTime = pct * media.duration;
+      mtPlayerSync();
+    };
+    bar.addEventListener('pointerdown', ev => {
+      seek(ev);
+      /* 拖拽时关掉进度条 1s linear 的追赶，否则手指走、填充在后面爬 */
+      document.body.classList.add('mt-seek-drag');
+      const move = e2 => seek(e2);
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        document.body.classList.remove('mt-seek-drag');
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up, { once: true });
+    });
+  }
+  if (audio && !audio.dataset.mtPc) {
+    audio.dataset.mtPc = '1';
+    ['timeupdate', 'play', 'pause', 'durationchange', 'loadedmetadata'].forEach(name =>
+      audio.addEventListener(name, () => { if (document.body.classList.contains('player-open')) mtPlayerSync(); }));
+  }
+}
+
+/* ---------- 播放页那排芯片：每颗都接到真动作 ----------
+   原先一律 click('dockToolsBtn') / click('dockRateBtn')：那是桌面 dock 的按钮，
+   手机端整块被 CSS 藏起来，点了等于没点（用户看到的就是「所有按钮都无效」）。
+   现在直接调 05 的能力；速度和睡眠用覆盖层自己的小面板，不再依赖桌面 sheet。 */
+function mtPcCurrent() {
+  const show = state.show;
+  const ep = state.current;
+  if (!show || !ep) return null;
+  return { show, ep, slug: show.slug || show.key || '' };
+}
+
+function mtPcSheet(title, rows) {
+  const host = $('mtPlayerCover');
+  if (!host) return;
+  const old = $('mtPcSheet');
+  if (old) old.remove();
+  const sheet = document.createElement('div');
+  sheet.id = 'mtPcSheet';
+  sheet.className = 'mt-pcs';
+  sheet.innerHTML = '<div class="mt-pcs-scrim" data-pcs-close></div>' +
+    '<div class="mt-pcs-panel"><h3>' + esc(title) + '</h3>' +
+    rows.map((row, i) => '<button type="button" class="mt-pcs-row' + (row.on ? ' on' : '') + '" data-pcs="' + i + '">' +
+      '<span>' + esc(row.label) + '</span>' + (row.on ? '<i>当前</i>' : '') + '</button>').join('') +
+    '</div>';
+  host.appendChild(sheet);
+  /* 关闭先播 240ms 退场再摘节点（原型 mSheetOut）；直接 remove 会让浮层瞬间消失 */
+  const closeSheet = () => {
+    if (sheet.classList.contains('mt-pcs-out')) return;
+    sheet.classList.add('mt-pcs-out');
+    setTimeout(() => sheet.remove(), 240);
+  };
+  sheet.addEventListener('click', event => {
+    if (event.target.closest('[data-pcs-close]')) { closeSheet(); return; }
+    const rowEl = event.target.closest('[data-pcs]');
+    if (!rowEl) return;
+    const row = rows[Number(rowEl.dataset.pcs)];
+    closeSheet();
+    if (row && row.run) { try { row.run(); } catch (err) { console.error(err); } }
+  });
+}
+
+const MT_PC_RATES = [0.8, 1, 1.2, 1.5, 1.8, 2];
+
+function mtPcAction(kind) {
+  const cur = mtPcCurrent();
+  const toEp = () => {
+    if (!cur) { showToast('还没有正在播放的单集', 1600); return; }
+    navigate('episode/' + encodeURIComponent(cur.slug) + '/' + encodeURIComponent(cur.ep.id));
+  };
+  if (kind === 'more' || kind === 'chapter') { toEp(); return; }
+  if (kind === 'queue') { navigate('queue'); return; }
+  if (kind === 'rate') {
+    const now = Number(audio && audio.playbackRate) || 1;
+    mtPcSheet('播放速度', MT_PC_RATES.map(rate => ({
+      label: (Math.round(rate * 100) / 100) + '×',
+      on: Math.abs(now - rate) < 0.01,
+      run: () => { applyRate(rate); showToast('播放速度 ' + rate + '×', 1600); },
+    })));
+    return;
+  }
+  if (kind === 'sleep') {
+    const quick = [['15', '15 分钟'], ['30', '30 分钟'], ['45', '45 分钟'], ['60', '60 分钟'], ['end', '本集结束'], ['off', '关闭睡眠定时']];
+    mtPcSheet('睡眠定时', quick.map(([value, label]) => ({
+      label,
+      run: () => {
+        // 真入口有两处：设置页「睡眠定时」那排 chip（#sleepOptions [data-sleep]），以及
+        // 桌面 dock 的循环键（手机端被 CSS 藏掉）。旧路径找的 [data-sleep-quick] 在整套
+        // 标记里根本不存在 —— 点了只会弹「入口不可用」，睡眠芯片等于空响（门禁实测）。
+        const chip = document.querySelector('[data-sleep-quick="' + value + '"]')
+          || document.querySelector('#sleepOptions [data-sleep="' + value + '"]');
+        if (chip) { chip.click(); return; }
+        const setSleep = lazyFn('10-desktop-bridge-tail', 'setSleep');
+        if (typeof setSleep === 'function') { setSleep(value); return; }
+        showToast('睡眠定时入口不可用', 1600);
+      },
+    })));
+    return;
+  }
+  if (!cur) { showToast('还没有正在播放的单集', 1600); return; }
+  if (kind === 'translate') { mtSetReaderMode(true); return; }
+  if (kind === 'download') {
+    Promise.resolve(downloadEpisode(cur.show, cur.ep))
+      .then(() => showToast('已开始下载', 1600))
+      .catch(() => showToast('下载失败', 1600));
+    return;
+  }
+  if (kind === 'share') {
+    const link = location.origin + location.pathname + '#/episode/' + encodeURIComponent(cur.slug) + '/' + encodeURIComponent(cur.ep.id);
+    Promise.resolve(copyPlain(link))
+      .then(() => showToast('链接已复制', 1600))
+      .catch(() => showToast('复制失败', 1600));
+    return;
+  }
+  if (kind === 'star') {
+    const on = toggleFavorite(cur.slug, cur.ep.id);
+    const label = document.querySelector('[data-mtpc-action="star"] span');
+    if (label) label.textContent = on ? '已收藏' : '收藏';
+    showToast(on ? '已加入收藏' : '已取消收藏', 1600);
+  }
+}
+
+// 二级页/首页里那些「重绘就换节点」的按钮，统一用 document 级代理（只绑一次）。
+/* 「添加播客」的唯一入口还是桌面侧栏那颗按钮，手机大标题里的 ＋ 只是
+   同一动作的第二个门脸；找不到入口就什么也不做，别让点击变成空响。 */
+function mtOpenAddFeed() {
+  const add = document.querySelector('[data-action="add-feed"], #sidebarAdd, [data-add-feed]');
+  if (add) add.click();
+  return !!add;
+}
+
+function mtBindSectionDelegates() {
+  if (!document.body.dataset.mtReadEp) {
+    document.body.dataset.mtReadEp = '1';
+    // 捕获阶段：单集页里别的模块会在冒泡阶段 stopPropagation，冒泡监听收不到这一下。
+    document.addEventListener('click', event => {
+      if (event.target.closest('[data-read-episode]')) mtOpenReaderForCurrentEpisode();
+    }, true);
+  }
+  // 首页空态的三步引导：1/2 都走「添加 RSS」，3 去发现页。
+  // 绑定标记不能写成 data-mt-onboard —— body 上挂了这个属性后，closest() 会让
+  // 页面上任何一次点击都命中 body，于是点底栏也会弹「添加播客」。
+  if (!document.body.dataset.mtOnboardBound) {
+    document.body.dataset.mtOnboardBound = '1';
+    document.addEventListener('click', event => {
+      const step = event.target.closest('[data-mt-onboard]');
+      if (!step || step === document.body) return;
+      const kind = step.dataset.mtOnboard;
+      if (kind === 'discover') { try { navigate('discover'); } catch (err) {} return; }
+      if (kind !== 'builtin' && kind !== 'rss') return;
+      mtOpenAddFeed();
+    });
+  }
+  // 大标题右侧的 ＋（播客库、电台）：和空态引导第 2 步是同一个动作。
+  // 原来只画了图标没接动作，点了没反应。
+  if (!document.body.dataset.mtAddBound) {
+    document.body.dataset.mtAddBound = '1';
+    document.addEventListener('click', event => {
+      if (!event.target.closest('[data-mtadd]')) return;
+      mtOpenAddFeed();
+    });
+  }
+  // 「画了但没人接」的控件统一在这里收口（2026-12-06 第七轮清单）。
+  // 这些按钮所在的 host 会被 07 的 renderXxx 整块 innerHTML 重写，挂在 host 上的监听器
+  // 会跟着节点一起消失（节目页就是这么整页点不动的）；一律 document 级委托 + 一次注册。
+  if (!document.body.dataset.mtPageCtl) {
+    document.body.dataset.mtPageCtl = '1';
+    document.addEventListener('click', event => {
+      const el = event.target;
+      if (!el || !el.closest) return;
+      const libChipBtn = el.closest('[data-libchip]');
+      if (libChipBtn) { libChip = libChipBtn.dataset.libchip; paintLibraryMobile(); return; }
+      const libViewBtn = el.closest('[data-libview]');
+      if (libViewBtn) {
+        libView = libViewBtn.dataset.libview === 'list' ? 'list' : 'grid';
+        paintHomeHead('library');
+        paintLibraryMobile();
+        return;
+      }
+      const discChipBtn = el.closest('[data-discchip]');
+      if (discChipBtn) { discChip = discChipBtn.dataset.discchip; paintDiscoverMobile(); return; }
+      const podMore = el.closest('.mp-podmore');
+      if (podMore) {
+        const body = podMore.closest('.mt-home-body');
+        const desc = body && body.querySelector('.mp-poddesc');
+        if (desc) { desc.textContent = String(showByKey(mtHashArgs()[1])?.description || ''); podMore.remove(); }
+        return;
+      }
+      const podFilter = el.closest('[data-pod-filter]');
+      if (podFilter) {
+        app.epFilter = podFilter.dataset.podFilter;
+        paintPodcastMobile();
+        return;
+      }
+      if (el.closest('[data-pod-play]')) { mtPlayLatestOfShow(); return; }
+      const chap = el.closest('[data-mtchap]');
+      if (chap) { mtSeekChapter(chap); return; }
+      const day = el.closest('[data-stday]');
+      if (day) { mtStatsDay(day); }
+    });
+  }
+  mtBindQueueDrag();
+}
+
+/* 节目页「最新一集」：playTarget 只验「还在不在」，真正起播是 10 的 playEpisode。 */
+function mtPlayLatestOfShow() {
+  const slug = mtHashArgs()[1] || '';
+  const show = showByKey(slug);
+  const ep = show && episodesOf(show)[0];
+  if (!ep) { showToast('这档节目还没有单集。'); return; }
+  const target = playTarget(slug, ep.id);
+  if (!target.ok) { notifyPlayTargetFailure(target); return; }
+  try {
+    const start = lazyFn('10-desktop-bridge-tail', 'playEpisode');
+    if (start) start(slug, ep.id);
+  } catch (err) {}
+}
+
+/* 单集页章节行：同一集直接跳，别的集先起播再落到该时间点。
+   不用 05 的 seekChapter(i)：它读的是 state.chapters，只在「正在播这一集」时才有值。 */
+function mtSeekChapter(btn) {
+  const parts = mtHashArgs();
+  const slug = parts[1] || '';
+  const epId = parts.slice(2).join('/');
+  const start = Math.max(0, Number(btn.dataset.mtchapStart) || 0);
+  const cur = state.current || {};
+  const curShow = state.show || {};
+  const same = String(cur.id || '') === epId && String(curShow.slug || '') === slug;
+  if (same) {
+    try { audio.currentTime = start; audio.play().catch(() => {}); } catch (err) {}
+    return;
+  }
+  const target = playTarget(slug, epId);
+  if (!target.ok) { notifyPlayTargetFailure(target); return; }
+  try {
+    const play = lazyFn('10-desktop-bridge-tail', 'playEpisode');
+    if (play) play(slug, epId, start);
+  } catch (err) {}
+}
+
+/* 统计页「点一天看明细」：这一天的收听记录按时间倒序列出来。 */
+function mtStatsDay(btn) {
+  const ts = Number(btn.dataset.stday) || 0;
+  const host = btn.closest('.mt-home-body') || document;
+  const week = btn.closest('.st-week');
+  let box = host.querySelector('#mtStDay');
+  const same = box && !box.hidden && box.dataset.day === String(ts);
+  host.querySelectorAll('.st-day.sel').forEach(el => el.classList.remove('sel'));
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'mtStDay';
+    box.className = 'st-detail';
+    (week && week.parentElement ? week.parentElement : host).appendChild(box);
+  }
+  if (same) { box.hidden = true; box.dataset.day = ''; return; }
+  const all = readAllProgress();
+  const rows = Object.entries(all)
+    .map(([key, rec]) => Object.assign({ key }, rec))
+    .filter(rec => Number(rec.at) >= ts && Number(rec.at) < ts + 86400000)
+    .sort((a, b) => Number(b.at) - Number(a.at));
+  const d = new Date(ts);
+  box.dataset.day = String(ts);
+  box.hidden = false;
+  btn.classList.add('sel');
+  box.innerHTML = '<div class="st-detail-h">' + (d.getMonth() + 1) + '月' + d.getDate() + '日 · ' +
+    (rows.length ? rows.length + ' 条记录' : '没有记录') + '</div>' +
+    (rows.length ? rows.slice(0, 8).map(rec =>
+      '<div class="st-detail-row"><span class="st-detail-t">' + esc(rec.title || '（无标题）') + '</span>' +
+      '<span class="st-detail-s">' + esc(rec.show || rec.key || '') + '</span>' +
+      '<span class="st-detail-h2">' + Math.max(1, Math.round((Number(rec.t) || 0) / 60)) + ' 分钟</span></div>').join('')
+      : '<div class="mp-empty" style="padding:10px 0">这一天没有收听记录。</div>');
+}
+
+/* 队列拖动重排：拖的是 DOM，松手时才按 DOM 顺序回写 app.queue 并持久化，
+   中途不重绘（重绘会把正在拖的节点换掉，pointermove 就断了）。 */
+function mtBindQueueDrag() {
+  if (document.body.dataset.mtQdrag) return;
+  document.body.dataset.mtQdrag = '1';
+  document.addEventListener('pointerdown', event => {
+    const handle = event.target.closest ? event.target.closest('.mp-qdrag') : null;
+    if (!handle) return;
+    const row = handle.closest('.mp-qrow');
+    const wrap = row && row.parentElement;
+    if (!row || !wrap) return;
+    event.preventDefault();
+    const rows = () => [...wrap.querySelectorAll('.mp-qrow')];
+    let moved = false;
+    row.classList.add('is-dragging');
+    const move = ev => {
+      moved = true;
+      const y = ev.clientY;
+      let before = null;
+      for (const other of rows()) {
+        if (other === row) continue;
+        const box = other.getBoundingClientRect();
+        if (y < box.top + box.height / 2) { before = other; break; }
+      }
+      if (before) wrap.insertBefore(row, before);
+      else wrap.appendChild(row);
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      row.classList.remove('is-dragging');
+      if (!moved) return;
+      const queue = Array.isArray(app.queue) ? app.queue.slice() : [];
+      const next = rows().map(el => queue[Number(el.dataset.qidx)]).filter(Boolean);
+      if (next.length === queue.length) {
+        app.queue = next;
+        try { const save = lazyFn('07-routes-pages', 'saveQueue'); if (save) save(); } catch (err) {}
+      }
+      paintQueueMobile();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  });
+}
+
+function mtBindPlayerCover() {
+  mtEnsurePlayerCover();
+  mtPlayerSync();
+  mtBindReader();
+}
+
+/* ---------- 单集页（1:1 对齐原型 episode()） ----------
+   居中大封面 130 + 标题 + 元信息 + 播放/读文字稿 + 四个小 chip + 章节白卡。 */
+function paintEpisodeMobile() {
+  if (!isMobile()) return;
+  const view = $('episodeView');
+  if (!view) return;
+  const parts = mtHashArgs();
+  const slug = parts[1] || '';
+  const epId = parts.slice(2).join('/');
+  const show = showByKey(slug);
+  if (!show) return;
+  const ep = episodesOf(show).find(item => item.id === epId);
+  if (!ep) return;
+  view.classList.add('mt-native');
+  let host = $('mtEpisodeBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtEpisodeBody';
+    host.className = 'mt-home-body';
+    view.appendChild(host);
+  }
+  host.hidden = false;
+
+  let date = '';
+  if (ep.date) {
+    const d = new Date(ep.date);
+    if (!isNaN(d.getTime())) date = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+  const dur = mpDur(ep.duration);
+  const chapters = Array.isArray(ep.chapters) ? ep.chapters : [];
+  const fav = lazyFn('05-transcript-nav', 'isFavorite')?.(show.slug, ep.id);
+  // 节目说明：原型 ep-sec「节目说明」卡，正文取 feed 里的 description（去标签后原样排）
+  const shownotes = String(ep.description || ep.summary || show.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  // 文字稿预览：有 transcript 才渲染骨架，正文异步取回来再填（原型 3 句 + 读全文）
+  const hasTx = !!(ep.transcript && ep.transcript.url);
+
+  host.innerHTML =
+    '<div class="mp-eph">' + coverHTML(show, 'mp-epart', 128) + '</div>' +
+    '<h1 class="mp-ephead">' + esc(ep.title || '(无标题)') + '</h1>' +
+    '<div class="mp-epsub">' + esc([show.name, date, dur, chapters.length ? chapters.length + ' 章' : ''].filter(Boolean).join(' · ')) + '</div>' +
+    '<div class="mp-epbig">' +
+      '<button type="button" class="mp-btn big primary" data-play-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + MP_PLAY + '播放</button>' +
+      '<button type="button" class="mp-btn big soft" data-read-episode="1">' + MP_BOOKTXT + '读文字稿</button>' +
+    '</div>' +
+    '<div class="mp-epchips">' +
+      '<button type="button" class="mp-chip" data-queue-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('queue') + '加入队列</button>' +
+      '<button type="button" class="mp-chip" data-offline-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('download') + '下载</button>' +
+      '<button type="button" class="mp-chip" data-fav-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('star') + (fav ? '已收藏' : '收藏') + '</button>' +
+      '<button type="button" class="mp-chip" data-copy-link data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('share') + '分享</button>' +
+    '</div>' +
+    (true ? '<section class="mp-sec mp-sec-pad"><div class="mp-head"><h2>章节</h2></div>' +
+      '<div class="mp-chapters">' + (chapters.length ? chapters.map((chapter, index) => {
+        const at = Math.max(0, Math.round(Number(chapter.start || chapter.t || 0) || 0));
+        // 原型是 <button data-act="seek">：点一下跳到该时间点。原来是 <div>，永远点不动。
+        return '<button type="button" class="mp-chap" data-mtchap="' + index + '" data-mtchap-start="' + at + '">' +
+          '<span class="mp-chap-num">' + (index + 1) + '</span>' +
+          '<span class="mp-chap-name">' + esc(chapter.title || chapter.name || '') + '</span>' +
+          '<span class="mp-chap-time">' + esc(fmt(at) || '0:00') + '</span></button>';
+      }).join('')
+        : '<div class="mp-chap empty"><span class="mp-chap-name">这一集没有标注章节</span></div>') +
+      '</div></section>' : '') +
+    (hasTx ? '<section class="mp-sec mp-sec-pad" id="mtEpTx"><div class="mp-head"><h2>文字稿</h2>' +
+      '<button type="button" class="mp-more" data-read-episode="1">读全文</button></div>' +
+      '<div class="mp-tx" id="mtEpTxBody"></div></section>' : '') +
+    (shownotes ? '<section class="mp-sec mp-sec-pad"><div class="mp-head"><h2>节目说明</h2></div>' +
+      '<div class="mp-shownotes">' + esc(shownotes) + '</div></section>' : '');
+
+  if (hasTx) {
+    try {
+      const load = lazyFn('05-transcript-nav', 'readTranscriptDoc');
+      Promise.resolve(load ? load(show, ep) : null).then(res => {
+        const body = host.querySelector('#mtEpTxBody');
+        if (!body) return;
+        const segs = (res && res.doc && Array.isArray(res.doc.segments) ? res.doc.segments : [])
+          .filter(seg => seg && (seg.text || seg.en));
+        if (!segs.length) { const sec = body.closest('.mp-sec'); if (sec) sec.remove(); return; }
+        body.innerHTML = segs.slice(0, 3).map(seg =>
+          '<div class="mp-txline"><div class="mp-txq">' + esc(seg.en || seg.text || '') + '</div>' +
+          (seg.zh ? '<div class="mp-txzh">' + esc(seg.zh) + '</div>' : '') + '</div>').join('');
+      }).catch(() => {});
+    } catch (err) {}
+  }
+}
+
+const MP_BOOKTXT = '<svg class="mp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h6a3 3 0 0 1 3 3v10a2 2 0 0 0-2-2H4z"/><path d="M20 5.5h-6a3 3 0 0 0-3 3v10a2 2 0 0 1 2-2h7z"/></svg>';
+
+function bindEpisodeMobile(host) {
+  // 改由 document 级代理绑定（见 initMobileShell）：单集页每次重绘会换掉 host 节点，
+  // 挂在 host 上的监听器会跟着丢，点「读文字稿」就只剩默认行为。
+  if (host) host.dataset.mtEpisodeBound = '1';
+}
+
+function mtOpenReaderForCurrentEpisode() {
+  const parts = mtHashArgs();
+  const slug = parts[1] || '';
+  const epId = parts.slice(2).join('/');
+  // 先校验再起播：playTarget 只验「这一集还在不在」，真正切集是 playEpisode。
+  // 以前只调 playTarget 就开 reader，结果打开的永远是上一集（朗读的是别的节目）。
+  const target = playTarget(slug, epId);
+  if (!target.ok) { notifyPlayTargetFailure(target); return; }
+  try {
+    const start = lazyFn('10-desktop-bridge-tail', 'playEpisode');
+    if (start) start(slug, epId);
+  } catch (err) {}
+  mtSetReaderMode(true);
+}
+
+/* ---------- 节目页（1:1 对齐原型 podcast()） ----------
+   封面 96 + 名称/分类/两个主按钮 → 简介收三段 + 展开 → chips → 单集白卡列表。 */
+/* 原型节目页元信息是「主播 · 更新频率」（.ph-m）；本地源没有主播时退回分类 + 集数。 */
+function podMetaLine(show) {
+  const bits = [];
+  if (show.author) bits.push(String(show.author).trim());
+  if (show.frequency) bits.push(show.frequency);
+  if (!bits.length) {
+    const cat = mtShowCats(show)[0];
+    if (cat) bits.push(cat);
+    if (show.episode_count) bits.push(show.episode_count + ' 集');
+  }
+  return bits.join(' · ') || '播客';
+}
+
+function episodeCardHTML(show, ep) {
+  const rec = readAllProgress()[show.slug + ':' + ep.id];
+  const pct = rec && rec.d ? Math.min(100, Math.round((rec.t / rec.d) * 100)) : 0;
+  const played = isPlayed(show.slug, ep.id);
+  const offline = app.offline && app.offline.get(offlineKeyGuess(show, ep));
+  let date = '';
+  if (ep.date) {
+    const d = new Date(ep.date);
+    if (!isNaN(d.getTime())) date = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+  return '<article class="mp-epcard" data-open-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' +
+    '<div class="mp-epmeta">' + esc([date, mpDur(ep.duration || (rec && rec.d))].filter(Boolean).join(' · ')) + '</div>' +
+    '<h3 class="mp-eptitle">' + esc(ep.title || '(无标题)') + '</h3>' +
+    '<div class="mp-epbadges">' +
+      (ep.transcript || ep.hasTranscript ? '<span class="mp-badge">有文字稿</span>' : '') +
+      (offline ? '<span class="mp-badge">已下载</span>' : '') +
+      (played ? '<span class="mp-badge">已听完</span>' : '') +
+    '</div>' +
+    (pct ? '<div class="mp-epprog"><i style="width:' + pct + '%"></i></div>' : '') +
+    '<div class="mp-epacts">' +
+      '<button type="button" class="mp-epbtn play" data-play-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + MP_PLAY + '播放</button>' +
+      '<button type="button" class="mp-epbtn soft" data-queue-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">队列</button>' +
+      '<button type="button" class="mp-epmore" data-open-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '" aria-label="更多">···</button>' +
+    '</div></article>';
+}
+
+function offlineKeyGuess(show, ep) {
+  try {
+    const fn = lazyFn('05-transcript-nav', 'offlineKeyOf');
+    return fn ? fn(show, ep) : '';
+  } catch (err) { return ''; }
+}
+
+function paintPodcastMobile() {
+  if (!isMobile()) return;
+  const view = $('podcastView');
+  if (!view) return;
+  const slug = mtHashArgs()[1] || '';
+  const show = showByKey(slug);
+
+  if (!show) return;
+  view.classList.add('mt-native');
+  let host = $('mtPodcastBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtPodcastBody';
+    host.className = 'mt-home-body';
+    view.appendChild(host);
+  }
+  host.hidden = false;
+
+  const subscribed = isSubscribed(show.slug);
+  let episodes = episodesOf(show);
+  const filter = app.epFilter || 'all';
+  const q = '';
+  if (filter === 'unplayed') episodes = episodes.filter(ep => !isPlayed(show.slug, ep.id));
+  if (filter === 'played') episodes = episodes.filter(ep => isPlayed(show.slug, ep.id));
+  if (filter === 'offline') episodes = episodes.filter(ep => app.offline && app.offline.get(offlineKeyGuess(show, ep)));
+  const desc = String(show.description || '').trim();
+  const shownDesc = desc.length > 120 ? desc.slice(0, 120) + '…' : desc;
+
+  host.innerHTML =
+    '<div class="mp-podhead">' +
+      coverHTML(show, 'mp-podart', 104) +
+      '<div class="mp-podtext"><h2>' + esc(show.name || '') + '</h2>' +
+        '<div class="mp-podmeta">' + esc(podMetaLine(show)) + '</div>' +
+        '<div class="mp-podacts">' +
+          '<button type="button" class="mp-btn primary" data-pod-play>' + MP_PLAY + '最新一集</button>' +
+          '<button type="button" class="mp-btn soft' + (subscribed ? ' on' : '') + '" data-sub-toggle="' + esc(show.slug) + '">' + (subscribed ? '已订阅' : '订阅') + '</button>' +
+        '</div></div>' +
+    '</div>' +
+    (desc ? '<p class="mp-poddesc">' + esc(shownDesc) + '</p>' + (desc.length > 120 ? '<button type="button" class="mp-podmore">展开</button>' : '') : '') +
+    '<div class="mp-chips mp-podchips">' +
+      [['all', '最新'], ['earliest', '最早'], ['unplayed', '未听'], ['offline', '已下载']].map(([key, label]) =>
+        '<button type="button" class="mp-chip' + (filter === key ? ' on' : '') + '" data-pod-filter="' + key + '">' + label + '</button>').join('') +
+      '<button type="button" class="mp-chip icon" data-route="search" aria-label="搜索">' + MP_SEARCH + '</button>' +
+    '</div>' +
+    '<div class="mp-eplist">' + (episodes.length ? episodes.map(ep => episodeCardHTML(show, ep)).join('') : '<div class="mp-empty">这档节目还没有单集。</div>') + '</div>';
+
+  host.dataset.build = slug + '|' + app.epFilter;
+}
+
+/* 节目页的点击不再挂在这里：07 的 renderPodcast() 会把 #mtPodcastBody 整块 innerHTML
+   重写，旧 host 带着监听器一起被丢掉（整页按钮点不动就是这么来的）。
+   现在统一由 mtBindSectionDelegates() 的 document 委托接手。 */
+
+/* ---------- 阅读页（原型 reader：收起行 + 分段 + 句级正文 + 浮起控制条） ----------
+   正文仍由字幕内核写 #transcript（不复制一份渲染），这里只补手机端的壳：
+   顶部收起行 / 五个分段 / 面板（笔记、书签、生词、章节）。 */
+const MT_RD_TABS = [['text', '文字稿'], ['notes', '笔记'], ['marks', '书签'], ['vocab', '生词'], ['series', '章节']];
+let mtReaderTab = 'text';
+let mtReaderOpen = false;
+
+function mtRdIcon(name) {
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+}
+
+function mtRdCurrentEpisode() {
+  const cur = state.current || {};
+  const show = state.show || {};
+  return { cur, show };
+}
+
+function mtReaderEnsure() {
+  const reader = document.querySelector('.reader');
+  if (!reader) return null;
+  let chrome = $('mtReaderChrome');
+  if (chrome) return chrome;
+  chrome = document.createElement('div');
+  chrome.id = 'mtReaderChrome';
+  chrome.className = 'mt-rd';
+  chrome.innerHTML =
+    '<div class="mt-rd-top">' +
+      '<button type="button" class="mt-rd-ib" data-rd-collapse aria-label="收起阅读页">' + mtRdIcon('chev-d') + '</button>' +
+      '<div class="mt-rd-title" id="mtRdTitle"></div>' +
+      '<button type="button" class="mt-rd-ib" data-rd-find aria-label="查找">' + mtRdIcon('search') + '</button>' +
+      '<button type="button" class="mt-rd-ib" data-rd-type aria-label="阅读设置">' + mtRdIcon('aa') + '</button>' +
+      '<button type="button" class="mt-rd-ib" data-rd-more aria-label="更多">' + mtRdIcon('more') + '</button>' +
+    '</div>' +
+    '<div class="mt-rd-tabs">' + MT_RD_TABS.map(item =>
+      '<button type="button" class="mt-rd-tab' + (mtReaderTab === item[0] ? ' on' : '') + '" data-rd-tab="' + item[0] + '">' + item[1] + '</button>').join('') + '</div>' +
+    '<div class="mt-rd-panel" id="mtRdPanel" hidden></div>';
+  reader.insertBefore(chrome, reader.firstChild);
+  chrome.addEventListener('click', mtReaderClick);
+  return chrome;
+}
+
+function mtReaderClick(event) {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.rdCollapse !== undefined) { mtSetReaderMode(false); return; }
+  if (button.dataset.rdFind !== undefined) { try { lazyFn('05-transcript-nav', 'openFind')?.(); } catch (err) {} return; }
+  if (button.dataset.rdType !== undefined) {
+    try { lazyFn('17-mobile-nav', 'setSettingsMode')?.('page'); } catch (err) {}
+    try { lazyFn('17-mobile-nav', 'switchSettingsPane')?.('page', 'reader'); } catch (err) {}
+    navigate('settings');
+    return;
+  }
+  if (button.dataset.rdMore !== undefined) { try { $('dockToolsBtn')?.click(); } catch (err) {} return; }
+  if (button.dataset.rdTab) { mtReaderTab = button.dataset.rdTab; mtReaderPaint(); return; }
+  if (button.dataset.rdSeek !== undefined) {
+    const target = Number(button.dataset.rdSeek) || 0;
+    const el = document.getElementById('audio');
+    const now = el ? Number(el.currentTime) || 0 : 0;
+    try { seekBy(target - now); } catch (err) {}
+    return;
+  }
+}
+
+function mtReaderRows(items, icon, title, sub, extra) {
+  if (!items.length) return '<div class="mp-note">' + extra + '</div>';
+  return '<div class="mt-rd-list">' + items.map(item =>
+    '<button type="button" class="mt-rd-item" data-rd-seek="' + Number(item.seek || 0) + '">' +
+      '<span class="mt-rd-ic">' + mtRdIcon(icon) + '</span>' +
+      '<span class="mt-rd-body"><span class="mt-rd-t">' + esc(item.title) + '</span>' +
+      (item.sub ? '<span class="mt-rd-s">' + esc(item.sub) + '</span>' : '') +
+      (item.meta ? '<span class="mt-rd-d">' + esc(item.meta) + '</span>' : '') + '</span>' +
+    '</button>').join('') + '</div>';
+}
+
+function mtReaderPanelHTML(tab) {
+  const { cur, show } = mtRdCurrentEpisode();
+  if (tab === 'notes') {
+    const rows = (app.notes || []).filter(note => !show.name || !note.show || note.show === show.name)
+      .slice(0, 30).map(note => ({ title: note.title || '(无标题)', sub: note.body, meta: new Date(note.at).toLocaleDateString('zh-CN') }));
+    return mtReaderRows(rows, 'note', '', '', '还没有这一集的笔记。在「笔记」页记一条，会自动关联节目。');
+  }
+  if (tab === 'marks') {
+    const rows = (app.bookmarks || []).filter(item => !cur.key || !item.key || item.key === show.slug || item.show === show.name)
+      .slice(0, 40).map(item => ({ title: item.text || item.title || '(无内容)', sub: item.show || show.name || '', meta: item.at ? fmt(Number(item.t || 0)) : '', seek: item.t }));
+    return mtReaderRows(rows, 'bookmark', '', '', '还没有书签。播放时在句子上点「收藏当前句」。');
+  }
+  if (tab === 'vocab') {
+    let vocab = [];
+    try { vocab = lazyFn('15-store', 'readJSON')('myt-study-vocab', []) || []; } catch (err) { vocab = []; }
+    const rows = (Array.isArray(vocab) ? vocab : []).slice(0, 60).map(item => ({
+      title: item.word || '',
+      sub: item.meaning || item.def || item.zh || '',
+      meta: [item.status === 'known' ? '已掌握' : '学习中', item.due ? '到期 ' + new Date(Number(item.due)).toLocaleDateString('zh-CN') : ''].filter(Boolean).join(' · '),
+    }));
+    return mtReaderRows(rows, 'book', '', '', '生词本还是空的。在文字稿里点任意单词，可以查词并加入生词本。');
+  }
+  const chapters = Array.isArray(cur.chapters) ? cur.chapters : [];
+  const rows = chapters.map((chapter, index) => ({
+    title: chapter.title || chapter.name || ('第 ' + (index + 1) + ' 章'),
+    meta: fmt(Number(chapter.start || chapter.t || 0)),
+    seek: Number(chapter.start || chapter.t || 0),
+  }));
+  return mtReaderRows(rows, 'list', '', '', '这一集没有章节数据。');
+}
+
+function mtReaderPaint() {
+  const chrome = mtReaderEnsure();
+  if (!chrome) return;
+  const { cur } = mtRdCurrentEpisode();
+  const title = $('mtRdTitle');
+  if (title) {
+    // 顶栏标题跟着路由里的那一集走：播放状态可能还没切过来，用 state.current 会显示上一集。
+    const parts = mtHashArgs();
+    const routeShow = showByKey(parts[1] || '');
+    const routeEp = routeShow ? episodesOf(routeShow).find(item => item.id === parts.slice(2).join('/')) : null;
+    title.textContent = routeEp?.title || cur.title || '文字稿';
+  }
+  chrome.querySelectorAll('.mt-rd-tab').forEach(tab => tab.classList.toggle('on', tab.dataset.rdTab === mtReaderTab));
+  const panel = $('mtRdPanel');
+  const transcript = $('transcript');
+  const isText = mtReaderTab === 'text';
+  if (panel) {
+    panel.hidden = isText;
+    if (!isText) panel.innerHTML = mtReaderPanelHTML(mtReaderTab);
+  }
+  if (transcript) transcript.hidden = !isText;
+  chrome.classList.toggle('is-panel', !isText);
+}
+
+function mtSetReaderMode(open) {
+  if (!isMobile()) return;
+  mtReaderOpen = !!open;
+  const body = document.body;
+  if (open) {
+    // 阅读层是叠加在播放页之上的一档，不参与路由：只挂 reader-open，
+    // 否则路由每次重渲染都会把 player-open 摘掉，阅读页跟着消失。
+    body.classList.add('reader-open');
+    mtMarkRead();
+    mtReaderPaint();
+  } else {
+    body.classList.remove('reader-open');
+    try { lazyFn('05-transcript-nav', 'closeFind')?.(); } catch (err) {}
+  }
+}
+
+/* 「读过文字稿」的计数：打开阅读层时把 slug:ep 记进 myt-read（15-store 登记过的字典）。
+   我的页那一格统计的是「读过多少集文字稿」，不是收藏片段数。 */
+function mtMarkRead() {
+  try {
+    const parts = mtHashArgs();
+    const slug = parts[0] === 'player' || parts[0] === 'episode' ? (parts[1] || '') : '';
+    const epId = parts.slice(2).join('/');
+    if (!slug || !epId) return;
+    const readJSON = lazyFn('15-store', 'readJSON');
+    const writeJSON = lazyFn('15-store', 'writeJSON');
+    if (!readJSON || !writeJSON) return;
+    const all = readJSON('myt-read', {}) || {};
+    const key = slug + ':' + epId;
+    if (all[key]) return;
+    all[key] = Date.now();
+    writeJSON('myt-read', all);
+  } catch (err) {}
+}
+
+function mtBindReader() {
+  const chrome = mtReaderEnsure();
+  if (!chrome) return;
+  // 控制条左端的时间（原型 .rd-bar 的 12:45）：dock 里没有独立位置，塞进 pcontrols 首位。
+  const controls = document.querySelector('footer.dock .pcontrols');
+  if (controls && !$('mtRdTime')) {
+    const time = document.createElement('span');
+    time.id = 'mtRdTime';
+    time.className = 'mt-rd-time';
+    controls.insertBefore(time, controls.firstChild);
+  }
+  if (audio && !audio.dataset.mtRdTime) {
+    audio.dataset.mtRdTime = '1';
+    const tick = () => {
+      const el = $('mtRdTime');
+      if (el) el.textContent = fmt(Number(audio.currentTime) || 0) || '0:00';
+    };
+    audio.addEventListener('timeupdate', tick);
+    audio.addEventListener('loadedmetadata', tick);
+    tick();
+  }
+  if (!chrome.dataset.mtSwipe) {
+    chrome.dataset.mtSwipe = '1';
+    let startY = 0;
+    chrome.addEventListener('touchstart', event => { startY = event.touches[0].clientY; }, { passive: true });
+    chrome.addEventListener('touchend', event => {
+      const dy = event.changedTouches[0].clientY - startY;
+      if (dy > 60) mtSetReaderMode(false);
+    }, { passive: true });
+  }
+  const art = $('mtPcArt');
+  if (art && !art.dataset.mtOpen) {
+    art.dataset.mtOpen = '1';
+    art.addEventListener('click', () => mtSetReaderMode(true));
+    let sy = 0;
+    art.addEventListener('touchstart', event => { sy = event.touches[0].clientY; }, { passive: true });
+    art.addEventListener('touchend', event => {
+      if (sy - event.changedTouches[0].clientY > 50) mtSetReaderMode(true);
+    }, { passive: true });
+  }
+}
+
+/* ---------- 统计与回顾（1:1 对齐原型 stats()） ----------
+   三块数字瓦片 → 听最多的节目（横条 + 小时）→ 最近 7 天柱状 → 年度回顾月份条。 */
+function paintStatsMobile() {
+  if (!isMobile()) return;
+  const page = $('page-stats');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtStatsBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtStatsBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const all = readAllProgress();
+  const records = Object.entries(all).map(([key, rec]) => ({ key, ...rec }));
+  const total = records.reduce((sum, rec) => sum + Math.min(Number(rec.t) || 0, Number(rec.d) || Number(rec.t) || 0), 0);
+  const finished = records.filter(rec => rec.d && Number(rec.t) >= Number(rec.d) - 30).length;
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const monthSec = records.filter(rec => Number(rec.at) >= monthStart).reduce((sum, rec) => sum + (Number(rec.t) || 0), 0);
+
+  const dayKeys = new Set(records.filter(rec => Number(rec.at) >= monthStart).map(rec => new Date(Number(rec.at)).toDateString()));
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 60; i++) {
+    if (!dayKeys.has(cursor.toDateString())) break;
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  const byShow = new Map();
+  for (const rec of records) {
+    const key = rec.key || rec.show || '未知';
+    const name = rec.show || showByKey(key)?.name || key;
+    byShow.set(key, { name, seconds: (byShow.get(key)?.seconds || 0) + (Number(rec.t) || 0) });
+  }
+  const top = [...byShow.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 5);
+  const topMax = Math.max(1, top[0]?.seconds || 1);
+
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const day = new Date(); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - i);
+    const next = new Date(day); next.setDate(next.getDate() + 1);
+    const sec = records.filter(rec => Number(rec.at) >= day.getTime() && Number(rec.at) < next.getTime())
+      .reduce((sum, rec) => sum + (Number(rec.t) || 0), 0);
+    days.push({ sec, ts: day.getTime(), on: i === 0, label: '日一二三四五六'[day.getDay()] });
+  }
+  const dayMax = Math.max(1, ...days.map(day => day.sec));
+
+  const monthMap = new Map();
+  for (const rec of records) {
+    const at = Number(rec.at);
+    if (!at) continue;
+    const d = new Date(at);
+    const key = d.getFullYear() + '-' + (d.getMonth() + 1);
+    const cur = monthMap.get(key) || { sec: 0, n: 0 };
+    cur.sec += Number(rec.t) || 0;
+    cur.n += 1;
+    monthMap.set(key, cur);
+  }
+
+  host.innerHTML =
+    '<div class="st-tiles">' +
+      '<div class="st-tile"><b>' + Math.round(monthSec / 3600) + '<small>小时</small></b><span>本月时长</span></div>' +
+      '<div class="st-tile"><b>' + finished + '<small>集</small></b><span>听完</span></div>' +
+      '<div class="st-tile"><b>' + streak + '<small>天</small></b><span>连续</span></div>' +
+    '</div>' +
+    '<section class="mp-sec"><div class="mp-head"><h2>听最多的节目</h2><span class="mp-sec-hint">全部时间</span></div>' +
+      '<div class="st-shows">' + (top.length ? top.map(show =>
+        '<div class="st-show"><span class="st-show-name">' + esc(show.name) + '</span>' +
+        '<span class="st-show-bar"><i style="width:' + Math.max(6, Math.round(show.seconds / topMax * 100)) + '%"></i></span>' +
+        '<span class="st-show-h">' + Math.max(1, Math.round(show.seconds / 3600)) + ' 小时</span></div>').join('')
+        : '<div class="mp-empty">还没有足够的收听记录</div>') + '</div></section>' +
+    '<section class="mp-sec"><div class="mp-head"><h2>最近 7 天</h2><span class="mp-sec-hint">点一天看明细</span></div>' +
+      '<div class="st-week">' + days.map(day =>
+        '<button type="button" class="st-day' + (day.on ? ' on' : '') + '" data-stday="' + day.ts + '">' +
+        '<span class="st-day-bar"><i' + (day.on ? ' class="on"' : '') +
+        ' style="height:' + Math.max(4, Math.round(day.sec / dayMax * 100)) + '%"></i></span>' +
+        '<small>' + esc(day.label) + '</small></button>').join('') + '</div>' +
+      '<div class="st-detail" id="mtStDay" hidden></div></section>' +
+    '<section class="mp-sec"><div class="mp-head"><h2>年度回顾</h2><span class="mp-sec-hint">' + new Date().getFullYear() + ' ›</span></div></section>' +
+      '<div class="st-year">' + ([...monthMap.entries()].sort().reverse().slice(0, 6).map(([key, val]) => {
+        const m = key.split('-')[1];
+        const hours = Math.max(1, Math.round(val.sec / 3600));
+        return '<div class="st-ycard"><div class="st-y-m">' + m + ' 月</div>' +
+          '<div class="st-y-b">' + hours + '<small>小时</small></div>' +
+          '<div class="st-y-l">听了 <b>' + val.n + '</b> 集 · 平均每天 <b>' +
+            Math.round((val.sec / 30 / 60)) + '</b> 分钟</div></div>';
+      }).join('') || '<div class="mp-empty">还没有月度记录</div>') + '</div>';
+}
+
+/* ---------- 搜索（1:1 对齐原型 search 初始态） ----------
+   顶行大胶囊输入 + 取消 → 分类 chips → 最近搜索 → 试试搜索；结果仍交给 07 的搜索逻辑渲染。 */
+let mtSearchRecent = null;
+
+function mtRecentSearches() {
+  if (mtSearchRecent) return mtSearchRecent;
+  try {
+    const read = lazyFn('15-store', 'readJSON');
+    const rows = read('myt-search-recent', []);
+    mtSearchRecent = Array.isArray(rows) ? rows.slice(0, 6) : [];
+  } catch (err) { mtSearchRecent = []; }
+  return mtSearchRecent;
+}
+
+function mtSaveRecent(term) {
+  const q = String(term || '').trim();
+  if (!q) return;
+  const rows = mtRecentSearches().filter(item => item !== q);
+  rows.unshift(q);
+  mtSearchRecent = rows.slice(0, 6);
+  try { lazyFn('15-store', 'writeJSON')('myt-search-recent', mtSearchRecent); } catch (err) {}
+}
+
+function mtSearchTabKey() {
+  const active = document.querySelector('#page-search [data-search-tab].active');
+  return active ? active.dataset.searchTab : 'all';
+}
+
+function paintSearchMobile() {
+  if (!isMobile()) return;
+  const page = $('page-search');
+  if (!page) return;
+  page.classList.add('mt-native');
+  document.body.classList.add('mt-search-mode');
+  let host = $('mtSearchBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtSearchBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+  if (host.dataset.built === '1') return;
+  host.dataset.built = '1';
+
+  const chips = [['all', '全部'], ['podcasts', '节目'], ['episodes', '单集'], ['transcripts', '文字稿'], ['library', '生词']];
+  const tab = mtSearchTabKey();
+  const recent = mtRecentSearches();
+  const tries = ['剧本', '排练', '地铁图', '记忆', '算法'];
+
+  host.innerHTML =
+    '<div class="ms-top"><button type="button" class="ms-back" data-ms-back aria-label="返回">' + MP_BACK + '</button><div class="mp-field ms-field">' + MP_SEARCH +
+      '<input id="mtSearchQ" placeholder="搜索节目、单集、文字稿" autocomplete="off" value="' +
+      esc(($('searchInput')?.value || '')) + '"></div>' +
+      '<button type="button" class="ms-cancel" data-ms-cancel>取消</button></div>' +
+    '<div class="mp-chips ms-chips">' + chips.map(([key, label]) =>
+      '<button type="button" class="mp-chip' + (tab === key ? ' on' : '') + '" data-ms-tab="' + key + '">' + label + '</button>').join('') + '</div>' +
+    '<div class="ms-recent"><div class="ms-label">最近搜索</div>' +
+      (recent.length ? recent.map(term =>
+        '<div class="ms-row"><span class="ms-clock">' + mtIcon('i-clock') + '</span>' +
+        '<button type="button" class="ms-term" data-ms-run="' + esc(term) + '">' + esc(term) + '</button>' +
+        '<button type="button" class="ms-x" data-ms-del="' + esc(term) + '" aria-label="删除">×</button></div>').join('')
+        : '<div class="ms-hint">还没有搜索记录</div>') +
+    '</div>' +
+    '<div class="ms-tries"><div class="ms-label">试试搜索</div><div class="ms-trychips">' +
+      tries.map(term => '<button type="button" class="mp-chip" data-ms-run="' + esc(term) + '">' + esc(term) + '</button>').join('') +
+    '</div></div>';
+
+  const input = $('mtSearchQ');
+  if (input) {
+    let timer = 0;
+    const run = () => {
+      const q = input.value.trim();
+      const recentBox = host.querySelector('.ms-recent');
+      const triesBox = host.querySelector('.ms-tries');
+      if (recentBox) recentBox.hidden = !!q;
+      if (triesBox) triesBox.hidden = !!q;
+      const legacy = $('searchInput');
+      if (legacy) legacy.value = input.value;
+      const btn = $('searchBtn');
+      if (btn) btn.click();
+      const body = document.createElement('div');
+      const results = $('searchResults');
+      if (results) {
+        body.id = 'mtSearchResults';
+        body.className = 'ms-results';
+        body.appendChild(results);
+        host.appendChild(body);
+      }
+    };
+    input.addEventListener('input', () => {
+      if (!input.value.trim()) {
+        const recentBox = host.querySelector('.ms-recent');
+        const triesBox = host.querySelector('.ms-tries');
+        if (recentBox) recentBox.hidden = false;
+        if (triesBox) triesBox.hidden = false;
+        const box = $('mtSearchResults');
+        if (box) box.remove();
+      }
+      clearTimeout(timer);
+      timer = setTimeout(run, 260);
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        mtSaveRecent(input.value);
+        run();
+      }
+    });
+  }
+
+}
+
+function bindSearchMobile(host) {
+  host.addEventListener('click', event => {
+    if (event.target.closest('[data-ms-cancel]') || event.target.closest('[data-ms-back]')) { try { goBack(); } catch (err) {} return; }
+    const del = event.target.closest('[data-ms-del]');
+    if (del) {
+      mtSearchRecent = mtRecentSearches().filter(item => item !== del.dataset.msDel);
+      try { lazyFn('15-store', 'writeJSON')('myt-search-recent', mtSearchRecent); } catch (err) {}
+      host.dataset.built = '';
+      paintSearchMobile();
+      return;
+    }
+    const run = event.target.closest('[data-ms-run]');
+    if (run && $('mtSearchQ')) {
+      $('mtSearchQ').value = run.dataset.msRun;
+      mtSaveRecent(run.dataset.msRun);
+      const legacy = $('searchInput');
+      if (legacy) legacy.value = run.dataset.msRun;
+      $('searchBtn')?.click();
+      return;
+    }
+    const tab = event.target.closest('[data-ms-tab]');
+    if (tab) {
+      const legacyTab = document.querySelector('#page-search [data-search-tab="' + tab.dataset.msTab + '"]');
+      if (legacyTab) legacyTab.click();
+      host.dataset.built = '';
+      paintSearchMobile();
+    }
+  });
+}
+
+/* ---------- 通用列表页（对齐原型 listPage + groupedRows + epRow） ----------
+   原型：分段 chip 条 → 日期分组标题 → 透明行（48 封面 / 16-600 两行标题 /
+   13 副信息 / 44 圆形播放键）。收件箱、历史、收藏共用这一套。 */
+
+/* 顶栏右侧文字动作（原型的 .nb-text「清空 / 清除 / 导入」）。
+   每页画自己那条；切页时由 hideTopAction() 收掉，避免残留到别的页面。 */
+function mtTopAction(page, text, id, iconHtml) {
+  const bar = document.querySelector('.topbar');
+  if (!bar) return null;
+  let btn = bar.querySelector('.mt-topact');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mt-topact';
+    bar.appendChild(btn);
+  }
+  if (!text && !iconHtml) {
+    btn.hidden = true; btn.textContent = ''; btn.innerHTML = ''; btn.id = '';
+    btn.classList.remove('icon');
+    return btn;
+  }
+  btn.hidden = false;
+  btn.dataset.mtTopact = page;
+  btn.id = id || '';
+  if (iconHtml) { btn.innerHTML = iconHtml; btn.classList.add('icon'); btn.setAttribute('aria-label', page); }
+  else { btn.textContent = text; btn.classList.remove('icon'); btn.removeAttribute('aria-label'); }
+  return btn;
+}
+function hideTopAction(page) {
+  const btn = document.querySelector('.topbar .mt-topact');
+  if (btn && btn.dataset.mtTopact !== page) { btn.hidden = true; btn.textContent = ''; btn.id = ''; }
+}
+
+const MT_LIST_CHIPS = (id, items, active) =>
+  '<div class="mp-tools"><div class="mp-chiprow">' +
+  items.map(it => '<button type="button" class="mp-chip' + (it[0] === active ? ' on' : '') +
+    '" data-mtchip="' + id + '" data-val="' + esc(it[0]) + '">' + esc(it[1]) + '</button>').join('') +
+  '</div></div>';
+
+/* 列表里的日期小标题：今天/昨天用口语，其余 M月D日（与原型 .grp 一致）。 */
+function mtDayLabel(ts) {
+  if (!ts) return '';
+  const d = new Date(ts), now = new Date();
+  const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (same(d, now)) return '今天';
+  if (same(d, new Date(now.getTime() - 864e5))) return '昨天';
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+}
+
+/* rows: [{ts, html}] —— 按日期切片，相邻同日合并到同一个 .mp-lrows */
+function mtGroupRows(rows) {
+  let out = '', cur = null;
+  rows.forEach(row => {
+    const label = mtDayLabel(row.ts);
+    if (label !== cur) {
+      if (cur !== null) out += '</div>';
+      out += (label ? '<div class="mp-grp">' + esc(label) + '</div>' : '') + '<div class="mp-lrows">';
+      cur = label;
+    }
+    out += row.html;
+  });
+  if (cur !== null) out += '</div>';
+  return out;
+}
+
+/* 一行：封面 / 标题 / 副信息（show · 时长 · 相对时间）/ 播放键 */
+function mtListRow(attrs, show, title, metas) {
+  const meta = metas.filter(Boolean).map((m, i) => (i ? '<i class="mp-dot"></i>' : '') + '<span>' + esc(m) + '</span>').join('');
+  return '<button type="button" class="mp-lrow" ' + attrs + '>' +
+    coverHTML(show || {}, 'mp-lart', 96) +
+    '<span class="mp-lmain"><span class="mp-lt">' + esc(title || '(无标题)') + '</span>' +
+    '<span class="mp-lm">' + meta + '</span></span>' +
+    '<span class="mp-lplay">' + MP_PLAY + '</span>' +
+  '</button>';
+}
+
+function showByKeySafe(key) {
+  try { return showByKey(key) || null; } catch (err) { return null; }
+}
+
+/* 列表页共用的小工具：一张带 date 的 {ts, html} 行 */
+function mtRowOf(ts, html) { return { ts: Number(ts) || 0, html }; }
+
+/* 笔记 / 书签卡：引用原文 + 译文/批注 + 页脚（对齐原型 .note-card） */
+function mtNoteCard(attrs, quote, lines, footIcon, foot) {
+  return '<div class="mp-ncard" ' + attrs + '>' +
+    '<div class="mp-nc-q">' + esc(quote || '(无标题)') + '</div>' +
+    lines.filter(Boolean).map(line => '<div class="mp-nc-line">' + esc(line) + '</div>').join('') +
+    '<div class="mp-nc-f">' + (footIcon || '') + '<span>' + esc(foot || '') + '</span></div>' +
+  '</div>';
+}
+
+/* ---------- 下载（原型 downloads()：顶栏刷新 + 存储卡 + 日期分组行） ---------- */
+function paintDownloadsMobile() {
+  if (!isMobile()) return;
+  const page = $('page-downloads');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtDownloadsBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtDownloadsBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  let entries = [];
+  try { entries = offlineEntries() || []; } catch (err) { entries = []; }
+  let bytes = 0, shows = new Set();
+  const rows = entries.map(rec => {
+    const info = downloadInfo(rec);
+    bytes += (Number(rec.size) || 0) + (Number(rec.transcriptSize) || 0);
+    shows.add(info.groupKey);
+    const show = info.show || { slug: '', name: info.groupName };
+    const epId = info.ep ? info.ep.id : '';
+    const attrs = 'data-play-episode data-key="' + esc(rec.key) + '" data-ep="' + esc(epId) + '"';
+    return mtRowOf(Number(rec.at) || 0, mtListRow(attrs, show, info.title,
+      [info.groupName, rec.hasTranscript ? '含文字稿' : '', Number(rec.size) ? fmtBytes(Number(rec.size)) : '']));
+  });
+
+  const used = fmtBytes(bytes || 0);
+  const quota = '8 GB';
+  const pct = Math.min(100, Math.round((bytes / (8 * 1024 * 1024 * 1024)) * 100));
+  const store =
+    '<div class="mp-store">' +
+      '<div class="mp-store-top"><span>已用空间</span><b class="mp-num">' + used + ' / ' + quota + '</b></div>' +
+      '<div class="mp-store-bar"><i style="width:' + Math.max(bytes ? 2 : 0, pct) + '%"></i></div>' +
+      '<div class="mp-store-sub">' + entries.length + ' 个单集 · ' + shows.size + ' 个节目</div>' +
+    '</div>';
+
+  mtTopAction('downloads', '', 'mtDlRefresh', MP_REFRESH);
+
+  host.innerHTML = store + (entries.length
+    ? mtGroupRows(rows)
+    : '<div class="mp-empty">还没有下载到本机的单集。在单集页点「⤓ 整集下载」，离线也能听。</div>');
+}
+
+/* ---------- 本地文件（原型 local()：顶栏「导入」+ 无卡片空态） ---------- */
+function paintLocalMobile() {
+  if (!isMobile()) return;
+  const page = $('page-local');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtLocalBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtLocalBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  const items = Array.isArray(app.local) ? app.local : [];
+  mtTopAction('local', '导入', 'mtLocalImport');
+  // 有音频时交给桌面列表（它自己就是行形态）；空态才用原型那块无卡片说明
+  host.hidden = items.length > 0;
+  page.classList.toggle('mt-local-has', items.length > 0);
+  if (!items.length) {
+    host.innerHTML = '<div class="mp-empty-hero">' +
+      '<div class="mp-eh-ic">' + mtIcon('i-folder') + '</div>' +
+      '<h4>还没有本地音频</h4>' +
+      '<p>导入一个文件夹，会递归扫描三层以内的音频文件；文件不上传，也不占离线目录。</p>' +
+      '<button type="button" class="mp-btn soft" id="mtLocalImport2">导入文件夹</button>' +
+    '</div>';
+  }
+}
+
+/* ---------- 笔记（原型 notes()：chip + 引用卡 + 右上「+」；表单收进底部面板） ---------- */
+let notesChip = 'all';
+
+function paintNotesMobile() {
+  if (!isMobile()) return;
+  const page = $('page-notes');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtNotesBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtNotesBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const curKey = state.show ? state.show.slug : '';
+  const notes = (Array.isArray(app.notes) ? app.notes : []).slice().sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+  const shown = notes.filter(note => {
+    if (notesChip === 'ep') return !!(curKey && (note.showKey === curKey || note.key === curKey || note.show === state.show?.name));
+    if (notesChip === 'marked') return !!(note.body || '').trim();
+    return true;
+  });
+
+  const cards = shown.map(note => {
+    const title = note.title || (note.body || '').split('\n')[0] || '(无标题)';
+    const body = (note.body || '').replace(title, '').trim();
+    const when = note.at ? mtDayLabel(Number(note.at)) : '';
+    return mtNoteCard('data-note-id="' + esc(note.id || '') + '"', title,
+      [body ? body.slice(0, 120) : ''],
+      mtIcon('i-note'),
+      [note.show || '', when].filter(Boolean).join(' · '));
+  }).join('');
+
+  mtTopAction('notes', '', 'mtNoteNew', mtIcon('i-plus'));
+  host.innerHTML = MT_LIST_CHIPS('notes', [['all', '全部'], ['ep', '本集'], ['marked', '有批注']], notesChip) +
+    (cards || '<div class="mp-empty">' + (notes.length ? '这个分段没有笔记。' : '还没有笔记。点右上角「+」记下这一句。') + '</div>');
+}
+
+function mtNoteSheet(open) {
+  const page = $('page-notes');
+  if (!page) return;
+  page.classList.toggle('mt-note-open', !!open);
+  let scrim = $('mtNoteScrim');
+  if (open) {
+    if (!scrim) {
+      scrim = document.createElement('div');
+      scrim.id = 'mtNoteScrim';
+      scrim.className = 'mt-sheet-scrim';
+      scrim.addEventListener('click', () => mtNoteSheet(false));
+      page.appendChild(scrim);
+    }
+    setTimeout(() => { const input = $('noteTitle'); if (input) input.focus(); }, 60);
+  } else if (scrim) scrim.remove();
+}
+
+/* ---------- 书签（原型 bookmarks()：引用卡列表 + 分享图标） ---------- */
+function paintBookmarksMobile() {
+  if (!isMobile()) return;
+  const page = $('page-bookmarks');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtBookmarksBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtBookmarksBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const items = Array.isArray(app.bookmarks) ? app.bookmarks.slice().reverse() : [];
+  mtTopAction('bookmarks', '');
+  host.innerHTML = items.length
+    ? items.map(item => mtNoteCard(
+      'data-resume data-key="' + esc(item.key) + '" data-ep="' + esc(item.ep) + '" data-t="' + Number(item.t || 0) + '"',
+      '“' + (item.en || '') + '”',
+      [item.zh || ''],
+      mtIcon('i-note'),
+      [item.show || '', fmt ? fmt(Number(item.t) || 0) : ''].filter(Boolean).join(' · '))).join('')
+    : '<div class="mp-empty">还没有书签。阅读页在句子上点 ☆ 收藏当前句，之后从这里跳回去。</div>';
+}
+
+function paintInboxMobile() {
+  if (!isMobile()) return;
+  const page = $('page-inbox');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtInboxBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtInboxBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  let rows = Array.isArray(app.inbox) ? app.inbox : [];
+  if (!rows.length) {
+    try { rows = lazyFn('15-store', 'readJSON')('myt-inbox', []) || []; } catch (err) { rows = []; }
+  }
+  const prog = readAllProgress() || {};
+  const prepared = rows.map(item => {
+    const show = showByKeySafe(item.showKey || item.show) || (app.subs || []).find(s => s.name === item.show || s.slug === item.show) || {};
+    const key = show.slug || item.show || '';
+    const epId = item.ep || item.id || '';
+    let ep = null;
+    try { ep = episodesOf(show).find(e => e.id === epId) || null; } catch (err) {}
+    const rec = prog[(key || '') + ':' + epId] || null;
+    return { item, show, key, epId, ep, rec };
+  });
+  // 分段：全部 / 未听 / 有文字稿（对齐原型 inbox()）
+  const shown = prepared.filter(row => {
+    if (inboxChip === 'unread') return !row.rec || !row.rec.d || row.rec.t < row.rec.d - 30;
+    if (inboxChip === 'text') return !!(row.ep && (row.ep.transcript?.url || (Array.isArray(row.ep.words) && row.ep.words.length)));
+    return true;
+  });
+
+  const body = shown.length
+    ? mtGroupRows(shown.map(({ item, show, key, epId, ep, rec }) => {
+      const attrs = 'data-play-episode data-key="' + esc(key) + '" data-ep="' + esc(epId) + '"';
+      return {
+        ts: item.date ? new Date(item.date).getTime() : (rec && rec.at) || 0,
+        html: mtListRow(attrs, show, item.title || (ep && ep.title), [item.show || show.name, item.duration ? mpDur(item.duration) : (ep ? mpDur(ep.dur) : ''), mpAgo(item.date)]),
+      };
+    }))
+    : '<div class="mp-note">' + (rows.length ? '这个分段没有待处理的单集。' : '收件箱是空的。开启订阅自动化并定时刷新后，新单集会自动进来。') + '</div>';
+
+  mtTopAction('inbox', rows.length ? '清空' : '', 'mtInboxClear');
+  try {
+    host.innerHTML = MT_LIST_CHIPS('inbox', [['all', '全部'], ['unread', '未听'], ['text', '有文字稿']], inboxChip) + body;
+  } catch (err) { host.textContent = 'ERR ' + err.message; }
+}
+
+function bindInboxMobile(host) {
+  host.addEventListener('click', event => {
+    const chip = event.target.closest('[data-mtchip="inbox"]');
+    if (chip) { inboxChip = chip.dataset.val; paintInboxMobile(); return; }
+    if (event.target.closest('#mtInboxClear')) {
+      const legacy = $('inboxClearBtn');
+      if (legacy) legacy.click();
+      setTimeout(() => paintInboxMobile(), 120);
+      return;
+    }
+    const act = event.target.closest('[data-inbox-played], [data-inbox-remove], [data-fav-episode], [data-queue-episode]');
+    if (act) setTimeout(() => paintInboxMobile(), 160);
+  });
+}
+
+/* ---------- 收听历史（瓦片 + 白卡行 + 进度线） ---------- */
+function paintHistoryMobile() {
+  if (!isMobile()) return;
+  const page = $('page-history');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtHistoryBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtHistoryBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const all = readAllProgress() || {};
+  const entries = Object.entries(all).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  const finished = entries.filter(([, rec]) => rec.d && rec.t >= rec.d - 30).length;
+  // 瓦片只有 100dp 宽，完整 "2026/12/5" 会溢出边框；同年只写 M/D，跨年才带年份
+  const lastAt = entries[0]?.[1]?.at ? new Date(entries[0][1].at) : null;
+  const last = lastAt
+    ? (lastAt.getFullYear() === new Date().getFullYear()
+      ? (lastAt.getMonth() + 1) + '/' + lastAt.getDate()
+      : lastAt.getFullYear() + '/' + (lastAt.getMonth() + 1) + '/' + lastAt.getDate())
+    : '—';
+
+  // 分段筛选：对齐原型 history() 的 全部 / 今天 / 本周
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const weekStart = dayStart.getTime() - ((dayStart.getDay() + 6) % 7) * 864e5;
+  const shown = entries.filter(([, rec]) => {
+    const at = Number(rec.at) || 0;
+    if (histChip === 'today') return at >= dayStart.getTime();
+    if (histChip === 'week') return at >= weekStart;
+    return true;
+  });
+
+  const tiles =
+    '<div class="mp-st-tiles">' +
+      '<div class="mp-st-tile"><b>' + entries.length + '<small>集</small></b><span>收听记录</span></div>' +
+      '<div class="mp-st-tile"><b>' + finished + '<small>集</small></b><span>听完</span></div>' +
+      '<div class="mp-st-tile"><b class="mp-st-date">' + esc(last) + '</b><span>最近一次</span></div>' +
+    '</div>';
+
+  const rows = shown.length
+    ? mtGroupRows(shown.map(([progressId, rec]) => {
+      const key = rec.key || progressId.split(':')[0];
+      const epId = progressId.slice(key.length + 1).replace(/^:/, '');
+      let show = {};
+      try { show = showByKey(key) || {}; } catch (err) { show = {}; }
+      const pct = rec.d ? Math.min(100, Math.round((rec.t / rec.d) * 100)) : 0;
+      const attrs = 'data-resume data-key="' + esc(key) + '" data-ep="' + esc(epId) + '" data-t="' + Number(rec.t || 0) + '"';
+      return { ts: rec.at, html: mtListRow(attrs, show, rec.title, [rec.show || show.name, mpDur(rec.d), pct ? pct + '%' : '', mpAgo(rec.at)]) };
+    }))
+    : '<div class="mp-note">' + (entries.length ? '这个分段还没有记录。' : '还没有收听记录。播放任意一集，进度会自动记在这里。') + '</div>';
+
+  mtTopAction('history', entries.length ? '清除' : '', 'mtHistClear');
+  try {
+    host.innerHTML = MT_LIST_CHIPS('hist', [['all', '全部'], ['today', '今天'], ['week', '本周']], histChip) + tiles + rows;
+  } catch (err) { host.textContent = 'ERR ' + err.message; }
+}
+
+function bindHistoryMobile(host) {
+  host.addEventListener('click', event => {
+    const chip = event.target.closest('[data-mtchip="hist"]');
+    if (chip) { histChip = chip.dataset.val; paintHistoryMobile(); return; }
+    if (event.target.closest('#mtHistClear')) {
+      const legacy = $('historyClearBtn');
+      if (legacy) legacy.click();
+    }
+    setTimeout(() => paintHistoryMobile(), 160);
+  });
+}
+
+/* ---------- 收藏（白卡行，右侧星标） ---------- */
+function paintFavoritesMobile() {
+  if (!isMobile()) return;
+  const page = $('page-favorites');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtFavBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtFavBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const items = [];
+  try {
+    (app.favorites || new Set()).forEach(key => {
+      const at = String(key).indexOf(':');
+      if (at < 0) return;
+      items.push({ showKey: key.slice(0, at), epId: key.slice(at + 1) });
+    });
+  } catch (err) {}
+
+  const prog = readAllProgress() || {};
+  const rows = favChip === 'show'
+    ? '<div class="mp-note">还没有收藏的节目。</div>'
+    : (items.length
+      ? mtGroupRows(items.map(item => {
+        let show = {}, ep = null;
+        try { show = showByKey(item.showKey) || {}; } catch (err) {}
+        try { ep = episodesOf(show).find(e => e.id === item.epId) || null; } catch (err) {}
+        const rec = prog[(item.showKey || '') + ':' + item.epId] || null;
+        const title = (ep && ep.title) || (rec && rec.title) || item.epId;
+        const attrs = 'data-play-episode data-key="' + esc(item.showKey) + '" data-ep="' + esc(item.epId) + '"';
+        return { ts: (rec && rec.at) || 0, html: mtListRow(attrs, show, title, [show.name || item.showKey, rec ? mpDur(rec.d) : '', rec ? mpAgo(rec.at) : '']) };
+      }))
+      : '<div class="mp-note">还没有收藏的单集。在单集页点 ☆ 收藏。</div>');
+
+  try {
+    host.innerHTML = MT_LIST_CHIPS('fav', [['all', '全部'], ['show', '节目'], ['ep', '单集']], favChip) + rows;
+  } catch (err) { host.textContent = 'ERR ' + err.message; }
+}
+
+function bindFavoritesMobile(host) {
+  host.addEventListener('click', event => {
+    const chip = event.target.closest('[data-mtchip="fav"]');
+    if (chip) { favChip = chip.dataset.val; paintFavoritesMobile(); return; }
+    setTimeout(() => paintFavoritesMobile(), 160);
+  });
+}
+
+/* ---------- 播放队列（1:1 对齐原型 queue()） ----------
+   正在播放（accent 淡底卡）→ 接下来 N 集（拖拽把手 / 封面 / 两行标题 / ×）→ 说明卡。 */
+function queueDur(seconds) {
+  const n = Number(seconds) || 0;
+  if (!n) return '';
+  if (n >= 3600) {
+    const h = Math.floor(n / 3600);
+    const m = Math.round((n % 3600) / 60);
+    return h + ' 小时' + (m ? ' ' + m + ' 分钟' : '');
+  }
+  return Math.max(1, Math.round(n / 60)) + ' 分钟';
+}
+
+function paintQueueMobile() {
+  if (!isMobile()) return;
+  const page = $('page-queue');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtQueueBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtQueueBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const cur = state.current;
+  const curShow = state.show;
+  const queue = Array.isArray(app.queue) ? app.queue : [];
+
+  // 原型 queue()：清空在顶栏，正文只有「正在播放」卡 + 「接下来 N 集」透明行 + 无边框提示卡
+  mtTopAction('queue', (queue.length || cur) ? '清空' : '', 'mtQueueClear');
+
+  host.innerHTML =
+    '<div class="mp-grp">正在播放</div>' +
+    (cur ? '<div class="mp-qnow">' +
+      coverHTML(curShow || { slug: '', name: '' }, 'mp-ql-now', 52) +
+      '<div class="mp-qnow-text"><span class="mp-qnow-kicker">正在播放</span><b>' + esc(cur.title || '(无标题)') + '</b></div>' +
+      '<button type="button" class="mp-qnow-play" data-play-episode data-key="' + esc(curShow?.slug || '') + '" data-ep="' + esc(cur.id || '') + '" aria-label="继续播放">' + MP_PLAY + '</button>' +
+    '</div>' : '<div class="mp-empty">还没有正在播放的单集</div>') +
+    '<div class="mp-grp">接下来 ' + queue.length + ' 集</div>' +
+    '<div class="mp-lrows q-rows">' +
+      (queue.length ? queue.map((item, index) =>
+        '<div class="mp-qrow" data-qidx="' + index + '">' +
+          '<span class="mp-qdrag" role="button" tabindex="0" aria-label="拖动调整顺序">' + MP_SORT + '</span>' +
+          coverHTML({ slug: item.key, name: item.show || item.key }, 'mp-ql-art', 48) +
+          '<button type="button" class="mp-qtext" data-play-episode data-key="' + esc(item.key) + '" data-ep="' + esc(item.ep) + '">' +
+            '<span class="mp-qname">' + esc(item.title || '(无标题)') + '</span>' +
+            '<span class="mp-qmeta">' + esc(item.show || '') + (item.duration ? ' · ' + queueDur(item.duration) : '') + '</span>' +
+          '</button>' +
+          '<button type="button" class="mp-qx" data-remove-queue="' + index + '" aria-label="移出队列">' + mtIcon('i-close') + '</button>' +
+        '</div>').join('') : '<div class="mp-empty">队列是空的。在播客或单集页点「＋ 队列」。</div>') +
+    '</div>' +
+    '<div class="mp-qnote">' + mtIcon('i-info') + '<span>队列播完后自动停止。拖动 <i class="mp-qnote-handle">' + MP_SORT + '</i> 可调整顺序。</span></div>';
+
+  const clear = $('mtQueueClear');
+  if (clear) {
+    clear.onclick = () => {
+      const legacy = $('queueClearBtn');
+      if (legacy) legacy.click();
+      else { app.queue = []; try { renderQueue(); } catch (err) {} paintQueueMobile(); }
+    };
+  }
+}
+
+function bindQueueMobile(host) {
+  host.addEventListener('click', () => {
+    setTimeout(paintQueueMobile, 60);
+  });
+}
+
+/* ---------- 电台（1:1 对齐原型 radioPage()） ----------
+   正在直播 hero（圆台标 / 直播中·城市 / 节目名 / 时段条 / 收听）→ 我的电台 + chips → 圆台标行。 */
+const radioLayer = () => layerObject('20-radio', 'radioStore');
+let radioChip = 'all';
+
+function radioTagsOf(station) {
+  return (Array.isArray(station.tags) ? station.tags : []).map(tag => String(tag).toLowerCase());
+}
+
+const RADIO_COUNTRY_ZH = { Finland: '芬兰', 'United States': '美国', 'United Kingdom': '英国', Germany: '德国',
+  France: '法国', Italy: '意大利', Spain: '西班牙', Netherlands: '荷兰', Sweden: '瑞典', Norway: '挪威',
+  Denmark: '丹麦', Switzerland: '瑞士', Austria: '奥地利', Belgium: '比利时', Poland: '波兰',
+  Russia: '俄罗斯', Ukraine: '乌克兰', Japan: '日本', China: '中国', 'Hong Kong': '香港', Taiwan: '台湾',
+  Singapore: '新加坡', Korea: '韩国', 'South Korea': '韩国', Australia: '澳大利亚', Canada: '加拿大',
+  Brazil: '巴西', Mexico: '墨西哥', India: '印度', Ireland: '爱尔兰', Portugal: '葡萄牙', Greece: '希腊',
+  Turkey: '土耳其', Argentina: '阿根廷', Chile: '智利', Colombia: '哥伦比亚', Israel: '以色列' };
+function radioCountry(station) {
+  const raw = String(station.country || '').trim();
+  return RADIO_COUNTRY_ZH[raw] || raw || '在线';
+}
+
+function radioHue(station) {
+  const name = String(station.name || '');
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) % 360;
+  return hash;
+}
+
+function radioMetaLine(station) {
+  const bits = [radioCountry(station), station.bitrate ? station.bitrate + ' kbps' : '', station.codec || '网络'].filter(Boolean);
+  return bits.join(' · ');
+}
+
+/* 原型电台列表是三行：名称 15/600、当前节目 12、城市·频率 11。
+   本地库里没有节目单和频率，第二/三行用分类与城市顶上，保证行结构与原型一致。 */
+const RADIO_TAG_ZH = { news: '新闻', talk: '谈话', jazz: '爵士', classical: '古典', culture: '文化',
+  pop: '流行', rock: '摇滚', dance: '舞曲', music: '音乐', sports: '体育', business: '财经', technology: '科技' };
+function radioTagLine(station) {
+  const tags = radioTagsOf(station).map(tag => RADIO_TAG_ZH[tag] || tag).filter(Boolean);
+  return tags.length ? tags.slice(0, 2).join(' · ') : '直播';
+}
+function radioPlaceLine(station) {
+  return [radioCountry(station), station.code || ''].filter(Boolean).join(' · ');
+}
+
+function radioHeroHTML(station) {
+  if (!station) return '';
+  const now = new Date();
+  const from = String(now.getHours()).padStart(2, '0') + ':00';
+  const to = String((now.getHours() + 1) % 24).padStart(2, '0') + ':00';
+  const pct = Math.max(6, Math.round((now.getMinutes() / 60) * 100));
+  const seq = (String(station.name || '?').match(/[A-Za-z]/g) || ['?']).slice(0, 3).join('').toUpperCase();
+  return '<article class="mp-live">' +
+    '<div class="mp-live-main">' +
+      '<div class="mp-live-logo" style="background:radial-gradient(circle at 32% 26%, hsl(' + radioHue(station) + ' 62% 46%), hsl(' + radioHue(station) + ' 68% 30%) 74%)"><b>' + esc(seq) + '</b></div>' +
+      '<div class="mp-live-text">' +
+        '<div class="mp-live-kicker"><i></i>直播中 · ' + esc(radioCountry(station)) + '</div>' +
+        '<h3>' + esc(station.name || '') + '</h3>' +
+        '<div class="mp-live-sub">' + esc(radioTagLine(station)) + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="mp-live-bar"><span style="width:' + pct + '%"></span></div>' +
+    '<div class="mp-live-foot"><span>' + from + ' – ' + to + '</span>' +
+      '<button type="button" class="mp-live-btn" data-radio-hero="' + esc(station.id) + '">' + MP_PLAY + '收听</button></div>' +
+  '</article>';
+}
+
+function paintRadioMobile() {
+  if (!isMobile()) return;
+  const page = $('page-radio');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtRadioBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtRadioBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const store = radioLayer() || {};
+  const rows = Array.isArray(store.rows) ? store.rows.slice() : [];
+  const isFav = lazyFn('20-radio', 'radioIsFav');
+  const favOnly = radioChip === 'fav';
+  const list = rows.filter(station => {
+    if (favOnly) return !!isFav(station.id);
+    if (radioChip === 'news') return radioTagsOf(station).includes('news');
+    if (radioChip === 'music') return radioTagsOf(station).some(tag => /jazz|classical|pop|rock|music|dance/.test(tag));
+    if (radioChip === 'talk') return radioTagsOf(station).includes('talk');
+    return true;
+  });
+  const hero = rows[0] || null;
+  const favCount = rows.filter(station => !!isFav(station.id)).length;
+  const chips = [['all', '全部'], ['fav', '收藏'], ['news', '新闻'], ['music', '音乐'], ['talk', '谈话']];
+
+  host.innerHTML =
+    '<section class="mp-sec first"><div class="mp-head"><h2>正在直播</h2>' +
+      '<div class="mp-sec-hint">点一下就听，不用选集</div></div>' +
+      (hero ? radioHeroHTML(hero) : '<div class="mp-skel mp-live-skel"></div>') +
+    '</section>' +
+    '<section class="mp-sec"><div class="mp-head"><h2>我的电台</h2>' +
+      '<button type="button" class="mp-more" data-radio-add>添加 ›</button></div>' +
+      '<div class="mp-chips">' + chips.map(([key, label]) =>
+        '<button type="button" class="mp-chip' + (radioChip === key ? ' on' : '') + '" data-radio-chip="' + key + '">' + label + '</button>').join('') +
+      '</div>' +
+      '<div class="mp-radio-list">' +
+        (list.length ? list.slice(0, 20).map(station => {
+          const seq = (String(station.name || '?').match(/[A-Za-z]/g) || ['?']).slice(0, 3).join('').toUpperCase();
+          return '<button type="button" class="mp-rrow" data-radio-row="' + esc(station.id) + '">' +
+            '<span class="mp-rlogo" style="background:radial-gradient(circle at 32% 26%, hsl(' + radioHue(station) + ' 58% 50%), hsl(' + radioHue(station) + ' 64% 34%) 74%)"><b>' + esc(seq) + '</b></span>' +
+            '<span class="mp-rtext"><span class="mp-rname">' + esc(station.name || '') +
+              (isFav(station.id) ? '<i class="mp-rstar">★</i>' : '') + '</span>' +
+              '<span class="mp-rprog">' + esc(radioTagLine(station)) + '</span>' +
+              '<span class="mp-rmeta">' + esc(radioPlaceLine(station)) + '</span></span>' +
+            '<span class="mp-rchev">' + MP_CHEV + '</span></button>';
+        }).join('') : '<div class="mp-empty">还没有收藏的电台</div>') +
+      '</div></section>';
+
+  const sub = $('mtHomeDate');
+  if (sub) sub.textContent = rows.length + ' 个台 · ' + favCount + ' 个收藏';
+}
+
+function bindRadioMobile(host) {
+  host.addEventListener('click', event => {
+    const chip = event.target.closest('[data-radio-chip]');
+    if (chip) { radioChip = chip.dataset.radioChip; paintRadioMobile(); return; }
+    const hero = event.target.closest('[data-radio-hero]');
+    if (hero) {
+      try { lazyFn('20-radio', 'radioPlay')(lazyFn('20-radio', 'radioById')(hero.dataset.radioHero)); } catch (err) {}
+      return;
+    }
+    const row = event.target.closest('[data-radio-row]');
+    if (row) {
+      try { lazyFn('20-radio', 'radioPlay')(lazyFn('20-radio', 'radioById')(row.dataset.radioRow)); } catch (err) {}
+      return;
+    }
+    if (event.target.closest('[data-radio-add]')) {
+      try { lazyFn('20-radio', 'radioOpen')(); } catch (err) {}
+    }
+  });
+}
+
+
+/* ---------- 设置列表（1:1 对齐原型 settings()） ----------
+   navbar + 搜索设置项 → 单张白卡 9 行（44 图标盒 / 名称 16 / 右侧值 13 / ›）→ 说明卡。 */
+function mtSettingValue(id) {
+  const storeRead = lazyFn('15-store', 'readJSON');
+  try {
+    if (id === 'play') {
+      const prefs = storeRead('myt-prefs', {}) || {};
+      const rate = Number(prefs.speed || prefs.rate || 1) || 1;
+      return rate.toFixed(1) + '× · 睡眠关';
+    }
+    if (id === 'reader') {
+      const reader = storeRead('myt-reader', {}) || {};
+      return (reader.zh === 'off' ? '仅英文' : '双语并排') + ' · 衬线';
+    }
+    if (id === 'theme') {
+      // 主题 id 挂在 <html data-theme>，不额外读盘。
+      const theme = document.documentElement.dataset.theme || 'light';
+      return THEME_NAMES[theme] || (theme === 'light' ? '浅色' : '跟随系统');
+    }
+  } catch (err) {}
+  if (id === 'rss') return app.subs.length + ' 个节目';
+  if (id === 'downloads') return Object.keys(app.played || {}).length + ' 集已听';
+  if (id === 'study') return '已配置';
+  if (id === 'plugins') return '内置插件';
+  if (id === 'data') return '自动备份 开';
+  return '1.2.0';
+}
+
+function paintSettingsListMobile() {
+  if (!isMobile()) return;
+  const page = $('page-settings');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtSettingsBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtSettingsBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+
+  const rows = [
+    { icon: 'i-play', name: '播放', val: mtSettingValue('play'), pane: 'play' },
+    { icon: 'i-book', name: '文字稿与字幕', val: mtSettingValue('reader'), pane: 'reader' },
+    { icon: 'i-sun', name: '外观', val: mtSettingValue('theme'), pane: 'theme' },
+    { icon: 'i-link', name: '订阅与 RSS', val: mtSettingValue('rss'), pane: 'rss' },
+    { icon: 'i-download', name: '下载与存储', val: mtSettingValue('downloads'), route: 'downloads' },
+    { icon: 'i-spark', name: 'AI 接口', val: mtSettingValue('study'), pane: 'study' },
+    { icon: 'i-plug', name: '插件', val: mtSettingValue('plugins'), pane: 'plugins' },
+    { icon: 'i-db', name: '数据管理', val: mtSettingValue('data'), pane: 'data' },
+    { icon: 'i-info', name: '关于', val: mtSettingValue('about'), pane: 'about' },
+  ];
+
+  host.innerHTML =
+    '<div class="mlib-search"><div class="mp-field">' + MP_SEARCH +
+      '<input id="mtSetQ" placeholder="搜索设置项" autocomplete="off"></div></div>' +
+    '<div class="mp-setlist">' + rows.map(row =>
+      '<button type="button" class="mp-setrow"' +
+      (row.pane ? ' data-setpane="' + row.pane + '"' : ' data-route="' + row.route + '"') + '>' +
+      '<span class="mp-icbox">' + mtIcon(row.icon) + '</span>' +
+      '<span class="mp-setname">' + esc(row.name) + '</span>' +
+      '<span class="mp-setval">' + esc(row.val) + '</span>' +
+      '<span class="mp-setchev">' + MP_CHEV + '</span></button>').join('') + '</div>' +
+    '<div class="mp-setnote">播放速度、睡眠定时、译文显示这些高频项，在播放页和阅读页可以直接改，不用进设置。</div>';
+
+  const input = $('mtSetQ');
+  if (input) {
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      host.querySelectorAll('.mp-setrow').forEach(row => {
+        row.hidden = !!q && !row.textContent.toLowerCase().includes(q);
+      });
+    });
+  }
+  host.onclick = event => {
+    const row = event.target.closest('.mp-setrow');
+    if (!row) return;
+    if (row.dataset.route) {
+      try { navigate(row.dataset.route); } catch (err) {}
+      return;
+    }
+    const key = row.dataset.setpane;
+    if (!key) return;
+    try {
+      lazyFn('17-mobile-nav', 'switchSettingsPane')(page, key);
+      lazyFn('17-mobile-nav', 'setSettingsMode')(page, key);
+    } catch (err) {}
+  };
+}
+
 function paintMeCounts() {
   const progress = readAllProgress() || {};
   const listened = Object.keys(progress).length;
@@ -71,24 +2479,191 @@ function paintMeCounts() {
   putCount('meNotesCount', app.notes.length);
   putCount('meInboxCount', app.inbox.length);
   putCount('meBookmarkCount', app.bookmarks.length);
+  // 快捷瓦片上的角标只在有未读/有内容时出现（原型：0 不画圈）
+  for (const id of ['meInboxCount', 'meQueueCount', 'meHistoryCount', 'meDownloadCount']) {
+    const badge = $(id);
+    if (!badge) continue;
+    const value = Number(badge.textContent) || 0;
+    badge.hidden = value <= 0;
+    if (value > 99) badge.textContent = '99+';
+  }
+  paintMeMonth(progress);
+}
+
+/* ---------- 本月收听卡（原型 .me-card）：本月时长 + 7 日柱状 + 三项统计。真实数据，空则整卡隐藏。 ---------- */
+function mtReadCount() {
+  try {
+    const readJSON = lazyFn('15-store', 'readJSON');
+    const all = readJSON ? readJSON('myt-read', {}) : null;
+    return all && typeof all === 'object' ? Object.keys(all).length : 0;
+  } catch (err) { return 0; }
+}
+function paintMeMonth(progress) {
+  const host = $('mtMeMonth');
+  if (!host) return;
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const records = Object.entries(progress || {}).map(([, rec]) => rec);
+  const month = records.filter(rec => (Number(rec.at) || 0) >= monthStart);
+  const total = month.reduce((sum, rec) => sum + Math.min(Number(rec.t) || 0, Number(rec.d) || Number(rec.t) || 0), 0);
+  if (!month.length) { host.hidden = true; host.replaceChildren(); return; }
+  const minutes = Math.round(total / 60);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const finished = month.filter(rec => rec.d && Number(rec.t) >= Number(rec.d) - 30).length;
+  const dayKeys = new Set(month.map(rec => new Date(Number(rec.at) || 0).toDateString()));
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 60; i++) {
+    if (!dayKeys.has(cursor.toDateString())) break;
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  const days = [];
+  let maxDay = 1;
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i);
+    const next = new Date(d); next.setDate(next.getDate() + 1);
+    const sec = month.filter(rec => Number(rec.at) >= d.getTime() && Number(rec.at) < next.getTime())
+      .reduce((sum, rec) => sum + (Number(rec.t) || 0), 0);
+    days.push({ on: i === 0, sec });
+    maxDay = Math.max(maxDay, sec);
+  }
+  host.hidden = false;
+  host.innerHTML =
+    '<div class="mm-k">本月收听</div>' +
+    '<div class="mm-big"><b>' + hours + '</b><small>小时</small><b>' + rest + '</b><small>分</small></div>' +
+    '<div class="mm-bars">' + days.map(d => '<i' + (d.on ? ' class="on"' : '') +
+      ' style="height:' + Math.max(8, Math.round(d.sec / maxDay * 34)) + 'px"></i>').join('') + '</div>' +
+    '<div class="mm-stats">' +
+      '<div><b>' + finished + '</b><span>听完的集</span></div>' +
+      '<div><b>' + streak + '</b><span>连续天数</span></div>' +
+      '<div><b>' + mtReadCount() + '</b><span>读过文字稿</span></div>' +
+    '</div>';
 }
 
 /* 路由切完调用：定壳型、定返回键、顺手刷当前页的计数。 */
 function syncMobileShell(page) {
   if (!isMobile()) return;
+  /* 动效层先定方向：.page.active 刚切过、还没绘制，这里只改 <html data-mt-dir>，
+     CSS 据此挑 push / pop / tab 的关键帧（见 22-mobile-motion）。 */
+  mtRouteApplied(page);
+
+  // 路由会用 className = '…' 整串重写 body，这里按标志位重新挂上，别只做删除。
+  document.body.classList.toggle('reader-open', !!mtReaderOpen);
   const primary = PRIMARY.indexOf(page) > -1;
   document.documentElement.dataset.mtLayout = primary ? 'primary' : 'detail';
+  hideTopAction(page);
   document.body.classList.toggle('mt-primary', primary);
   document.body.classList.toggle('mt-detail', !primary);
   const back = primary ? null : ensureBackButton();
   if (back) back.hidden = false;
   const old = $('mtBack');
   if (old && primary) old.hidden = true;
+  // 二级页顶栏显示的是「页面是什么」而不是节目名：原型 queue=队列、episode=单集。
+  // 桌面路由给的标题和原型不一致（书签=收藏、下载=下载管理），这里统一按原型写。
+  const DETAIL_TITLES = {
+    episode: '单集', queue: '队列', history: '收听历史', inbox: '收件箱', favorites: '收藏',
+    bookmarks: '书签', downloads: '下载', local: '本地文件', stats: '统计与回顾',
+    search: '搜索', settings: '设置',
+  };
+  const crumb = $('crumbName');
+  if (crumb && !primary) {
+    if (DETAIL_TITLES[page]) crumb.textContent = DETAIL_TITLES[page];
+  }
   const head = $('mtHomeHead');
-  if (head) head.hidden = page !== 'home';
-  if (page === 'home') paintHomeHead();
+  const headPages = ['home', 'library', 'radio', 'discover', 'me'];
+  if (head) head.hidden = headPages.indexOf(page) === -1;
+  if (headPages.indexOf(page) > -1) paintHomeHead(page);
+  if (page === 'home') paintHomeMobile();
+  if (page === 'library') paintLibraryMobile();
+  if (page === 'radio') {
+    paintRadioMobile();
+    const radioHost = $('mtRadioBody');
+    if (radioHost && !radioHost.dataset.mtBound) { radioHost.dataset.mtBound = '1'; bindRadioMobile(radioHost); }
+  }
+  if (page === 'discover') paintDiscoverMobile();
   if (page === 'me') paintMeCounts();
+  if (page === 'settings') paintSettingsListMobile();
+  if (page === 'podcast') paintPodcastMobile();
+  if (page === 'episode') {
+    requestAnimationFrame(() => paintEpisodeMobile());
+    const epHost = $('mtEpisodeBody');
+    if (epHost && !epHost.dataset.mtBound) { epHost.dataset.mtBound = '1'; bindEpisodeMobile(epHost); }
+  }
+  if (page === 'stats') paintStatsMobile();
+  if (document.body.classList.contains('reader-open')) mtReaderPaint();
+  if (page === 'favorites') {
+    requestAnimationFrame(() => paintFavoritesMobile());
+    const favList = $('favoriteList');
+    if (favList && !favList.dataset.mtObs) {
+      favList.dataset.mtObs = '1';
+      new MutationObserver(() => paintFavoritesMobile()).observe(favList, { childList: true });
+    }
+    paintFavoritesMobile();
+    const favHost = $('mtFavBody');
+    if (favHost && !favHost.dataset.mtBound) { favHost.dataset.mtBound = '1'; bindFavoritesMobile(favHost); }
+  }
+  if (page === 'history') {
+    requestAnimationFrame(() => paintHistoryMobile());
+    const histList = $('historyList');
+    if (histList && !histList.dataset.mtObs) {
+      histList.dataset.mtObs = '1';
+      new MutationObserver(() => paintHistoryMobile()).observe(histList, { childList: true });
+    }
+    paintHistoryMobile();
+    const histHost = $('mtHistoryBody');
+    if (histHost && !histHost.dataset.mtBound) { histHost.dataset.mtBound = '1'; bindHistoryMobile(histHost); }
+  }
+  if (page === 'inbox') {
+    requestAnimationFrame(() => paintInboxMobile());
+    const inboxList = $('inboxList');
+    if (inboxList && !inboxList.dataset.mtObs) {
+      inboxList.dataset.mtObs = '1';
+      new MutationObserver(() => paintInboxMobile()).observe(inboxList, { childList: true });
+    }
+    paintInboxMobile();
+    const inboxHost = $('mtInboxBody');
+    if (inboxHost && !inboxHost.dataset.mtBound) { inboxHost.dataset.mtBound = '1'; bindInboxMobile(inboxHost); }
+  }
+  if (page !== 'search') document.body.classList.remove('mt-search-mode');
+  if (page === 'search') {
+    paintSearchMobile();
+    const searchHost = $('mtSearchBody');
+    if (searchHost && !searchHost.dataset.mtBound) { searchHost.dataset.mtBound = '1'; bindSearchMobile(searchHost); }
+  }
+  if (page === 'queue') {
+    paintQueueMobile();
+    const queueHost = $('mtQueueBody');
+    if (queueHost && !queueHost.dataset.mtBound) { queueHost.dataset.mtBound = '1'; bindQueueMobile(queueHost); }
+  }
+  if (page === 'downloads') {
+    paintDownloadsMobile();
+    const dlList = $('downloadsGroups');
+    if (dlList && !dlList.dataset.mtObs) {
+      dlList.dataset.mtObs = '1';
+      new MutationObserver(() => paintDownloadsMobile()).observe(dlList, { childList: true });
+    }
+  }
+  if (page === 'local') {
+    paintLocalMobile();
+    const localList = $('localList');
+    if (localList && !localList.dataset.mtObs) {
+      localList.dataset.mtObs = '1';
+      new MutationObserver(() => paintLocalMobile()).observe(localList, { childList: true });
+    }
+  }
+  if (page === 'notes') paintNotesMobile();
+  if (page === 'bookmarks') {
+    paintBookmarksMobile();
+    const bmList = $('bookmarkList');
+    if (bmList && !bmList.dataset.mtObs) {
+      bmList.dataset.mtObs = '1';
+      new MutationObserver(() => paintBookmarksMobile()).observe(bmList, { childList: true });
+    }
+  }
   if (page === 'player') {
+    try { mtBindPlayerCover(); } catch (err) {}
     playSharedCover();
     paintPlayerAccent();
   } else {
@@ -105,12 +2680,13 @@ function goBack() {
 /* ---------- 播放页：封面取主色 ---------- */
 
 // 封面主色：缩到 24×24 采样、按「够饱和 + 中亮度」加权，取出现最多的那簇色相。
-// 跨域封面读不到像素（画布被污染）时返回 null，上层保持主题色，不许抛。
+// 跨域封面读不到像素（画布被污染、getImageData 抛 SecurityError）时返回 null，上层保持主题色，不许抛。
+// 刻意不设 crossOrigin：CDN 封面不返 ACAO，设了会多一次必然失败的请求 + 两条控制台报错；
+// 不设则走缓存里的同一张图，被污染也只是这里 catch 回落，结果一样。
 function coverAccent(url) {
   return new Promise(resolve => {
     if (!url || !/^(http|https|data|blob|\/)/i.test(String(url))) { resolve(null); return; }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onerror = () => resolve(null);
     img.onload = () => {
       try {
@@ -257,11 +2833,14 @@ function bindOnce(el, key, handler) {
 }
 
 function initMobileShell() {
+  mtBindSectionDelegates();
   if (!isMobile()) return;
   ensureBackButton();
   bindOnce($('mtBack'), 'mtBound', goBack);
   bindOnce($('meThemeBtn'), 'mtBound', openThemeSettings);
   bindOnce($('meAllBtn'), 'mtBound', () => openMoreSheet());
+  // 原型迷你条是「回退 15 秒 + 播放/暂停」两颗键，不带上一集/下一集。
+  bindOnce($('miniBack15'), 'mtBound', () => { try { seekBy(-15); } catch (err) {} });
 
   // 顶栏只有二级页存在；滚过一屏就补一条分隔线，回到顶部再撤掉。
   const sc = document.querySelector('.shell-main');
@@ -278,15 +2857,154 @@ function initMobileShell() {
   syncNetBar();
   window.addEventListener('offline', syncNetBar);
   window.addEventListener('online', syncNetBar);
+  // 阅读层不进路由（hash 仍是 #/player/<slug>/<ep>）：别的入口把 hash 改走之后，
+  // 阅读层会一直盖在上面——深链、通知、脚本跳转都会撞上，看着像页面卡死。
+  // 只要离开播放路由就收起阅读层。
+  if (!window.__mtReaderHashGuard) {
+    window.__mtReaderHashGuard = '1';
+    window.addEventListener('hashchange', () => {
+      if (!mtReaderOpen) return;
+      if (String(location.hash || '').indexOf('#/player/') !== 0) mtSetReaderMode(false);
+    });
+  }
+  // 设置页的两级：离开设置路由就退回一级列表，下次进来不会停在上次那个分组里。
+  if (!window.__mtSettingsModeGuard) {
+    window.__mtSettingsModeGuard = '1';
+    window.addEventListener('hashchange', () => {
+      if (String(location.hash || '').indexOf('#/settings') === 0) return;
+      const setMode = lazyFn('17-mobile-nav', 'setSettingsMode');
+      const settingsPage = $('page-settings');
+      if (setMode && settingsPage && settingsPage.dataset.mtPane) {
+        try { setMode(settingsPage, ''); } catch (err) {}
+      }
+    });
+  }
+  // 状态变化（订阅/退订、收藏、加队列、删除本地文件…）之后 05 会派发 myt:state-change，
+  // 手机这一套页面自己重画一次；不然按钮文案和计数会停在旧值。
+  if (!window.__mtStateChangeGuard) {
+    window.__mtStateChangeGuard = '1';
+    document.addEventListener('myt:state-change', event => {
+      const page = (event && event.detail && event.detail.page) ||
+        (String(location.hash || '').replace(/^#\/?/, '').split('/')[0] || 'home');
+      try { syncMobileShell(page); } catch (err) { console.error(err); }
+    });
+  }
   // 进播放页前先记住列表里那张封面在哪，进页后从那个位置长过来。
   document.addEventListener('pointerdown', event => markCoverOrigin(event.target), { capture: true, passive: true });
   document.addEventListener('click', event => markCoverOrigin(event.target), { capture: true });
   const page = String(location.hash || '').replace(/^#\/?/, '').split('/')[0] || 'home';
-  syncMobileShell(page);
+  try { syncMobileShell(page); } catch (err) { console.error(err); document.title = 'ERR:' + (err && err.message); }
+  // 首页内容是按数据现算的：桌面那套渲染每次改完都会重写 .ledger-home，
+  // 这里跟着它的变化重算一次（订阅、播放、加队列都会走到这条路）。
+  const legacy = document.querySelector('#page-home .ledger-home');
+  if (legacy && typeof MutationObserver === 'function' && !legacy.dataset.mtWatch) {
+    legacy.dataset.mtWatch = '1';
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; paintHomeMobile(); });
+    }).observe(legacy, { childList: true, subtree: true, characterData: true });
+  }
+  // 「换一批」只渲染了按钮、没人接点击：点一次游标后移 5 个再重绘（到末尾自动绕回）。
+  if (!window.__mtRecRefreshBound) {
+    window.__mtRecRefreshBound = '1';
+    document.addEventListener('click', event => {
+      const btn = event.target && event.target.closest ? event.target.closest('.mp-refresh') : null;
+      if (!btn) return;
+      homeRecOffset += 5;
+      const page = btn.closest('.page');
+      try {
+        if (page && page.id === 'page-podcast') paintPodcastMobile();
+        else paintHomeMobile();
+      } catch (err) { console.error(err); }
+    });
+  }
+  // 顶栏右侧动作（.mt-topact）由这里统一分发：按钮挂在 .topbar 上，不在页面 host 里，
+  // 页面自己的委托收不到。
+  if (!window.__mtTopactBound) {
+    window.__mtTopactBound = '1';
+    document.addEventListener('click', event => {
+      const btn = event.target.closest ? event.target.closest('.mt-topact') : null;
+      if (!btn || btn.hidden) return;
+      const which = btn.dataset.mtTopact;
+      event.preventDefault();
+      if (which === 'queue') {
+        const legacy = $('queueClearBtn');
+        if (legacy) legacy.click();
+        else { app.queue = []; try { renderQueue(); } catch (err) {} }
+        setTimeout(paintQueueMobile, 120);
+        return;
+      }
+      if (which === 'inbox') {
+        const legacy = $('inboxClearBtn');
+        if (legacy) legacy.click();
+        setTimeout(paintInboxMobile, 140);
+        return;
+      }
+      if (which === 'history') {
+        const legacy = $('historyClearBtn');
+        if (legacy) legacy.click();
+        setTimeout(paintHistoryMobile, 140);
+        return;
+      }
+      if (which === 'downloads') {
+        const legacy = $('downloadsRefresh');
+        if (legacy) legacy.click();
+        setTimeout(paintDownloadsMobile, 220);
+        return;
+      }
+      if (which === 'local') {
+        const legacy = $('localImportBtn');
+        if (legacy) legacy.click();
+        return;
+      }
+      if (which === 'notes') { mtNoteSheet(true); return; }
+    });
+    // 笔记页的 chip / 卡片 / 空态导入按钮 / 底部表单遮罩
+    document.addEventListener('click', event => {
+      const chip = event.target.closest ? event.target.closest('[data-mtchip="notes"]') : null;
+      if (chip) { notesChip = chip.dataset.val; paintNotesMobile(); return; }
+      if (event.target.closest('#mtLocalImport2')) {
+        const legacy = $('localImportBtn');
+        if (legacy) legacy.click();
+      }
+      if (event.target.closest('#noteSave')) setTimeout(() => { mtNoteSheet(false); paintNotesMobile(); }, 60);
+    });
+  }
+  // 单集页同节目页：07 写入后再补画。
+  const epView = $('episodeView');
+  if (epView && typeof MutationObserver === 'function' && !epView.dataset.mtWatch) {
+    epView.dataset.mtWatch = '1';
+    new MutationObserver(() => {
+      if (!$('mtEpisodeBody')) paintEpisodeMobile();
+    }).observe(epView, { childList: true });
+  }
+  // 节目页正文会在路由渲染时整块重写，重写后把我们的版本再补回去。
+  const podView = $('podcastView');
+  if (podView && typeof MutationObserver === 'function' && !podView.dataset.mtWatch) {
+    podView.dataset.mtWatch = '1';
+    new MutationObserver(() => {
+      if (!$('mtPodcastBody')) paintPodcastMobile();
+    }).observe(podView, { childList: true });
+  }
+  // 电台目录是异步拉回来的（20-radio 自己写 #radioGrid），这边跟着重画一次。
+  const rgrid = $('radioGrid');
+  if (rgrid && typeof MutationObserver === 'function' && !rgrid.dataset.mtWatch) {
+    rgrid.dataset.mtWatch = '1';
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; paintRadioMobile(); });
+    }).observe(rgrid, { childList: true });
+  }
   // 调试/验收钩子：检查脚本要能单独喂一张图验封面取色，不想为了它去伪造一整集播放状态。
-  window.__mtShell = { coverAccent, markCoverOrigin, paintPlayerAccent, syncMobileShell, syncNetBar };
+  mtBindReader();
+  window.__mtShell = { app, coverAccent, markCoverOrigin, mtSetReaderMode, paintHomeMobile, paintPlayerAccent, syncMobileShell, syncNetBar };
 }
 
-export { coverAccent, initMobileShell, paintHomeHead, paintMeCounts, paintPlayerAccent, syncMobileShell };
+export { coverAccent, initMobileShell, mtSetReaderMode, paintHomeHead, paintHomeMobile, paintMeCounts, paintPlayerAccent, syncMobileShell };
 
-registerLayer('21-mobile-shell', { coverAccent, initMobileShell, paintHomeHead, paintMeCounts, paintPlayerAccent, syncMobileShell });
+registerLayer('21-mobile-shell', { coverAccent, initMobileShell, mtSetReaderMode, paintHomeHead, paintHomeMobile, paintMeCounts, paintPlayerAccent, syncMobileShell });
+

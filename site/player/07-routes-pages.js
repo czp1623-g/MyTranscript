@@ -6,6 +6,7 @@ import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, c
 import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON, localBatchText, transcribeLocalBatch } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
+import { mtRouteDirection } from './22-mobile-motion.js';
 import { motionFlipEnter } from './19-motion-physics.js';
 import { cap } from './18-platform.js';
 
@@ -53,13 +54,19 @@ function applyRoute() {
   const current = document.querySelector('.page.active');
   const nextId = 'page-' + route.page;
   
-  if (current && current.id !== nextId && !motionReduced() && !document.hidden) {
+  /* 手机端退场与原型对齐：旧页 200ms 加速淡出 + 位移，新页 120ms 后进场（见 22-mobile-motion）。
+     方向必须在这里先定：底栏 tab 是平级目的地，旧页不淡出、新页不进场，只留胶囊滑动。 */
+  const curName = current ? String(current.id || '').replace(/^page-/, '') : '';
+  const mobileDir = document.documentElement.dataset.ui === 'mobile'
+    ? mtRouteDirection(curName, route.page) : '';
+  const exitMs = document.documentElement.dataset.ui === 'mobile' ? 200 : 130;
+  if (current && current.id !== nextId && mobileDir !== 'tab' && !motionReduced() && !document.hidden) {
     current.classList.add('anim-page-leave');
     pageExitTimer = setTimeout(() => {
       if (token !== pageExitToken) return;
       current.classList.remove('anim-page-leave');
       applyRouteNow(route);
-    }, 130);
+    }, exitMs);
     return;
   }
   applyRouteNow(route);
@@ -143,11 +150,18 @@ function applyRouteNow(route) {
   closeThemePop();
   if (isPlayer) { destroyV2Page(); openPlayerRoute(route); return; }
   renderPage(route.page, route);  emitPlugin('route:change', { page: route.page, args: route.args });
-  /* 顶栏面包屑：详情页显示节目名，比「节目详情 / 单集详情」更有用 */
+  /* 顶栏面包屑：详情页显示节目名，比「节目详情 / 单集详情」更有用。
+     手机端照原型：单集页写「单集」，播客页不写标题（封面自己就是标题）。 */
   if (route.page === 'podcast' || route.page === 'episode') {
     const crumbEl = $('crumbName');
     const show = showByKey(route.args[0]);
-    if (crumbEl && show && show.name) crumbEl.textContent = show.name;
+    if (crumbEl) {
+      if (document.documentElement.dataset.ui === 'mobile') {
+        crumbEl.textContent = route.page === 'episode' ? '单集' : '';
+      } else if (show && show.name) {
+        crumbEl.textContent = show.name;
+      }
+    }
   }
   
   if (route.page !== 'home' && sc) {

@@ -80,6 +80,7 @@
 | --- | --- |
 | UI / 动效 / 主题 / 底栏（桌面） | `node scripts/check_ui.mjs --launch --diff`（真 exe + CDP） |
 | UI / 布局 / 间距（手机形态） | `node scripts/preview_mobile.mjs "#/settings" D:/tmp/pv.png`（免出包，3 秒） |
+| 点了没反应 / 状态不跟着变（手机） | `node scripts/check_mobile_ui.mjs`（真触摸 + 状态增量断言） |
 | 管线 / 数据 / 导出 | 对应的 `python tests/test_xxx.py` |
 | 两者都不覆盖 | 在 `.tmp-*` 下写一次性探针（CDP 或纯 Python），别拿"看代码"当替代 |
 
@@ -125,9 +126,29 @@ node scripts/check_plugin_manifest.mjs apps/windows/builtin-plugins/study
 
 # UI 冒烟：直连真实 exe 的 CDP，断言加载期异常/主题种子/底栏几何与过渡、
 # 跑完存截图并还原实例。改主题或底栏动效后跑它。
+# 开头会检查 9333 有没有被别人占（adb forward / 残留实例），并核对连到的是
+# 桌面壳（>=720 宽、非手机 UI），不再会拿手机界面当桌面壳测。
+# 断言的是 folia 海报墙 + 首页这一种形态，跑前会把主题钉过去、跑完还原。
 node scripts/check_ui.mjs --launch
 node scripts/check_ui.mjs --launch --diff             # 与布局指纹基线比对
 node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新基线
+
+# 手机形态的交互门禁：真触摸（Input.dispatchTouchEvent）+ 状态增量断言，95 项。
+# 覆盖播放页 9 颗键（播放/暂停/±15·30/进度/速度/睡眠/收藏/分享/下载/章节/队列/译文）、
+# 播客库 chip 与视图切换、发现页分类 chip 与搜索框、单集章节 seek、队列拖动重排、
+# 统计柱子点开当天明细、设置页 9 行右边缘，以及 31 项动效（路由 push/pop/tab 方向、
+# 逐项 stagger、底栏胶囊 FLIP、封面 FLIP、播放器滑入滑出、浮层 Sheet、motion-off）；
+# 自带本地 WAV 与种子数据（收尾还原），不依赖模拟器和 data 分支。
+# 改 21-mobile-shell.js / 22-mobile-motion.js / player-mobile.css 后必跑。
+node scripts/check_mobile_ui.mjs
+node scripts/check_mobile_ui.mjs --only=motion        # 只跑动效组
+node scripts/check_mobile_ui.mjs --only=rate          # 只跑名字带 rate 的用例
+node scripts/check_mobile_ui.mjs --only=disc          # lib / disc / chap / qdrag / stats 都可单跑
+
+# 手机壳静态守卫（12 条）：$('audio')、click('dock*')、芯片画了没接分支、芯片行不能横滑、
+# chip/视图切换必须有读取方、章节行不能退回 <div>、统计柱必须是按钮、壳里不碰 Web Notification、
+# 左滑删除层不许再长回来（它认的桌面行类手机端一个都不命中）、竖向手势不许再用 pointerup 收尾
+python tests/test_mobile_shell_guards.py
 
 # 主题 CSS 的「状态样式能不能赢」：算权重，不让 .is-* / :hover 被基础规则盖掉
 node scripts/check_theme_specificity.mjs            # 默认扫 themes/，失败退出码 1
@@ -177,10 +198,31 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | 改一行 `site/*.css` 就要等约 2 分钟出包：`tauri.conf.json` 的 `frontendDist` 指向 `../../../site`，前端资源被嵌进 `libmytranscript_desktop_lib.so`（APK 里没有 `assets/`），所以 CSS 一动就重编主 crate + gradle 全量 assemble + apksigner | 纯 CSS/布局改动先跑 `node scripts/preview_mobile.mjs`；只有改 Kotlin / Rust / `src/player-js` 分片、或交付前才出包。别拿「装包截图」当 CSS 的验证回路 |
 | 只改 `site/**` 时重编 APK，gradle 几十秒就「BUILD SUCCESSFUL」，装上去却是旧页面：cargo 认为 Rust 没变、不重跑 `build.rs`，前端资源就没重新嵌进 `.so`（2026-12-04 实测：装完新 APK，改过的文案全是旧的） | 出包前 `(Get-Item apps\windows\src-tauri\build.rs).LastWriteTime = Get-Date` 强制重跑 build script；验完再看 `.so` 时间戳晚于 `site/` 改动时间 |
 | 「编译完回收站一堆垃圾」：**在这台机器上任何删除都进回收站**，不是 Explorer 专属行为。实测 `[System.IO.File]::Delete()` 删一个 30MB 测试文件 → 回收站 +1 条 30MB（C/D 盘一样）；`Clear-RecycleBin -DriveLetter D` 能清掉 `$R` 数据但留下 `$I` 孤儿索引，Explorer 仍显示原大小；直接删 `/`$Recycle.Bin` 下的文件返回 `Access denied` | 别 clean、少全量重编（CSS/JS 改动只跑 `build_player_js.py` / `build_theme_packs.py`，交付前才动 exe）；`pwsh -File scripts/check_recycle_quiet.ps1` 看按来源分组的条目与实际占用，`-Snapshot` / `-Check` 夹住一次构建；清空只能由用户手动做 |
+| 新增 Kotlin 桥类（如 `MediaBridge`）后 release 包一启动就 `NoSuchMethodError: no static method …update`：`patch_android.py` 原来只在没有标记时写 keep 块，旧文件带着标记，新规则永远不落盘，R8 把 JNI 要调的方法改名；debug 不跑 R8，看不出来 | keep 块按标记整段替换并纳入 `--check`；交付前装 release 包看启动日志与 `dumpsys media_session` |
+| 悬浮字幕「设了文字但屏幕不动」：`WindowManager` 叠加层只 `TextView.setText` 不重发 `LayoutParams`，窗口会停在第一帧（`dumpsys` 里 `w/h` 正确、`isShown=true`，截图却是空的）；另外 `elevation` 阴影会让 overlay 的背景填充不画 | 每次文本变化都 `updateViewLayout(card, params)` + `invalidate()`，去掉 `elevation`，`alpha=1f`；验收要「开启实时识别 → 回桌面截图」，别用直接 invoke 一次截图当结论 |
+| 实时字幕词对象是 `{el,s,e}`，**没有 `t`**；文字只在 DOM span 的 `textContent` 里。`words.map(w=>w.t).join(' ')` 推出去的是纯空格，悬浮层「有窗口没内容」 | 取字用 `w.t ?? w.el.textContent`，再折叠空白；调试时打印 `apply text=<length>`，长度对但画面空就是这条 |
 | 主题 CSS 里的状态规则（`.is-idle` / `:hover`）悄悄输给基础规则：`97a99f67` 把 `body.nav-auto-idle:not(.nav-collapsed) .sidebar`（4 class + 2 元素）改成 `.sidebar.is-idle`（3 class + 1 元素），整条被基础规则盖掉，侧栏静置不再收起——源码看着全对，计算样式纹丝不动 | 状态规则重复基础规则的前缀（同权重靠后出现才赢）；提交前跑 `node scripts/check_theme_specificity.mjs` |
 | 想在主题 CSS 里用 `@layer` 分层解决权重：**不行**。`site/player.css` 的 `html[data-theme="…"] .sidebar` 是未分层样式，未分层永远压过分层，主题规则整体失效（实测：`@layer` 里的规则改了背景/内边距，计算样式一个字节都没变） | 层叠顺序只能靠「同前缀 + 顺序」，用上面的权重脚本兜住；真要分层得把站点 CSS 一起分层，属于大改 |
 | agent 的 shell 对 `C:\` 根与 `C:\$Recycle.Bin` 没有写权限（ACL 上是 FullControl 也白搭），`Clear-RecycleBin -Force` 会「成功返回、一条没删」 | 清空回收站交给用户自己做；不要用计划任务/提权 COM 绕过写限制 |
 | 目录上被加了 `Everyone:(DENY)(DC)` 这类 ACE 后，git 改 `refs`、`index` 会失败，并把这些文件丢进回收站，表现为「提交不了 + 回收站里一堆 `.git` 垃圾」 | `icacls <dir> /reset` 清掉显式 Deny；清完仍写不进就别继续调 ACL，去查卷状态（脏标记 / 只读 / 过滤驱动） |
+| 安卓 WebView 里 `adb shell input keyevent`（以及部分外接键盘/远程输入）派发的 keydown **只有 `key`，`e.code` 是空串**；按 `e.code === 'ArrowRight'` 判定的快捷键全部失效（事件到了、`defaultPrevented` 仍是 false） | 键盘判定统一 `const navCode = e.code || (e.key === ' ' ? 'Space' : e.key)`；焦点停在按钮上时安卓端先 `blur()` 再执行（桌面保持浏览器默认） |
+| 冷启动从系统分享进来时 `app.builtinShows` 还没加载完；而且 `shows.json` 的 `feed` 只是站点镜像（`slug/feed.xml`），发布方原始 feed 地址匹配不上，内置节目会被当成"站外"重复订阅（无文字稿） | `site/shows.json` 每条带 `origin`（来自 `feeds.json` 的 `feed_url`），`findBuiltinByFeed()` 同时比 `feed` 与 `origin`；分享判定每 200ms 重试最多 2s 再决定 |
+| 别的应用分享音频进来给的是 MediaStore 的 `content://`，不声明 `READ_MEDIA_AUDIO/VIDEO` 直接 `openInputStream` 会 `SecurityException`（Android 15 实测 no access），文件静默拷不进来 | 清单声明读媒体权限，`MainActivity` 先 `RequestPermission`（回调里用 `pendingImport` 补拷）；`local-import` 事件早于前端监听，`07` 启动后 1200ms 还要补一次 `scheduleImportSync()` |
+| 能力表里「浏览器/桌面默认开、只有安卓关」的键（`themeSwitch`）如果沿用旧的归一化（只把 `true` 写进快照），安卓报的 `false` 会被 BASE 的 `true` 吃掉，锁定失效 | `18-platform.js` 的 `normalizeCaps` 按壳返回的布尔值**原样**落库（`typeof raw[key] === 'boolean'`），不要只收 true |
+| 安卓锁定主题时只隐藏 `#pane-theme` 不够：设置页芯片条可能先于能力表水合渲染，`[data-settings-anchor="theme"]` 会留一格，点进去是空白 | 锁定后同时 `pane.hidden = true` 并摘掉已有芯片；`17` 的 `paintSettingsMobile` 再按 `cap('themeSwitch')` 过滤，CSS 兜底 `html[data-theme-locked="1"]` |
+| 手机样式表是多轮追加的，前面的 `min-height: var(--tap)` 会被后面的 `.online-chips button{min-height:36px}` 这类覆盖块压回去；只改第一段，探针还是 36 | 改触控高度先全表搜 `min-height: 36px` / 固定 40px，改到最后一条生效的规则；`probe_touch` 以最终渲染尺寸为准 |
+| 手机端「上滑开播放器 / 播放器页下滑关闭」写了整段手势却永远不触发：竖向拖动一进滚动，浏览器发的是 `pointercancel`，`pointerup` 根本不来（真机实测 `down=1 / move=1 / cancel=1 / up=0`），`release()` 里的判定永远进不去 | 竖向手势必须用 `touchstart/touchmove` + `passive:false` 自己 `preventDefault`；用 pointerup 收尾的写法已被 `test_no_vertical_pointer_gesture` 拦下 |
+| 门禁报「单集章节行被遮挡」，`elementFromPoint` 拿到的是邻行的 `SPAN.mp-chap-name`：`scrollIntoView` 之后立刻读 `getBoundingClientRect`，页面还差最后一行（52px）没落位，量到的点正好落在上一行 | 量位置前等布局稳定（连读两帧 rect 相同再取）；命中失败时报出「那个点落在第几章」，别只写被遮挡 |
+| 真机上偶发 1–3 条「运行期未捕获异常」但只有一句 `Object`（栈为空，`description` 也没有） | 门禁现在给每条异常标上「上一条断言的名字」，页面侧另挂 `error` 监听把对象摊成 `构造名{键名}`；复现时先看这两处定位，别只看 `Object` |
+| `.switch` 的探针尺寸永远是 52×32（MD3 视觉尺寸），但 `::before{inset:-6px -4px}` 已经把命中区撑到 44；为了探针数字把开关本体改成 44 高会破坏 MD3 比例 | 用 `elementFromPoint(center, top-4)` 验证命中，不要按 border box 判误触 |
+| 自定义主题点「停用」原来只清 CSS/HTML 文本框、不写 `enabled=false`，面板会停在「已启用 · 当前主题没有手机样式」的半启用态；已存成卡片后走 preset 分支更明显（主题切回 `news` 但开关没关） | 两条路径都先 `writeCustomTheme({ ...cfg, enabled:false, activeId:'' })` 再 `applyCustomTheme()` / `setTheme(lastBuiltin)` |
+| `check_ui --launch` 报一堆红，实际是**连错了目标**：之前调模拟器留下的 `adb forward tcp:9333 localabstract:webview_devtools_remote_*` 一直占着调试端口，新起的 exe 绑不上，脚本连到安卓 WebView，用桌面断言去量手机界面（2026-12-06 因此把 7 条红误判成「基线漂移」）。`connectPage` 只校验了 origin，`http://tauri.localhost` 两端一样 | 起实例前先探端口有没有人应答、连上先核对 `innerWidth>=720` + UA 不含 Android + `data-ui≠mobile`，不符就中止并提示 `adb forward --remove tcp:9333`；别把「红」直接归给基线 |
+| 手机端「点了没反应」类 bug 全都不会报错：`$('audio')` 取不到（audio 是 createElement 出来的、不在 DOM）被 null 守卫吞掉；`click('dockToolsBtn')` 点的是手机端被 CSS 藏掉的桌面按钮；`[data-sleep-quick]` 这个选择器在整套标记里根本不存在。截图验收看不出死键 | 改手机壳跑 `node scripts/check_mobile_ui.mjs`（真触摸 + 状态增量断言）+ `python tests/test_mobile_shell_guards.py`（静态守卫）；只出图的 `preview_mobile.mjs` 不能当验收 |
+| 安卓上每次页面加载都留一条 `Uncaught (in promise) notification.is_permission_granted not allowed`：`window.Notification` 是 `tauri-plugin-notification` 注入的壳，插件自检要 invoke `is_permission_granted`，而 `capabilities/default.json` 没放行任何 `notification:*`。界面毫无反应，只有 CDP 里看得见；`Runtime.exceptionThrown` 的 `text` 只有一句「Uncaught (in promise)」，真正的原因在 `exception.value` 里 | 能力清单放行 `notification:allow-is-permission-granted` / `-request-permission` 两项（真通知仍走 Rust 的 `notify` 命令，不经 ACL）；前端在壳里一律不碰 Web Notification（`canWebNotify()` 只留浏览器分支），`tests/test_mobile_shell_guards.py` 有守卫。门禁打印异常时同时取 `description ?? value ?? text` |
+| `check_ui --launch` 的「展/收过程无 long task (>50ms)」会假红：模拟器跑着、或 gradle/cargo 同时在编时，实测 `[142, 88, 77, 90]`；机器空下来重跑是 `[]` | 这条红先看机器在不在忙，别当回归；真怀疑回归就单独重跑一次 |
+| 浏览器模式的 `check_mobile_ui` 会连到安卓 WebView：探针留下的 `adb forward tcp:9335` 占着端口，Edge 绑不上，脚本连上去后 `localStorage` 直接 `Access is denied`（或拿桌面断言量手机） | 脚本连上先核 `window.__TAURI_INTERNALS__`（**不能看 UA**：浏览器模式本来就伪装安卓 UA），不符就中止并提示 `adb forward --remove tcp:9335`；手跑探针后记得撤 forward |
+| 「画了控件但没人接」：第七轮一次扫出 8 个死键（节目页整页按钮、播客库 chip/视图切换、发现页 8 枚 chip、单集章节、发现搜索框、队列拖动、统计柱子）。状态变量和渲染都在，就是没有监听，点下去零反应零报错 | 交互一律 document 级委托（`mtBindSectionDelegates()` 那一段），别挂在被 `innerHTML` 重写的 host 上；每项都要在 `check_mobile_ui.mjs` 留一条状态增量断言，`test_mobile_shell_guards.py` 再拦「只有渲染没有读取方」 |
+| 种进 localStorage 的测试数据读不到：只改 hash 不会重载文档，`progressAll` 这类内存缓存还停在旧值 | 种完必须 `Page.reload`（或带 `?v=` 参数），再落路由；门禁里 `load()` 只换 hash 时不算重载 |
 
 ## 改动完成后
 
@@ -188,7 +230,10 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 2. 跑 `python scripts/check_layers.py` 与 `python scripts/check_arch.py`；
 3. **动了选择器结构（不只是数值）的，必须跑 `node scripts/check_ui.mjs --launch --diff`**；
    新增/改动状态样式，`node scripts/check_theme_specificity.mjs` 必须为 0；
-4. 如果动了 workflow，`yaml.safe_load` 通过；
-5. 涉及 Data 格式（JSON / sidecar / state / progress）的改动，必须同时更新 `docs/handover.md`；
-6. 新增平台能力或改动存储结构，同步更新 `docs/handover.md`；
-7. 不自行 push；等用户确认。
+4. **动了 `21-mobile-shell.js` / `22-mobile-motion.js` / `player-mobile.css` 的，必须跑
+   `node scripts/check_mobile_ui.mjs`（动效改动加 `--only=motion`）
+   与 `python tests/test_mobile_shell_guards.py`**——出图好看不代表按钮能点；
+5. 如果动了 workflow，`yaml.safe_load` 通过；
+6. 涉及 Data 格式（JSON / sidecar / state / progress）的改动，必须同时更新 `docs/handover.md`；
+7. 新增平台能力或改动存储结构，同步更新 `docs/handover.md`；
+8. 不自行 push；等用户确认。

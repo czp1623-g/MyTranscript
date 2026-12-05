@@ -307,7 +307,9 @@ html[data-theme][data-ui="mobile"] .mt-pc-artbox {
   padding: 0 6px;
 }
 html[data-theme][data-ui="mobile"] .mt-pc-art {
-  width: min(78vw, 332px);
+  /* 小屏（640dp 高）要让出下面那排控件的高度，所以再跟 34vh 取小 */
+  width: min(74vw, 34vh, 332px);
+  flex: 0 0 auto;
   height: auto;
   aspect-ratio: 1;
   border-radius: 20px;
@@ -332,8 +334,14 @@ html[data-theme][data-ui="mobile"] #mtPcTitle {
   font-weight: 650;
   letter-spacing: -0.02em;
   color: #ffffff;
+  /* 长标题按基准的两行截断走：真机上单行省略会让 -webkit-box
+     的高度塌成半行（文字被横切一半），所以这里只兜宽度，不再改 white-space */
+  max-width: 100%;
+  overflow-wrap: break-word;
+  /* 播放页是 flex 列：不加这条，标题会被压到 18px 高、字形横切一半 */
+  flex: 0 0 auto;
 }
-html[data-theme][data-ui="mobile"] .mt-pc-show { font-size: 13px; color: rgba(255, 255, 255, 0.46); }
+html[data-theme][data-ui="mobile"] .mt-pc-show { font-size: 13px; color: rgba(255, 255, 255, 0.46); flex: 0 0 auto; }
 html[data-theme][data-ui="mobile"] .mt-pc-track {
   height: 3px;
   border-radius: 999px;

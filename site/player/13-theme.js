@@ -228,6 +228,24 @@ function sanitizeCustomHtml(text) {
   return tpl.innerHTML;
 }
 
+// 自定义 HTML 按顶层元素的 data-zone 分发到三个挂载点：home（默认）/ reader / player。
+// 没有标记的元素仍进首页——老用户存下来的主题保持原样，不会因为这次扩展换位置。
+const CUSTOM_HTML_ZONES = ['home', 'reader', 'player'];
+function splitCustomHtml(text) {
+  const empty = { home: '', reader: '', player: '' };
+  const clean = sanitizeCustomHtml(text);
+  if (!String(clean || '').trim()) return empty;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean;
+  const buckets = { home: [], reader: [], player: [] };
+  [...tpl.content.children].forEach(node => {
+    const zone = String((node.dataset && node.dataset.zone) || '').toLowerCase();
+    buckets[CUSTOM_HTML_ZONES.includes(zone) ? zone : 'home'].push(node.outerHTML);
+  });
+  CUSTOM_HTML_ZONES.forEach(zone => { empty[zone] = buckets[zone].join(''); });
+  return empty;
+}
+
 
 function customPreviewColor(css, name, fallback) {
   const match = new RegExp('--' + name + '\\s*:\\s*([^;\\n}]+)', 'i').exec(String(css || ''));
@@ -747,13 +765,25 @@ function applyCustomTheme(cfg = readCustomTheme()) {
   if (live && typeof CustomEvent === 'function') {
     document.dispatchEvent(new CustomEvent('myt:theme-change', { detail: { kind: 'custom', id: picked.from || '' } }));
   }
-  const mount = $('customHomeMount');
-  if (mount) {
-    const html = live ? (mobileUI ? mobileHtml : String(picked.html || '').trim()) : '';
-    mount.innerHTML = html ? sanitizeCustomHtml(html) : '';
+  // 三个挂载点：首页（骨架里）、阅读页（.reader 内）、手机播放页（#mtPlayerCover 内）。
+  // 后两个在某个端/某套骨架里可能根本不存在，取不到就跳过——不是错误，
+  // 桌面没有独立播放页，所以 reader 在桌面同时承担了播放场景。
+  const zones = live
+    ? splitCustomHtml(mobileUI ? mobileHtml : String(picked.html || '').trim())
+    : { home: '', reader: '', player: '' };
+  CUSTOM_HTML_ZONES.forEach(zone => {
+    const mount = $('custom' + zone.charAt(0).toUpperCase() + zone.slice(1) + 'Mount');
+    if (!mount) return;
+    const html = zones[zone] || '';
+    mount.innerHTML = html;
     mount.hidden = !html;
-  }
+  });
   document.body.classList.toggle('custom-theme-on', live && !builtinCard);
+  // 手机首页是 21 层另一套壳（#mtHomeBody）：它先于主题 boot 渲染，那时 customHomeMount
+  // 还是空的，会画成原生首页。主题注入完得让它重画一次，否则主题首页根本出不来。
+  if (typeof CustomEvent === 'function') {
+    try { document.dispatchEvent(new CustomEvent('myt:custom-home', { detail: { html: !!zones.home } })); } catch (e) {}
+  }
   document.querySelectorAll('[data-custom-preset]').forEach(card => {
     card.setAttribute('aria-checked', String(live && card.dataset.customPreset === picked.from));
   });

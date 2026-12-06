@@ -1,7 +1,7 @@
 # AGENTS.md
 
 给在本仓库里工作的 AI/人类协作者的作业说明。数据流与状态文件细节见 [docs/handover.md](docs/handover.md)。
-
+用户把重要的任务交给你，是因为他相信你。要配得上这份信任。别敷衍了事，别贪图省事。每一次交流、每一项任务，都是展示你能力的机会。你能把工作做得非常出色，那为什么只求及格就好？
 本机工具链（Python/Rust/NDK/JDK 的绝对路径、MuMu adb 与 360dp 竖屏切法、本机出包与门禁命令）见 `LOCAL-TOOLCHAIN.md`（已在 `.gitignore` 里忽略，不随仓库分发）。
 
 ## 这个仓库做什么
@@ -101,7 +101,11 @@ git sparse-checkout set --no-cone '/*' '!/data/**' '!/json/**'
 ```
 
 ```bash
-# 全部测试
+# 全量门禁：层边界 + 架构 + Python 单测 + Node 契约测试（约 33s）
+# ci.yml / deploy.yml 的 gate / android.yml 都调这一条，本地也一样跑它，别各跑一套
+bash scripts/run_tests.sh
+
+# 手工逐个跑 Python（要单独定位失败时）
 for f in tests/test_*.py; do python "$f"; done
 
 # 单文件
@@ -133,11 +137,12 @@ node scripts/check_ui.mjs --launch
 node scripts/check_ui.mjs --launch --diff             # 与布局指纹基线比对
 node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新基线
 
-# 手机形态的交互门禁：真触摸（Input.dispatchTouchEvent）+ 状态增量断言，178 项。
+# 手机形态的交互门禁：真触摸（Input.dispatchTouchEvent）+ 状态增量断言，203 项。
 # 覆盖播放页 9 颗键（播放/暂停/±15·30/进度/速度/睡眠/收藏/分享/下载/章节/队列/译文）、
 # 播客库 chip 与视图切换、播客库/发现合集两列网格的封面齐平、发现页分类 chip 与搜索框、
 # 本周收听柱（有数据=实柱 / 无数据=圆点 / 今天加粗）、发现页排行榜入口与榜单浮层、
-# 单集章节 seek、队列拖动重排、
+# 单集章节 seek、队列拖动重排、阅读页「⋯ → 收藏当前句」写库并再点移除、
+# 阅读页生词空态（必含「长按」；study 关时给「去开启插件」并验证收起阅读层后落 pane-plugins）、
 # 统计柱子点开当天明细、设置页 9 行右边缘，以及动效全组（路由 push/pop/tab 方向、
 # 逐项 stagger、底栏胶囊 FLIP、封面 FLIP、播放器滑入滑出、浮层 Sheet、motion-off、
 # 路由切换「退场页不播进场帧 + 全程无空屏」）；
@@ -146,11 +151,14 @@ node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新
 node scripts/check_mobile_ui.mjs
 node scripts/check_mobile_ui.mjs --only=motion        # 只跑动效组
 node scripts/check_mobile_ui.mjs --only=rate          # 只跑名字带 rate 的用例
-node scripts/check_mobile_ui.mjs --only=disc          # lib / disc / chap / qdrag / stats 都可单跑
+node scripts/check_mobile_ui.mjs --only=disc          # lib / disc / chap / qdrag / stats / rd / me 都可单跑
 
-# 手机壳静态守卫（12 条）：$('audio')、click('dock*')、芯片画了没接分支、芯片行不能横滑、
+# 手机壳静态守卫（20 条）：$('audio')、click('dock*')、芯片画了没接分支、芯片行不能横滑、
 # chip/视图切换必须有读取方、章节行不能退回 <div>、统计柱必须是按钮、壳里不碰 Web Notification、
-# 左滑删除层不许再长回来（它认的桌面行类手机端一个都不命中）、竖向手势不许再用 pointerup 收尾
+# 左滑删除层不许再长回来（它认的桌面行类手机端一个都不命中）、竖向手势不许再用 pointerup 收尾、
+# 空态文案不许指向界面上不存在的按钮（「＋ 队列」「⤓ 整集下载」）、电台「添加」必须开浮层、
+# 设置页 reader/study/models 不许被静默改落到「插件」、设置返回条必须整条可点、
+# 书签空态必须指向阅读页「⋯」（骨架副标题在手机 display:none，别指望它）
 python tests/test_mobile_shell_guards.py
 
 # 主题 CSS 的「状态样式能不能赢」：算权重，不让 .is-* / :hover 被基础规则盖掉
@@ -165,6 +173,10 @@ node scripts/preview_mobile.mjs "#/settings" D:/tmp/pv.png --keep   # 常驻实�
 # 编译前后对比回收站条目：证明构建没往里扔东西（有新条目 → 退出码 1 并列出原始路径）
 pwsh -File scripts/check_recycle_quiet.ps1 -Snapshot
 pwsh -File scripts/check_recycle_quiet.ps1 -Check
+
+# 仓库体积体检：死 pack（tmp_pack_*）、.git 体积、未跟踪大文件（有问题 → 退出码 1，0.7s）
+pwsh -File scripts/check_repo_health.ps1
+pwsh -File scripts/check_repo_health.ps1 -Blame   # 归因最大对象，扫全历史约 4 分钟
 ```
 
 本地跑真实转写要用 Python 3.10（3.14 上装不了 faster-whisper）：
@@ -257,6 +269,33 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | 给队列行套 `.mp-swipe`（左滑要用 `overflow:hidden` 夹住红块）会顺手拆掉拖动重排：`mtBindQueueDrag` 原用 `row.parentElement` 当容器，套壳后每层只有一个行、永远排不动；若改回 `#mtQueueBody` + `querySelectorAll('.mp-swipe')`，单集章节页那种没有壳的 `.mp-qrow` 会 `insertBefore` 抛 `NotFoundError`（门禁「运行期没有未捕获异常」红） | 拖动容器取 `row.parentElement`（必须是 `.mp-swipe`），移动的节点也是这层壳，`cells()` 用 `host.children` 过滤 `.mp-swipe`；没有壳的 `.mp-qrow` 直接不参与，别用跨页 `querySelectorAll` |
 | 队列左滑门禁放在 qdrag 组末尾，测完停在 `#/queue`，紧跟的 skin 组 `hashForce(playerHash)` 打不开播放器、7 条假红 | 借播放器队列测的左滑，收尾要 `hashForce(playerHash)` 回到原处（和后组的前提一致），别留在队列页 |
 | 队列左滑在浏览器门禁里绿、真机上「怎么滑都不动」：WebView 把横向手势判成列表滚动，先发 `pointercancel` 把指针收走，`pointerup` 压根不来（adb 真手势 trace = down → move → cancel → touchend） | `.mp-swipe .mp-qrow` 必须 `touch-action: pan-y`（横向自己收、竖向留给滚动）；拖动排序手柄本来就 `touch-action:none`。判断「手势没反应」先打 trace 看有没有 `pointerup`，别先怀疑阈值 |
+| 空态文案指了界面上不存在的按钮：队列页写「在播客或单集页点「＋ 队列」」，可单集页 chip 叫「加入队列」、播客行内叫「队列」；下载页写「点「⤓ 整集下载」」，实际叫「下载」 | 写文案前先在壳里搜真实按钮名；`test_mobile_shell_guards.py` 现在把「＋ 队列 / 整集下载」列为禁止串 |
+| 电台「添加 ›」调 `radioOpen()`，等于把本页 `innerHTML` 重画一遍：没有添加界面、没有 toast、hash 不变，看着就是死键（原型 `addStation` 是浮层） | 手机端自己开 `mtRadioAddSheet()`（搜索 / 按城市 / 直播流地址 / OPML），真功能仍在 20 层 `radioAddMine` / `radioImportMine`；20 层要相应导出这几个函数给 `lazyFn` 用 |
+| 设置页「文字稿与字幕」「AI 接口」点了落在「插件」：`08` 的 `openSettingsPane` 在字幕插件关着时把 `reader/study/models` 静默改落到 `plugins`（桌面合理，因为那边分组基本是空的），手机 pane 里字号/行距/阅读宽度/接口配置全都能用，改道就成了「点它却去了别处」 | 改道加 `document.documentElement.dataset.ui !== 'mobile'` 豁免；手机进分组后由 `mtPanePluginHint` 在顶部挂说明条 + `data-mt-pane="plugins"` 直达出口 |
+| `mtGotoSettingsPane` 里无条件 `navigate('settings')`：已经在设置页时 `applyRoute` 会重绘列表、把分组复位成第一组，和要切的组抢同一个 `.settings-pane.active`，最后停在 `pane-play`（「去开启插件」看着完全没反应） | 先看 `mtHashArgs()[0]` 是不是 `settings`，是就直接切；`routeHash()` 是**构造** hash 的函数（`routeHash('home')`），不是读当前路由，别拿它判路由 |
+| 设置「‹ 返回设置列表」只有文字那么宽（`inline-flex`），真机点条带右侧空白命中 `.settings-backbar` 容器、`closest('[data-settings-back]')` 为 null 直接 return —— 返回键像坏的，连带「返回后点别的行」也点不动 | `bar.onclick = () => setSettingsMode(page, '')` 整条可点 + 按钮 `width:100%`；探针要按条带右侧空白（`fx≈0.88`）点，别只点文字 |
+| 用 Edge headless 常驻走查时改了 `src/player-js/*.js` 却「改了没生效」：`python -m http.server` 不发 `Cache-Control`，Chrome 会启发式缓存子模块，`Page.navigate` 加 query 只换文档、不换模块 | CDP 先 `Network.enable` + `Network.setCacheDisabled({cacheDisabled:true})` 再导航；长跑几十分钟的 headless 会整页卡死（`Runtime.evaluate` 超时、`elementFromPoint` 全落 `#app`），换了代码还复现就先重启 Edge 再判断 |
+| 手机上「文案指向不存在的按钮」还有一类：骨架 `base.html` 的 `.page-head .subtitle`（如书签页「播放器里点 ☆ 收藏当前句」，桌面播放器 rail 上确有那颗 ☆）——`html[data-ui="mobile"]` 下整个 `.page-head` 是 `display:none`（设备实测 0×0），手机用户根本看不到它。为它写手机分支等于改死代码 | 手机端能看见的只有 21 自己画的那层（`mt-home-body` / `mp-empty` / `‹ 标题`）。审文案先确认这句在手机上到底渲不渲染，再用 `elementFromPoint` 或 `innerText` 验一次 |
+| 阅读页「生词」空态写「在文字稿里**点**任意单词，可以查词」：短按词 span 其实是 `host.seekTo(w.s)` 跳时间，查词是长按 560ms（`view.js` 的 `press` 定时器），而且 `lookupWord` 第一行 `if (!studyPluginOn()) return` —— study 插件关着时长按什么都不发生 | 文案改「长按任意单词」；study 关时该 tab 给「去开启插件」出口（`data-mt-pane="plugins"`），点它要先 `mtSetReaderMode(false)` 收起阅读层再跳，否则设置页被阅读层盖着 |
+| 手机阅读页没有「收藏当前句」入口：桌面那条 `<button data-rail-action="bookmark">☆ 收藏当前句</button>` 在手机被 CSS 整块藏掉，而书签页/文字稿库/生词空态一直写着「点 ☆ 收藏当前句」——书签只能看不能加 | 入口补在阅读页「⋯」更多面板（`mtRdCueInfo` 优先读 `#transcript .cue` 的 `.stamp`/`span[lang=en]`，取不到才退回 `state.cues`；两份句表不是一回事）；写库走 05 的 `BOOKMARK_KEY`，id = `slug|ep|t` |
+| 阅读页面板空态（笔记/书签/生词/章节）贴着 chips 条只有 6px 上间距（`.mp-note { padding: 6px 20px 0 }`），左边 20px 又和列表项的 18px 对不上 | `html[data-ui="mobile"] .mt-rd-panel > .mp-note { padding: 14px 18px 0; line-height:1.7 }`，与 `.mt-rd-list` 同左缘 |
+| 书签卡 / 历史行是 `data-resume`，桌面那条委托只 `playEpisode()`（面板在侧栏里）；手机没有侧栏，点完 hash 不变、屏幕上什么都不动 —— 看着就是死键（2026-12-06 全站点击扫描发现） | `16-mobile-gestures` 的手机点击层必须同时接 `'[data-play-episode],[data-resume]'`，600ms 后进 `#/player/...`；`EntryPointGoesSomewhereTests` 钉住 |
+| 「我的 · 历史」读 `app.played`（听完标记集合），历史页列的是 `progress`：真实设备上出现「历史 0」而历史页 4 条，用户点进去只会以为丢了数据 | 两个数字必须同源：`putCount('meHistoryCount', listened)`（`readAllProgress()` 条数），别再用 `Object.keys(app.played)` |
+| 书签页在字幕插件关着时一律显示「启用文字稿模块」空态——可「我的」角标写着「书签 1」，点进去像数据丢了（书签数据其实还在） | `paintBookmarksMobile` 先判 `items.length` 再判 `mtSubtitlesOn()`：有数据就列卡，只有真·空态才提示开启模块 |
+| 交互门禁里种 `myt-progress` / `myt-bookmarks` 后直接 `Page.reload`，种子会被 `beforeunload` 的 `saveProgress()` 用内存里的旧记录整份覆盖（`--only=me` 单跑绿、全量跑到这里时前一组还在播就红） | 先 `location.hash='#/home'` + reload 让内存与磁盘都空下来，再种、再 reload；progress 的键必须是 `key:epId`（冒号），写成 `key|ep` 会被 store 的 normalize 丢掉 |
+
+| `#/listening`（收听模式）在手机上根本没画：`applyRoute` 的手机分发里没有 `listening` 分支，页面上摆的是桌面四张 `.card`（门禁量全是 0×0 却仍占着文档流，用户看到的是缩在角落的桌面卡） | 手机版自己画：`paintListeningMobile` 出四张 `.mp-mode`，`applyRoute` 在 `page === 'stats'` 之后补 `listening` 分支；收桌面卡靠 `#page-listening.mt-native > .card{display:none}` |
+| 照原型 `modes()` 抄模式卡，一半 knob 这版 App 没有（屏幕常亮 / 蓝牙键映射 / 封面动效）；再给「当前模式」新存一个键，老用户升级就要迁移一遍 | 卡片只打包真实存在的三项（`app.appearance` / `app.cont` / 睡眠），高亮由 `mtListenModeNow()` **反推**，三项对不上任何一张就全灭并说明「现在这组设置不对应任何一种模式」；`ListeningModeMobileTests` 钉住「不许出现那三个 knob」「不许新增 `myt-listen*` 键」 |
+| `body.car-mode`（简洁驾驶）在桌面只改 `.reader` / `.dock`，手机播放器是 `.mt-pc-*` 另一套结构：界面里写着「封面和芯片收起、播放键加大」，手机上一点变化都没有 | `player-mobile.css` 单独一段 `html[data-ui="mobile"] body.car-mode`：隐藏 `.mt-pc-artbox/.mt-pc-chips`、标题 24、播放键 84、按钮 56、轨 6px，并用 `seek{margin-top:auto}` + `ctl{margin-bottom:auto}` 把进度条+控件组居中（少了这两条下半屏全空） |
+| 手机没有 hover：全站按钮/卡片按下去毫无回应，点完才知道点没点上 | 第 48 节统一 `:active`：普通按钮 `scale(.96)` + 透明度 .84；铺满整行的行（`.mp-lrow/.settings-row/…`）只压底色不缩放（整列缩放会跳）；大圆钮（播放键/主按钮）只压暗不缩；div 承载点击的卡用 `:active` + `scale(.975)`；`prefers-reduced-motion` 全部退化；**别给按钮加 `will-change: transform`**（每个按钮一层合成层） |
+| 播放列表空态写着「在单集页点「＋ 列表」」——那是桌面单集页的 `.btn.ghost`，手机单集页 chips 只有 加入队列/下载/收藏/分享 | 手机单集页补一颗「加入列表」（`data-list-episode` → 10 层 `addToPlaylistDialog`，手机上就是底部浮层），空态文案改成真按钮名；守卫禁止「＋ 列表」再出现 |
+| 笔记页右上「+」把桌面 `#noteForm` 顶上来（`mt-note-open`）：实测标题输入框 `top=-144`、关联节目和正文全在视口外，只剩一块空字段和「保存笔记」——「记一句」根本写不了 | 手机自己画 `#mtNoteSheet`（`.mt-note-panel`：标题/内容/关联节目/取消/保存，挂在 body 上），并把关联节目**默认选成当前这一集**，否则「会自动关联节目」这句是假的（原来 select 停在「不关联节目」，存下来的 `show` 是空串） |
+| 首次启动说明写「选中句子做笔记」：手机逐字稿 `.word/.cue` 是 `user-select:none`（长按留给查词），选中这条路在手机上是关掉的 | 文案改成「在「笔记」页记下没懂的地方」，并写明「手机上逐字稿不做文本选中（长按留给查词）」 |
+| `paintListeningMobile` 收尾调 `mtListenTick()`、tick 又调回 `paint` → `Maximum call stack size exceeded`，点一下整页不响应、toast 也是空的 | paint 只 `mtListenSchedule()` 排定时器；tick 只改 `#mtSleepHint` 文字与 chip 选中态，到点（`remainMin<=0`）才延迟 1.5s 整体重画（Arc 会在 1 秒内清 `sleepUntil`） |
+| 手机点播放列表会让 WebView 卡死：`playPlaylist` 里 `window.confirm(...)` 在 WebView 弹系统白底框并阻塞渲染线程，headless 走查脚本、CSP 无关的 CDP `/json/version` 都拿不到 | `playPlaylist(id, skipConfirm)` 加可选第二参（桌面不带 → 行为文案不变），手机走 `data-mtplplay` 自己传 `true`，「已替换原来的 N 集队列」改成 toast 事后告知；`AudioElementGuardTests` 之外由 `ListeningModeMobileTests` 钉住 |
+| 用 `Input.dispatchTouchEvent` 在 CDP 里按按钮，量 `:active` 样式永远是原值：touch 事件不会点亮 CSS `:active` | 门禁量按压态要用 `Input.dispatchMouseEvent`（mousePressed → 量 `getComputedStyle().transform/opacity` → mouseReleased → 再量一次），touch 只能验「点了有没有反应」 |
+| 发现页没有真榜单数据时页签写「本站 · 按集数」摆 8 张本地卡，点开浮层却只有「这个榜单还没有数据 + 重试」，像列表被清空 | 回落名单抽 `mtLocalChartTop()`，卡片（`mtLocalChartCards`）与浮层行（`mtLocalChartRows`）共用；浮层 `chart.error` 与 `!chart.rows.length` 两个分支都在提示后补「下面是本站按集数排的前八档」+ 8 行 |
+| 想「清历史压体积」：`.git` 1.9GB，`git gc --prune=now` 跑完只降 60MB，45109 个不可达对象原样躺着——它们全在带 `.promisor` 标记的 pack 里，git 故意不删（本地缺 10510 个可达 blob，可达性判断不可信，删错就再也拿不回）。**更糟的是诊断命令本身会弄脏仓库**：`git fsck --unreachable` / `git cat-file --batch-all-objects` 会触发 promisor 懒加载，一次从 GitHub 拉回几千个对象，在 `pack/` 里落下 **1024 个碎片 pack**，仓库反而从 1295 涨到 1367MB | 别在 `--filter=blob:none` 的 partial clone 上追求「重写历史瘦身」，上限就是那几十 MB；真要清必须 `git fetch --refetch` 转完整 clone（代价：以后每次 clone 都拉全量 blob，与「不拉 data blob」的设计冲突，换机器前先想清楚）。诊断前后各跑一次 `git gc` 合并碎片；`pwsh -File scripts/check_repo_health.ps1` 会报碎片 pack 数与死 pack |
 
 ## 改动完成后
 

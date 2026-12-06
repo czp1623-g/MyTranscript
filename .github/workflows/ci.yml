@@ -1,0 +1,58 @@
+name: CI
+
+# 主分支的 push 级门禁。在这之前，只有 app-build.yml（workflow_dispatch，手动）跑过全套测试，
+# 也就是说「合并进 main」本身没有任何自动保护；deploy.yml 更是 site/** 一推就直接上 Pages。
+# 这里把 scripts/run_tests.sh（层边界 + 架构 + 54 个 Python + 8 个 Node 契约测试，实测 33s）
+# 挂到 push / PR 上，用同一条命令，避免各 workflow 各跑一套。
+
+on:
+  push:
+    branches: [main]
+    # 数据管线（crawl / transcripts）每天几十次提交，绝大多数只动这几个文件。
+    # 它们不进代码路径，没必要每次都拉起一轮测试；只要有一条改动落在 ignore 之外
+    # （比如顺手改了 site/player/**.js），整轮照样会跑。
+    paths-ignore:
+      - 'progress.json'
+      - 'state.json'
+      - 'site/catalog.json'
+      - 'site/*/feed.xml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # 测试本身只用标准库；requirements.txt 是为了让被测脚本 import 得动。
+      - name: 装依赖
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: 全量门禁
+        run: bash scripts/run_tests.sh
+
+      # 主题 CSS 的「状态样式能不能赢」：算权重，不让 .is-* / :hover 被基础规则盖掉。
+      - name: 主题权重
+        run: node scripts/check_theme_specificity.mjs
+
+      # 仓库体积体检：死 pack（tmp_pack_*）/ .git 体积 / 未跟踪大文件，有问题退出码 1。
+      - name: 仓库体积
+        shell: pwsh
+        run: ./scripts/check_repo_health.ps1

@@ -1481,6 +1481,9 @@ body.deco .topbar [data-tauri-drag-region],body.deco .brand [data-tauri-drag-reg
 .ct-note{margin-top:9px;font:var(--fs-caption)/1.7 var(--sans);color:var(--dim)}
 .ct-home-mount{margin:0 0 18px}
 .ct-home-mount[hidden]{display:none}
+/* 自定义主题 HTML 的通用挂载点（阅读页 / 手机播放页）。默认隐藏，flex 容器里也不收缩。 */
+.ct-zone-mount{margin:0 0 12px;flex:0 0 auto}
+.ct-zone-mount[hidden]{display:none}
 .mini-cover span{position:relative;z-index:0}
 .listen-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .asr-models{display:flex;flex-direction:column;gap:8px;margin-top:10px}

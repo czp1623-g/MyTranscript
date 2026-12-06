@@ -1,0 +1,9 @@
+# 构建产物：由 scripts/build_*.py 从源目录生成，GitHub 会把它们折叠、并不计入语言统计。
+#   改前端分片 → 改 src/player-js/，再跑 python scripts/build_player_js.py
+#   改骨架     → 改 src/skeletons/，再跑 python scripts/build_skeletons.py
+#   改主题清单 → 改 themes/*.json，再跑 python scripts/build_theme_packs.py
+# 直接手改下面这些成品会被 tests/test_player_build.py 的 --check 打回。
+site/player/** linguist-generated=true
+site/player.js linguist-generated=true
+site/themes-defaults.js linguist-generated=true
+site/skeletons-defaults.js linguist-generated=true

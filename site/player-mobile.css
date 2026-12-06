@@ -5543,6 +5543,9 @@ html[data-ui="mobile"] .mt-pcover {
   overflow-y: auto;
 }
 html[data-ui="mobile"] .mt-pcover[hidden] { display: none; }
+/* 自定义主题投到手机播放页的那块 HTML：纵向 flex 里固定高度、不参与拉伸。 */
+html[data-ui="mobile"] .mt-pcover > .ct-zone-mount { flex: 0 0 auto; width: 100%; margin: 0 0 12px; }
+html[data-ui="mobile"] .mt-pcover > .ct-zone-mount[hidden] { display: none !important; }
 
 .mt-pc-grab { display: flex; align-items: center; justify-content: space-between; height: 44px; }
 .mt-pc-grab button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; background: none; color: var(--on-surface); }

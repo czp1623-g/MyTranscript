@@ -440,7 +440,7 @@
                 <textarea id="ctCss" class="ct-code" spellcheck="false" placeholder=":root{&#10;  --accent:#d7a35a;&#10;  --bg:#0b1018;&#10;}"></textarea>
                 <div class="ct-label"><strong>手机 CSS</strong><span>只作用于手机版；留空则沿用来源主题的手机层</span></div>
                 <textarea id="ctCssMobile" class="ct-code mobile" spellcheck="false" placeholder=":root{&#10;  --accent:#8fb3ff;&#10;  --surface-1:#141821;&#10;}"></textarea>
-                <div class="ct-label"><strong>HTML 区块</strong><span>显示在首页顶部，可空着</span></div>
+                <div class="ct-label"><strong>HTML 区块</strong><span>显示在首页顶部；给顶层元素加 data-zone="reader" / "player" 可分别投到阅读页、手机播放页，不加标记仍进首页</span></div>
                 <textarea id="ctHtml" class="ct-code html" spellcheck="false" placeholder="&lt;div class=&quot;my-banner&quot;&gt;今天听点什么？&lt;/div&gt;"></textarea>
                 <details class="ct-fold" id="ctSkelFold">
                   <summary>
@@ -549,6 +549,7 @@
     <span class="meter" aria-hidden="true"><i id="liveMeter"></i></span>
     <button class="lbtn" id="liveStopBtn" aria-label="停止实时识别">停止</button>
   </div>
+  <div id="customReaderMount" class="ct-zone-mount" hidden></div>
   <div id="transcript" class="transcript" role="region" aria-label="阅读区" tabindex="0"><div class="empty"><div class="loader"><span class="bars"><i></i><i></i><i></i></span><span>正在读取 feed…</span></div></div></div>
 </main>
 

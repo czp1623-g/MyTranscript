@@ -1743,6 +1743,95 @@ try {
     }
   }
 
+  /* ---------- 自定义主题 HTML 的三个挂载点（home / reader / player） ----------
+     以前自定义 HTML 只能进首页顶部（#customHomeMount）。现在按顶层元素的
+     data-zone 分发到阅读页（.reader 内）与手机播放页（#mtPlayerCover 内），
+     无标记的仍进首页——这里直接种一套三区块主题，逐页断言「投对了、没串台」。 */
+  if (!ONLY || 'ct'.includes(ONLY)) {
+    const ctHtml = [
+      '<div id="probeHome">首页块</div>',
+      '<div data-zone="reader" id="probeReader">阅读页块</div>',
+      '<div data-zone="player" id="probePlayer">播放页块</div>',
+    ].join('');
+    // 主题要走「主题卡」这条路才会被 themeStyle() 认出来：光有顶层 html 字段不算，
+    // 必须 presets 里有这张卡、activeId 指它、myt-theme 记住同一个 id。
+    const ctPayload = JSON.stringify({
+      css: '', html: '', enabled: true, updatedAt: Date.now(), activeId: 'ct-probe',
+      presets: [{
+        id: 'ct-probe', name: '门禁探针', css: '', html: ctHtml,
+        cssMobile: '', createdAt: Date.now(), builtin: false, scope: 'rail',
+      }],
+    });
+    await evalJS(`(() => {
+      localStorage.setItem('myt-theme-custom', ${JSON.stringify(ctPayload)});
+      localStorage.setItem('myt-theme', 'ct-probe');
+      return 1;
+    })()`);
+
+    const zoneProbe = (mountId, probeId) => evalJS(`(() => {
+      const m = document.getElementById(${JSON.stringify(mountId)});
+      if (!m) return { missing: true };
+      const r = m.getBoundingClientRect();
+      return {
+        hidden: m.hidden,
+        display: getComputedStyle(m).display,
+        h: Math.round(r.height),
+        has: !!m.querySelector(${JSON.stringify('#' + probeId)}),
+        text: (m.textContent || '').trim(),
+      };
+    })()`);
+
+    // 主题卡存在 localStorage，只有**整页重载**才会被 boot 恢复；只改 hash 不算重载，
+    // 主题卡不会重新应用（这正是真实用户刷新页面走的那条路，也是这里要守的路）。
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1800);
+    await stubDialogs();
+
+    const themeNow = await evalJS("document.documentElement.dataset.theme || ''");
+    check('自定义主题：整页重载后主题卡自动生效', themeNow === 'ct-probe', `data-theme=${themeNow}`);
+
+    // ct 组上一站是播放页，先回收件箱首页再量：手机首页是 21 层的 #mtHomeBody，
+    // 主题一旦自带首页，原生首页必须让位（.mt-themed-home），主题块要真的撑出高度。
+    await load('#/home');
+    const homeProbe = await zoneProbe('customHomeMount', 'probeHome');
+    const homeBody = await evalJS(`(() => {
+      const b = document.getElementById('mtHomeBody');
+      if (!b) return 'missing';
+      return { hidden: b.hidden, display: getComputedStyle(b).display, h: Math.round(b.getBoundingClientRect().height) };
+    })()`);
+    check('自定义主题：手机首页由主题接管，原生首页让位、主题块真的占位',
+      !homeProbe.missing && !homeProbe.hidden && homeProbe.has && homeProbe.h > 0
+        && (homeBody === 'missing' || homeBody.hidden === true || homeBody.h === 0),
+      JSON.stringify({ home: homeProbe, body: homeBody }));
+    // 分发本身也要守：没标记的块进首页桶，阅读/播放的块不许漏进来。
+    check('自定义主题：无标记的块归首页，阅读/播放的块不串进来',
+      !homeProbe.missing && homeProbe.has
+        && homeProbe.text.indexOf('阅读页块') < 0 && homeProbe.text.indexOf('播放页块') < 0,
+      JSON.stringify(homeProbe));
+
+    await load(playerHash);
+    const playerProbe = await zoneProbe('customPlayerMount', 'probePlayer');
+    check('自定义主题：data-zone="player" 投到手机播放页并真的占位',
+      !playerProbe.missing && !playerProbe.hidden && playerProbe.has && playerProbe.h > 0
+        && playerProbe.text.indexOf('首页块') < 0 && playerProbe.text.indexOf('阅读页块') < 0,
+      JSON.stringify(playerProbe));
+
+    await tapOk('自定义主题：译文芯片进阅读层', '[data-mtpc-action="translate"]');
+    await sleep(800);
+    const readerProbe = await zoneProbe('customReaderMount', 'probeReader');
+    check('自定义主题：data-zone="reader" 投到阅读页并真的占位',
+      !readerProbe.missing && !readerProbe.hidden && readerProbe.has && readerProbe.h > 0
+        && readerProbe.text.indexOf('播放页块') < 0 && readerProbe.text.indexOf('首页块') < 0,
+      JSON.stringify(readerProbe));
+
+    // 收尾：撤掉主题并重载回首页，别把种子留给皮肤组（那边要量封面字母颜色与底栏底色）
+    await evalJS("(() => { localStorage.removeItem('myt-theme-custom'); localStorage.removeItem('myt-theme'); return 1; })()");
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1800);
+    await stubDialogs();
+    await load('#/home');
+  }
+
   /* ---------- 皮肤与返回：底栏底色、两处白字、收起播放器回来源页 ---------- */
   if (!ONLY || 'skin'.includes(ONLY)) {
     await load('#/library');

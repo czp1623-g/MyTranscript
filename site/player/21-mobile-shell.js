@@ -8,8 +8,8 @@
 
 import { $, audio, state } from './00-runtime.js';
 import { readJSON, writeJSON } from './15-store.js';
-import { app, navigate, readAllProgress, episodesOf, playTarget, notifyPlayTargetFailure, showByKey, seekBy, isPlayed, isSubscribed, catalogLatest, offlineEntries, downloadInfo, fmtBytes, applyRate, toggleFavorite, isFavorite, downloadEpisode, copyPlain, routeHash } from './05-transport-transcript-nav.js';
-import { esc, fmt, showToast } from './01-theme-reader-shell.js';
+import { app, navigate, readAllProgress, episodesOf, playTarget, notifyPlayTargetFailure, showByKey, seekBy, isPlayed, isSubscribed, catalogLatest, offlineEntries, downloadInfo, fmtBytes, applyRate, toggleFavorite, isFavorite, downloadEpisode, copyPlain, routeHash, NOTE_KEY } from './05-transport-transcript-nav.js';
+import { esc, fmt, showToast, applyCustomTheme } from './01-theme-reader-shell.js';
 import { reader as mtReaderPrefs, applyReader as mtApplyReader, rebuildCues as mtRebuildCues, paint as mtPaintTranscript } from './01-theme-reader-shell.js';
 import { lazyFn, layerObject, registerLayer } from './00-layers.js';
 import { mtCoverIn, mtCoverOut, mtRouteApplied, mtTakePlayerOrigin } from './22-mobile-motion.js';
@@ -189,6 +189,14 @@ function mpRow(item) {
 
 function paintHomeMobile() {
   if (!isMobile()) return;
+  // 主题首页注入晚于本函数首跑（13 的 boot 在 07 路由之后）：它写完 customHomeMount
+  // 会发 myt:custom-home，这里重画一次，「主题接管首页」的判断才会生效。
+  if (!paintHomeMobile.__ctBound) {
+    paintHomeMobile.__ctBound = true;
+    document.addEventListener('myt:custom-home', () => {
+      if (isMobile() && mtHashArgs()[0] === 'home') paintHomeMobile();
+    });
+  }
   const page = $('page-home');
   if (!page) return;
   // 主题自带首页（customHomeMount 有内容）时不接管，避免和主题打架。
@@ -901,6 +909,7 @@ function mtEnsurePlayerCover() {
       '<span class="mt-pc-kicker">正在播放</span>' +
       '<button type="button" class="mt-pc-more" data-mtpc-more aria-label="更多">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg></button></div>' +
+    '<div id="customPlayerMount" class="ct-zone-mount" hidden></div>' +
     '<div class="mt-pc-artbox" id="mtPcArt"></div>' +
     '<h2 id="mtPcTitle">—</h2>' +
     '<div class="mt-pc-show" id="mtPcShow"></div>' +
@@ -924,6 +933,9 @@ function mtEnsurePlayerCover() {
         '<button type="button" class="mp-chip icon" data-mtpc-action="' + key + '">' + mtIcon(icon) + '<span>' + label + '</span></button>').join('') +
     '</div>';
   document.body.appendChild(el);
+  // 播放器是持久节点：它建出来之前 applyCustomTheme() 里取不到 #customPlayerMount，
+  // 所以建好立刻补一次，已经在用的自定义主题才不会等到下次切换才出现。
+  applyCustomTheme();
 
   // 遮罩显隐只认 body.player-open，但摘掉这个类的是路由渲染（异步、时机不受我们控制，
   // 实测在慢设备上会晚于 close handler 里那三次 setTimeout 同步），遮罩就留在最上层。

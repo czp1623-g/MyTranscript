@@ -916,11 +916,33 @@ function closeWordPanel() {
   wordSeq += 1;
 }
 let wordSeq = 0;
-async function lookupWord(raw) {
+async function lookupWord(raw, at) {
   if (!studyPluginOn()) return;
   const word = cleanWord(raw);
   const panel = $('wordPanel');
   if (!word || !panel) return;
+  // 词级时间戳：词卡标题行给一个「本词 12:45」的小胶囊，点它跳到这个词的起点。
+  // 词面板换成新词时也要重算，所以每次都在这里同步，而不是只建一次。
+  const atSec = Number(at);
+  let wordAt = $('wordAt');
+  if (!wordAt) {
+    wordAt = document.createElement('button');
+    wordAt.id = 'wordAt';
+    wordAt.type = 'button';
+    wordAt.className = 'word-at';
+    const head = panel.querySelector('header');
+    if (head) head.insertBefore(wordAt, $('wordPhon'));
+  }
+  if (Number.isFinite(atSec) && atSec >= 0) {
+    wordAt.hidden = false;
+    wordAt.textContent = '本词 ' + (fmt(atSec) || '0:00');
+    wordAt.onclick = () => {
+      try { seekTo(atSec); } catch (err) {}
+      $('wordClose')?.click();
+    };
+  } else {
+    wordAt.hidden = true;
+  }
   
   
   const seq = ++wordSeq;
@@ -2039,7 +2061,7 @@ function downloadsHTML(entries, query) {
         '<button class="mini-btn" data-del-offline="' + esc(rec.key) + '">✕ 删除</button></div></div>';
     }).join('');
     return '<div class="dl-pod" data-motion-key="' + esc(group.key) + '"><div class="dl-pod-head">' +
-      (group.artwork ? '<img class="dl-art" src="' + esc(coverSrc(group.artwork, 200)) + '"' + coverAttrs(group.artwork, 200) + ' alt="" loading="lazy" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '<div class="dl-art"></div>') +
+      (group.artwork ? '<img class="dl-art" src="' + esc(coverSrc(group.artwork, 200)) + '"' + coverAttrs(group.artwork, 200) + ' alt="" loading="lazy" referrerpolicy="no-referrer">' : '<div class="dl-art"></div>') +
       '<div><strong>' + esc(group.name) + '</strong><span class="dl-pod-meta">' + group.items.length + ' 集 · ' + fmtBytes(total) + '</span></div></div>' +
       '<div class="dl-rows">' + rows + '</div></div>';
   }).join('');
@@ -2842,7 +2864,12 @@ function renderAfterStateChange() {
   if (document.body.classList.contains('player-open')) { syncMini(); return; }
   const r = parseRoute();
   renderPage(r.page, r);
+  /* 手机外壳是另一套 DOM（#mtXxxBody），renderPage 只重绘桌面版式。
+     不通知它的话，点完「订阅」按钮文案还停在「订阅」、收藏/队列计数不动，
+     看起来就是「点了没反应」。21-mobile-shell 收到后自己 syncMobileShell。 */
+  try { document.dispatchEvent(new CustomEvent('myt:state-change', { detail: { page: r.page } })); } catch (err) {}
   syncMini();
 }
 export { AUTO_DEFAULTS, AUTO_KEY, BACK_PAGES, BOOKMARK_KEY, DL_META_KEY, DOCK_RATES, FAV_KEY, IDLE_TICK_MS, IDX_DB, IDX_STORE, INBOX_KEY, LOCAL_KEY, MODULE_ROUTES, NOTE_KEY, PAGE_NAMES, PLAYED_KEY, PLAYLIST_KEY, PLAY_TICK_MS, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SIDEBAR_BOTTOM, SIDEBAR_META, SIDEBAR_TOP, SUBS_KEY, THEME_NAMES, absoluteFeed, absoluteUrl, addInboxItem, addToPlaylist, addToPlaylistDialog, alignToCue, app, applyLoudness, applyModules, applyRate, applySidebarCustomization, applySkipRules, applyVolume, asrModelName, bindModuleSwitches, buffering, canAnalyseAudio, cancelAsrModel, cardFor, cardLink, catalogLatest, clampFrame, cleanFeedTitle, cleanWord, cleanWordCache, clearFindMarks, closeDockSheet, closeFind, closeWordPanel, copyPlain, defaultDownloadEpisode, defaultPlaylist, desiredPlayTick, dockSheet, dockToolsBtn, downloadEpisode, downloadInfo, downloadMetaStore, downloadsHTML, endFrameDrag, endSeekPreview, ensureAudioGraph, ensurePlayerPage, epStatusBadges, episodeFilterMatch, episodeRef, episodesOf, extSlug, externalShow, fetchTextAny, findAt, findBar, findBuiltinByFeed, findCount, findHits, findInput, findPlaylist, firstShowKey, fmtBytes, fmtDuration, formatDate, frameDrag, frameEl, frameMoved, framePos, hash32, hideSelTools, hostOf, idxClear, idxCount, idxDb, idxDbPromise, idxGet, idxGetAll, idxPut, importAsrModel, inboxCount, inboxRemove, indexAllShows, indexCurrentEpisode, indexCurrentShow, indexEpisode, installAsrModel, isFavorite, isPlayed, isSubscribed, jumpCue, loadChapters, localAsrModelId, localBatchText, localShowRecord, lookupWord, markCurrentPlayed, modeSegEl, moduleOn, navigate, normalizeFeedUrl, normalizeSidebarPrefs, offlineEntries, offlineKeyFor, offlineKeyOf, offlineLabel, onFrameMove, openAsrDir, openDockNowPlaying, openDockSheet, openFind, paintAsrSoon, parseRoute, pickAsrModel, pickOfflineAsrModel, toggleWifiOnly, pickedCue, pillRAF, placeFrame, placeSelTools, plainText, playOffline, playPlaylist, playTarget, playTargetLabel, playTargetText, notifyPlayTargetFailure, purgeLocalReferences, playTick, playTickMs, queueJumpPill, rateSegEl, readAllProgress, readJSON, readTranscriptDoc, refreshAsrModels, refreshOffline, refreshShows, rememberDownloadMeta, removalLeavesCurrentShow, removeAsrModel, removeOffline, removePlaylist, renderAfterStateChange, renderAsrModels, renderChapters, renderDownloads, renderLocalAsrModelHint, renderOfflineList, renderPlaylists, resolveOfflineRef, returnToCue, routeHash, routeModuleAllows, runFind, saveFavorites, saveInbox, saveOfflineTranscript, savePlayed, savePlaylists, saveSeen, saveShowPrefs, saveSubs, seekBy, seekChapter, seekDur, seekPreviewAt, seekTip, selCueIdx, selText, selTools, setAlignMode, setBuffering, setNodeVisible, setPlayed, setReadMode, setShowPref, showByKey, showFindAt, showForOfflineKey, showPrefFor, sidebarOrder, skipSilenceTick, sleepSegEl, startPlayTick, stopPlayTick, subscribeRecord, subscribeShow, syncChapterNow, syncDockBadge, syncDockLang, syncDockSleep, syncIndexCount, syncRateSeg, syncShowSelect, syncVolUI, stopTranscribeAll, stopTranscribeKey, toggleAlignMode, transcribeMissingOffline, transcribeOffline, toggleChapterSheet, toggleFavorite, toggleMute, toggleStudySheet, trackEl, transcribeLocalBatch, unsubscribeKey, webAudioGraph, whenIdle, wordCache, wordCurrent, wordCurrentMeaning, wordSeq, writeJSON };
 registerLayer('05-transport-transcript-nav', { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, DL_META_KEY, DOCK_RATES, FAV_KEY, IDLE_TICK_MS, IDX_DB, IDX_STORE, INBOX_KEY, LOCAL_KEY, MODULE_ROUTES, NOTE_KEY, PAGE_NAMES, PLAYED_KEY, PLAYLIST_KEY, PLAY_TICK_MS, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SIDEBAR_BOTTOM, SIDEBAR_META, SIDEBAR_TOP, SUBS_KEY, THEME_NAMES, absoluteFeed, absoluteUrl, addInboxItem, addToPlaylist, addToPlaylistDialog, alignToCue, app, applyLoudness, applyModules, applyRate, applySidebarCustomization, applySkipRules, applyVolume, asrModelName, bindModuleSwitches, buffering, canAnalyseAudio, cancelAsrModel, cardFor, cardLink, catalogLatest, clampFrame, cleanFeedTitle, cleanWord, cleanWordCache, clearFindMarks, closeDockSheet, closeFind, closeWordPanel, copyPlain, defaultDownloadEpisode, defaultPlaylist, desiredPlayTick, dockSheet, dockToolsBtn, downloadEpisode, downloadInfo, downloadMetaStore, downloadsHTML, endFrameDrag, endSeekPreview, ensureAudioGraph, ensurePlayerPage, epStatusBadges, episodeFilterMatch, episodeRef, episodesOf, extSlug, externalShow, fetchTextAny, findAt, findBar, findBuiltinByFeed, findCount, findHits, findInput, findPlaylist, firstShowKey, fmtBytes, fmtDuration, formatDate, frameDrag, frameEl, frameMoved, framePos, hash32, hideSelTools, hostOf, idxClear, idxCount, idxDb, idxDbPromise, idxGet, idxGetAll, idxPut, importAsrModel, inboxCount, inboxRemove, indexAllShows, indexCurrentEpisode, indexCurrentShow, indexEpisode, installAsrModel, isFavorite, isPlayed, isSubscribed, jumpCue, loadChapters, localAsrModelId, localBatchText, localShowRecord, lookupWord, markCurrentPlayed, modeSegEl, moduleOn, navigate, normalizeFeedUrl, normalizeSidebarPrefs, offlineEntries, offlineKeyFor, offlineKeyOf, offlineLabel, onFrameMove, openAsrDir, openDockNowPlaying, openDockSheet, openFind, paintAsrSoon, parseRoute, pickAsrModel, pickOfflineAsrModel, toggleWifiOnly, pickedCue, pillRAF, placeFrame, placeSelTools, plainText, playOffline, playPlaylist, playTarget, playTargetLabel, playTargetText, notifyPlayTargetFailure, purgeLocalReferences, playTick, playTickMs, queueJumpPill, rateSegEl, readAllProgress, readJSON, readTranscriptDoc, refreshAsrModels, refreshOffline, refreshShows, rememberDownloadMeta, removalLeavesCurrentShow, removeAsrModel, removeOffline, removePlaylist, renderAfterStateChange, renderAsrModels, renderChapters, renderDownloads, renderLocalAsrModelHint, renderOfflineList, renderPlaylists, resolveOfflineRef, returnToCue, routeHash, routeModuleAllows, runFind, saveFavorites, saveInbox, saveOfflineTranscript, savePlayed, savePlaylists, saveSeen, saveShowPrefs, saveSubs, seekBy, seekChapter, seekDur, seekPreviewAt, seekTip, selCueIdx, selText, selTools, setAlignMode, setBuffering, setNodeVisible, setPlayed, setReadMode, setShowPref, showByKey, showFindAt, showForOfflineKey, showPrefFor, sidebarOrder, skipSilenceTick, sleepSegEl, startPlayTick, stopPlayTick, subscribeRecord, subscribeShow, syncChapterNow, syncDockBadge, syncDockLang, syncDockSleep, syncIndexCount, syncRateSeg, syncShowSelect, syncVolUI, stopTranscribeAll, stopTranscribeKey, toggleAlignMode, transcribeMissingOffline, transcribeOffline, toggleChapterSheet, toggleFavorite, toggleMute, toggleStudySheet, trackEl, transcribeLocalBatch, unsubscribeKey, webAudioGraph, whenIdle, wordCache, wordCurrent, wordCurrentMeaning, wordSeq, writeJSON });
+

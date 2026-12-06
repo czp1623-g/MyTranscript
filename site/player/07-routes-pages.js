@@ -6,7 +6,7 @@ import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, c
 import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON, localBatchText, transcribeLocalBatch } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
-import { mtRouteDirection } from './22-mobile-motion.js';
+import { mtNotePlayerOrigin, mtRouteDirection } from './22-mobile-motion.js';
 import { motionFlipEnter } from './19-motion-physics.js';
 import { cap } from './18-platform.js';
 
@@ -44,6 +44,8 @@ function updateDocumentTitle() {
 }
 let pageExitTimer = 0;
 let pageExitToken = 0;
+/* 上一跳落地时的 hash：进播放器要记住「脚下那页」，收起时回它（见 22 的 mtNotePlayerOrigin） */
+let mtLastRouteHash = '';
 function applyRoute() {
   const route = parseRoute();
   if (route.page === 'echo') { navigate('stats'); return; }
@@ -57,8 +59,11 @@ function applyRoute() {
   /* 手机端退场与原型对齐：旧页 200ms 加速淡出 + 位移，新页 120ms 后进场（见 22-mobile-motion）。
      方向必须在这里先定：底栏 tab 是平级目的地，旧页不淡出、新页不进场，只留胶囊滑动。 */
   const curName = current ? String(current.id || '').replace(/^page-/, '') : '';
+  const prevHash = mtLastRouteHash;
+  mtLastRouteHash = location.hash;
   const mobileDir = document.documentElement.dataset.ui === 'mobile'
     ? mtRouteDirection(curName, route.page) : '';
+  if (document.documentElement.dataset.ui === 'mobile') mtNotePlayerOrigin(curName, route.page, prevHash);
   const exitMs = document.documentElement.dataset.ui === 'mobile' ? 200 : 130;
   if (current && current.id !== nextId && mobileDir !== 'tab' && !motionReduced() && !document.hidden) {
     current.classList.add('anim-page-leave');
@@ -323,7 +328,10 @@ function renderPage(page, route) {
   else if (page === 'favorites') renderFavorites();
   else if (page === 'bookmarks') {
     
-    if (!subtitlePluginOn()) { navigate('favorites'); return; }
+    /* 字幕插件关着时桌面会直接跳到「收藏」——手机端照做就是「点书签看到收藏」，
+       用户只会以为自己点错了（和发现页排行榜点出搜索页同一类）。手机留在书签页，
+       空态里写清楚为什么空、给一颗直达「模块开关」的按钮。 */
+    if (!subtitlePluginOn() && document.documentElement.dataset.ui !== 'mobile') { navigate('favorites'); return; }
     renderBookmarks();
   }
   else if (page === 'notes') renderNotes();
@@ -3145,7 +3153,8 @@ function renderLocal() {
         : 'data-play-episode data-key="local-files" data-ep="' + esc(ep.id) + '"') + '>' +
         '<span class="ep-art">' + (ep.kind === 'video' ? '▶' : esc((ep.title || '?').slice(0, 2).toUpperCase())) + '</span>' +
         '<div class="ep-body"><span class="ep-title">' + esc(ep.title || ep.name) + '</span><span class="ep-sub">' +
-        esc(ep.localPath || '') + ' · ' + fmtBytes(ep.size) + (ep.kind === 'video' ? ' · 视频' : '') + '</span></div>' +
+        // 路径/大小都可能缺：拼出来要过滤空段，别留「· 0 B」「· 视频」这种半个分隔符
+        esc([ep.localPath || '', ep.size ? fmtBytes(ep.size) : '', ep.kind === 'video' ? '视频' : ''].filter(Boolean).join(' · ')) + '</span></div>' +
         '<button class="mini-btn" data-del-local="' + esc(ep.id) + '" title="从列表移除">✕</button></div>').join('')
     : emptyLine(android
       ? '还没有本地音频。'

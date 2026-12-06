@@ -205,6 +205,36 @@ function migrateKnownKeys() {
     fallback: {},
     normalize: value => (value && typeof value === 'object' ? value : null),
   });
+  /* 「读过文字稿」的记录：{ 'slug:ep': 时间戳 }。只有形状收敛，
+     每条的值是数字（时间戳），不是对象，所以单独登记一张表。 */
+  defineStore('myt-read', {
+    version: 1,
+    fallback: {},
+    normalize: value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const out = {};
+      Object.keys(value).forEach(key => {
+        const at = Number(value[key]);
+        if (key && Number.isFinite(at) && at > 0) out[key] = at;
+      });
+      return out;
+    },
+  });
+  /* 阅读页排版偏好：{ fs, lh, serif, zoom }。老的直接 setItem 写法和新写法共用同一个键，
+     版本 1 只做形状收敛，字段缺省由 21-mobile-shell 的默认值兜底。 */
+  defineStore('myt-rd-type', {
+    version: 1,
+    fallback: null,
+    normalize: value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const out = {};
+      if (Number.isFinite(Number(value.fs))) out.fs = Math.min(24, Math.max(14, Number(value.fs)));
+      if (Number.isFinite(Number(value.lh))) out.lh = Math.min(2.1, Math.max(1.3, Number(value.lh)));
+      if (typeof value.serif === 'boolean') out.serif = value.serif;
+      if (typeof value.zoom === 'boolean') out.zoom = value.zoom;
+      return out;
+    },
+  });
   const result = { migrated: [], failed: [] };
   STORES.forEach(entry => {
     const before = versionMeta(entry.key);

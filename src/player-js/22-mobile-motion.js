@@ -36,6 +36,11 @@ let off = false;
 let prevPage = '';
 let dir = 'none';
 let openingRect = null;
+/* 打开播放器时脚下那一页的 hash（#/podcast/xxx、#/episode/... 或 #/home）。
+   播放器是全屏覆盖层，不是「页面」：收起时应该回到它盖住的那一页，而不是盲退一格历史——
+   实测「播客页 → 播放 → ⋯ 进单集 → 系统返回 → 收起」会退到首页（goBack 的 pageTrail 已空）。
+   见 21 的 [data-mtpc-close] 处理。 */
+let playerOrigin = '';
 const stats = { flips: 0, layers: 0, enters: 0, staggers: 0, pops: 0 };
 const lastKeys = [];
 
@@ -82,6 +87,25 @@ export function mtRouteDirection(prevName, nextName) {
   else root.dataset.mtDir = nextDir;
   prevPage = next;
   return nextDir;
+}
+
+/* 进播放器时记住脚下那页（07 的 applyRoute 调，prevHash 是切换前的 hash）。
+   只认「非播放器页 → 播放器」，因为从单集页按返回回到播放器不算重新打开。 */
+export function mtNotePlayerOrigin(prevName, nextName, prevHash) {
+  if (!mtIsMobile()) return;
+  if (String(nextName || '') !== 'player') return;
+  if (String(prevName || '') === 'player') return;
+  if (!prevHash || !/^#\//.test(prevHash)) return;
+  /* applyRoute 对同一跳会跑两次（退场动画那一支先 return，200ms 后再落 applyRouteNow），
+     第二次的 prevHash 已经是 #/player/… 了，记下来就会变成「收起回播放器」自己。 */
+  if (/^#\/player\//.test(prevHash)) return;
+  playerOrigin = prevHash;
+}
+
+export function mtTakePlayerOrigin() {
+  const v = playerOrigin;
+  playerOrigin = '';
+  return v;
 }
 
 /* 路由落地后（syncMobileShell 里）挂进场与逐项错峰；方向已由 mtRouteDirection 定好 */

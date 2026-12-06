@@ -1,0 +1,154 @@
+/* ============================================================
+   动效层 motion.css  （配合 motion.js）
+   ------------------------------------------------------------
+   为什么单独一个文件：
+   原型每次 paint() 都整体替换 #phone 的 innerHTML，元素被重建，
+   所以 **CSS transition 不会跨状态触发**（没有「变化前的同一个元素」）。
+   因此本文件的分工是：
+     · animation（关键帧）—— 新建元素也能播，负责「进场 / 退场 / 循环」；
+     · transition        —— 只用于「同一个元素被原地改值」的场景
+                            （live() 每秒推进进度、拖拽、滚动吸顶）；
+     · 跨状态保持的过渡（共享元素封面、播放器档位升降、底栏指示条）
+       由 motion.js 用 FLIP 实现，不在这里。
+   ============================================================ */
+
+:root {
+  /* 时长：按「移动距离 × 视觉重量」分档，不按组件分档 */
+  --m-fast: 140ms;   /* 原地微交互：按压、勾选 */
+  --m-base: 240ms;   /* 浮层进出、内容换页 */
+  --m-slow: 360ms;   /* 列表逐项进场 */
+  --m-page: 420ms;   /* 整页推入 / 弹出 */
+  --m-sheet: 380ms;  /* 底部 Sheet */
+  --m-step: 26ms;    /* 逐项进场的错峰间隔 */
+
+  /* 曲线：进场减速（decel）、退场加速（accel）、回弹（spring） */
+  --m-std: cubic-bezier(.2, 0, 0, 1);
+  --m-decel: cubic-bezier(.05, .7, .1, 1);
+  --m-accel: cubic-bezier(.3, 0, .8, .15);
+  --m-spring: cubic-bezier(.34, 1.4, .5, 1);
+}
+
+/* ---------- 关键帧 ---------- */
+@keyframes mFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes mFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* 页面：push = 新页从右进、旧页向左退；pop 反向；tab = 交叉淡入 */
+@keyframes mInPush { from { opacity: 0; transform: translateX(18%); } to { opacity: 1; transform: none; } }
+@keyframes mInPop { from { opacity: 0; transform: translateX(-18%); } to { opacity: 1; transform: none; } }
+@keyframes mOutPush { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-18%); } }
+@keyframes mOutPop { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(18%); } }
+@keyframes mOutFade { from { opacity: 1; } to { opacity: 0; } }
+
+/* 底部 Sheet */
+@keyframes mSheetIn { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes mSheetOut { from { transform: none; } to { transform: translateY(100%); } }
+@keyframes mScrimIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mScrimOut { from { opacity: 1; } to { opacity: 0; } }
+
+/* 迷你条 / Toast 退场 */
+@keyframes mMiniOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(20px) scale(.96); } }
+@keyframes mToastOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px); } }
+
+/* 选中态落位 */
+@keyframes mPop { from { transform: scale(.88); } to { transform: none; } }
+
+/* ---------- 退场层 ----------
+   paint() 之前由 motion.js 把旧 DOM 克隆进来，播完移除。
+   必须给不透明底色，否则会透出新页面造成重影。
+   克隆的是 .body / .minibar 等「原本在 flex 流里」的节点，
+   插回 .screen 后会被 flex 重新分配尺寸（实测 .body 被压成 756px 而不是 844px），
+   底部露出新页面 → 文字重影。所以这里强制脱离文档流并锁死盒模型。 */
+.m-layer {
+  overflow: hidden;
+  background: var(--bg);
+  pointer-events: none;
+  position: absolute;
+  flex: none !important;
+  align-self: stretch;
+  box-sizing: border-box;
+  /* 内联已给 left/top/width/height；这里只防止被 flex 基准覆盖 */
+  min-height: 0;
+}
+.m-layer.m-sheet, .m-layer.m-toast, .m-layer.m-mini { background: none; overflow: visible; }
+
+/* 页面转场：错峰，而不是同时半透明。
+   同时淡入淡出会让两页文字互相透出（实测过，视觉很脏）。
+   旧页在前 40% 内加速淡出，新页等旧页基本消失（delay 120ms）再减速淡入。 */
+.m-out-push { animation: mOutPush 200ms var(--m-accel) both; }
+.m-out-pop { animation: mOutPop 200ms var(--m-accel) both; }
+.m-out-fade { animation: mOutFade 160ms linear both; }
+
+.m-in-push { animation: mInPush var(--m-page) var(--m-decel) 120ms both; }
+.m-in-pop { animation: mInPop var(--m-page) var(--m-decel) 120ms both; }
+/* 底栏 tab 切换**故意没有进场动画**：平级目的地之间没有方向感，
+   内容直接换，只留底栏选中胶囊 200ms 的滑动（motion.js 的 FLIP）。
+   之前是交叉淡入 + 12dp 上移 + 列表逐项进场，一次切换同时动十几个元素，属于动效过量。
+   .m-in-fade 只留给「内容换页但不换路由」（分段按钮、视图切换）。 */
+.m-in-fade { animation: mFadeIn var(--m-base) var(--m-decel) both; }
+
+/* ---------- 播放器档位升降 ----------
+   .pv 用 transform 定位（translateY(100%) 藏起来），重建后 transition 不触发，
+   所以用关键帧整体滑入/滑出。封面由 motion.js 的 FLIP 单独从旧位置飞入，
+   两者不叠加（容器走 CSS、子元素走 FLIP）。 */
+@keyframes mPvIn { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes mPvOut { from { transform: none; } to { transform: translateY(100%); } }
+.pv.m-pv-in { animation: mPvIn var(--m-page) var(--m-decel) both; }
+.pv.m-pv-out { animation: mPvOut var(--m-base) var(--m-accel) both; }
+
+/* ---------- 底部 Sheet ----------
+   .sheet-host 由模板带 .on 一起创建，transition 不会触发，所以进场走 animation。 */
+.sheet-host.m-in .sheet { animation: mSheetIn var(--m-sheet) var(--m-decel) both; }
+.sheet-host.m-in .scrim { animation: mScrimIn var(--m-base) linear both; }
+.sheet-host.m-out .sheet { animation: mSheetOut var(--m-base) var(--m-accel) both; }
+.sheet-host.m-out .scrim { animation: mScrimOut var(--m-base) linear both; }
+
+.toast.m-out { animation: mToastOut var(--m-base) var(--m-accel) both; }
+.minibar.m-out { animation: mMiniOut var(--m-base) var(--m-accel) both; }
+
+/* ---------- 逐项进场 ----------
+   --i 由 motion.js 写入（只写前 8 项，避免长列表拖慢）。 */
+.m-stagger > * {
+  animation: mFadeUp var(--m-slow) var(--m-decel) both;
+  animation-delay: calc(var(--i, 0) * var(--m-step));
+}
+
+/* ---------- 选中态 ----------
+   芯片 / 分段按钮被选中时轻微回弹，替代「颜色硬切」。 */
+.m-pop { animation: mPop var(--m-base) var(--m-spring) both; }
+
+/* ---------- 进度连续推进 ----------
+   只有 live() 原地改值的元素会命中；paint() 重建的卡片进度条不会误播。 */
+.seek-track .fill, .minibar .mb-line i, .rd-bar .rb-line i, .prog i { transition: width 1s linear; }
+.seek-track .knob { transition: left 1s linear, transform .16s var(--m-spring); }
+.seek-hit.drag .fill, .seek-hit.drag .knob { transition: none; }
+
+/* ---------- 按压反馈 ----------
+   列表行整行可点，命中区 48dp 以上，但按压时要有可见反馈。 */
+.row:active { background: color-mix(in oklab, var(--t1) 5%, transparent); }
+.row:active .cover, .row:active .st-logo { transform: scale(.95); }
+.row .cover, .row .st-logo { transition: transform .16s var(--m-std); }
+
+/* ---------- 静态总览不播动画 ----------
+   右侧 38 帧是同一套 render() 的静态输出，必须和左侧可交互原型区分开。 */
+.frame-box *, .frame-box *::before, .frame-box *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---------- 减弱动效 ----------
+   系统开启「减弱动态效果」或演示板手动关闭（html.m-off）时，
+   保留状态变化、去掉位移与回弹。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+html.m-off *, html.m-off *::before, html.m-off *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}

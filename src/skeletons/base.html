@@ -59,9 +59,9 @@
       <!-- 手机壳首页大标题。故意放在 home 区域之外：主题可以整块换掉 #page-home，
            标题和搜索入口不该跟着被换没（a/b/c 变体也都不带它）。 -->
       <div class="mt-home-head" id="mtHomeHead" hidden>
-        <div class="mt-home-kicker"><span id="mtHomeDate">—</span><button class="mt-avatar" type="button" data-route="me" aria-label="我的" title="我的"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-user"/></svg></button></div>
-        <h1 class="mt-home-title" id="mtHomeGreet">早安</h1>
-        <button class="mt-search" type="button" data-route="search" aria-label="搜索播客和单集"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg><span>搜索播客、单集…</span></button>
+        <div class="mt-tb-row"><span class="mt-tb-title" id="mtHomeBarTitle">首页</span><div class="mt-tb-actions" id="mtHomeActions"></div></div>
+        <div class="mt-tb-big"><h1 class="mt-home-title" id="mtHomeGreet">首页</h1>
+          <div class="mt-home-kicker"><span id="mtHomeDate">—</span></div></div>
       </div>
       <!--@region:home-->
 <section class="page active" id="page-home" data-anchor="page-home">
@@ -97,27 +97,33 @@
 
       <section class="page" id="page-me" data-anchor="page-me">
         <header class="me-head">
-          <div class="me-avatar" aria-hidden="true">MT</div>
           <div class="me-id"><h1>我的</h1><p><span id="meSubCount">0</span> 个订阅 · <span id="meListenedCount">0</span> 集已听</p></div>
           <button class="icon-btn me-settings" type="button" data-route="settings" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg></button>
         </header>
+        <div class="me-month" id="mtMeMonth" hidden></div>
         <div class="me-grid">
-          <button type="button" data-route="queue"><b id="meQueueCount">0</b><span>播放队列</span></button>
-          <button type="button" data-route="history"><b id="meHistoryCount">0</b><span>收听历史</span></button>
-          <button type="button" data-route="favorites"><b id="meFavCount">0</b><span>收藏</span></button>
-          <button type="button" data-route="stats"><b id="meNotesCount">0</b><span>笔记</span></button>
+          <button type="button" data-route="inbox"><span class="me-qi" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-inbox"/></svg></span><span>收件箱</span><b id="meInboxCount"></b></button>
+          <button type="button" data-route="queue"><span class="me-qi" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-queue"/></svg></span><span>队列</span><b id="meQueueCount"></b></button>
+          <button type="button" data-route="history"><span class="me-qi" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-history"/></svg></span><span>历史</span><b id="meHistoryCount"></b></button>
+          <button type="button" data-route="downloads"><span class="me-qi" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-download"/></svg></span><span>下载</span><b id="meDownloadCount"></b></button>
         </div>
         <div class="me-sec">
-          <h2>我的内容</h2>
-          <button class="me-row" type="button" data-route="inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-inbox"/></svg><span>收件箱</span><small id="meInboxCount"></small><i aria-hidden="true">›</i></button>
+          <h2>资料</h2>
+          <button class="me-row" type="button" data-route="favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-star"/></svg><span>收藏</span><small id="meFavCount"></small><i aria-hidden="true">›</i></button>
           <button class="me-row" type="button" data-route="bookmarks"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bookmark"/></svg><span>书签</span><small id="meBookmarkCount"></small><i aria-hidden="true">›</i></button>
+          <button class="me-row" type="button" data-route="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg><span>笔记</span><small id="meNotesCount"></small><i aria-hidden="true">›</i></button>
+        </div>
+        <div class="me-sec">
+          <h2>数据</h2>
           <button class="me-row" type="button" data-route="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chart"/></svg><span>统计与回顾</span><i aria-hidden="true">›</i></button>
         </div>
         <div class="me-sec">
-          <h2>资料与工具</h2>
-          <button class="me-row" type="button" data-route="downloads"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg><span>下载管理</span><i aria-hidden="true">›</i></button>
+          <h2>工具</h2>
           <button class="me-row" type="button" data-route="local"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg><span>本地文件</span><i aria-hidden="true">›</i></button>
           <button class="me-row" type="button" data-route="listening"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-headphones"/></svg><span>收听模式</span><i aria-hidden="true">›</i></button>
+        </div>
+        <div class="me-sec">
+          <h2>应用</h2>
           <button class="me-row" type="button" id="meThemeBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-theme"/></svg><span>主题外观</span><i aria-hidden="true">›</i></button>
           <button class="me-row" type="button" data-route="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg><span>设置</span><i aria-hidden="true">›</i></button>
           <button class="me-row" type="button" id="meAllBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more"/></svg><span>全部功能</span><i aria-hidden="true">›</i></button>
@@ -491,6 +497,7 @@
       <div class="mini-info" id="miniOpen"><strong id="miniTitle">未在播放</strong><small id="miniMeta"></small></div>
       <div class="mini-controls">
         <button class="mini-step" id="miniPrev" aria-label="上一集" title="上一集" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.2v13.6M18 6.4v11.2L9.4 12z"/></svg></button>
+        <button class="mini-back15" id="miniBack15" aria-label="回退 15 秒" title="回退 15 秒"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.2a6 6 0 1 0 5.7 7.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.2 3.4v3.2H9" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
         <button class="mini-play" id="miniPlay" aria-label="播放"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 7.4v9.2L17.2 12z"/></svg></button>
         <button class="mini-step" id="miniNext" aria-label="下一集" title="下一集" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.2v13.6M6 6.4v11.2L14.6 12z"/></svg></button>
       </div>

@@ -1216,6 +1216,64 @@ fn local_import_pick() -> Result<(), String> {
     }
 }
 
+/// 安卓：把播放状态推给 Kotlin 的 MediaSession（通知栏 / 锁屏 / 媒体键）。
+/// 桌面走 `navigator.mediaSession` + 全局媒体键，这里是空操作。
+#[tauri::command]
+fn media_session_update(json_text: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::media_update(&json_text);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = json_text;
+    }
+    Ok(())
+}
+
+/// 安卓：系统级悬浮字幕（WindowManager 叠加层，退出应用也可见）。
+/// 桌面走 captions 独立窗口，这里是空操作。
+#[tauri::command]
+fn overlay_caption_update(json_text: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::overlay_caption_update(&json_text);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = json_text;
+    }
+    Ok(())
+}
+
+/// 安卓：取走系统分享进来的链接（浏览器/播客 App → 分享到 MyTranscript）。
+/// 桌面没有这条通道，返回 None。
+#[tauri::command]
+fn share_take() -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::share_take()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(None)
+    }
+}
+
+/// 安卓：查询 / 申请悬浮窗权限；request=true 且没授权时打开系统设置页。
+#[tauri::command]
+fn overlay_caption_permission(request: Option<bool>) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::overlay_caption_permission(request.unwrap_or(false))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = request;
+        Ok(false)
+    }
+}
+
 /// 偏好镜像：WebView 的 localStorage 在 `am force-stop` 时可能丢掉最后一次写，
 /// 安卓上再往 app_data/prefs.json 落一份原子副本，启动时按 saved_at 比新旧补回去。
 #[tauri::command]
@@ -1534,6 +1592,10 @@ pub fn run() {
             read_range,
             http_text,
             platform::platform_caps,
+            media_session_update,
+            overlay_caption_update,
+            share_take,
+            overlay_caption_permission,
             offline::offline_save,
             offline::clip_audio_cache,
             offline::remote_clip_transcribe,

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "默认权限：播放页调用自己的命令；窗口去掉了系统标题栏，所以要给拖拽和最小化/最大化/关闭的权限；最小化按钮实际上是收进托盘（hide）。迷你窗同样要能拖拽。网络在 Rust 侧，不需要 WebView 的网络权限。",
+  "description": "默认权限：播放页调用自己的命令；窗口去掉了系统标题栏，所以要给拖拽和最小化/最大化/关闭的权限；最小化按钮实际上是收进托盘（hide）。迷你窗同样要能拖拽。网络在 Rust 侧，不需要 WebView 的网络权限。notification 只放行「查权限 / 申请权限」两项：插件在安卓 WebView 每次页面加载都会调 is_permission_granted 自检，不放行就抛未处理的 rejection（真通知走 Rust 的 notify 命令，由 Rust 侧调插件，不经 ACL）。",
   "windows": ["main", "mini", "captions", "picker", "wordcard"],
   "permissions": [
     "core:default",
@@ -17,6 +17,8 @@
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-close",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission"
   ]
 }

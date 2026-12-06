@@ -133,11 +133,14 @@ node scripts/check_ui.mjs --launch
 node scripts/check_ui.mjs --launch --diff             # 与布局指纹基线比对
 node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新基线
 
-# 手机形态的交互门禁：真触摸（Input.dispatchTouchEvent）+ 状态增量断言，95 项。
+# 手机形态的交互门禁：真触摸（Input.dispatchTouchEvent）+ 状态增量断言，178 项。
 # 覆盖播放页 9 颗键（播放/暂停/±15·30/进度/速度/睡眠/收藏/分享/下载/章节/队列/译文）、
-# 播客库 chip 与视图切换、发现页分类 chip 与搜索框、单集章节 seek、队列拖动重排、
-# 统计柱子点开当天明细、设置页 9 行右边缘，以及 31 项动效（路由 push/pop/tab 方向、
-# 逐项 stagger、底栏胶囊 FLIP、封面 FLIP、播放器滑入滑出、浮层 Sheet、motion-off）；
+# 播客库 chip 与视图切换、播客库/发现合集两列网格的封面齐平、发现页分类 chip 与搜索框、
+# 本周收听柱（有数据=实柱 / 无数据=圆点 / 今天加粗）、发现页排行榜入口与榜单浮层、
+# 单集章节 seek、队列拖动重排、
+# 统计柱子点开当天明细、设置页 9 行右边缘，以及动效全组（路由 push/pop/tab 方向、
+# 逐项 stagger、底栏胶囊 FLIP、封面 FLIP、播放器滑入滑出、浮层 Sheet、motion-off、
+# 路由切换「退场页不播进场帧 + 全程无空屏」）；
 # 自带本地 WAV 与种子数据（收尾还原），不依赖模拟器和 data 分支。
 # 改 21-mobile-shell.js / 22-mobile-motion.js / player-mobile.css 后必跑。
 node scripts/check_mobile_ui.mjs
@@ -186,6 +189,14 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 
 | 坑 | 规避 |
 | --- | --- |
+| 旧 WebView（<111，如 MuMu 的 110）里带 `var()` 的 `color-mix()` **解析合法、计算值时整条作废**，`background` 回落 initial = 全透明：手机底栏看着「透出页面内容、字叠字」，CSS 里搜不到任何错误 | `player-mobile.css` 末尾「46. 旧内核兜底」用 `@supports not (background: color-mix(in oklab, #000 50%, #fff))` 给底栏/浮层补实底；写新的半透明底时想一下这条兜底要不要跟 |
+| `--accent-ink` 被当成「强调文字色」用了 30+ 处，浅色调色板里它却是 `#ffffff` → 「‹ 返回设置列表」「`.chip.active`」在米色底上白到看不见（对比度 1.19） | `--accent-ink` 只放能在 `--bg` / `--accent-container` 上读出来的深色；压实心强调底的白字用 `--on-primary`。改调色板跑 `check_mobile_ui --only=skin` |
+| 播放器是全屏**覆盖层**不是页面：`goBack()` 靠 `app.pageTrail`，「播放器 → ⋯ 进单集 → 系统返回 → 收起」时 trail 已耗尽，收起会落到 `#/home` | 收起必须回「打开播放器那一刻脚下那页」：22 的 `mtNotePlayerOrigin/mtTakePlayerOrigin` + 07 的 `mtLastRouteHash`；`applyRoute` 同一跳会走两次，第二次 prevHash 已是 `#/player/…`，不能再覆盖 origin |
+| 桌面标记直接漏进手机端：`.grid.three`、`.mp-empty` 这类带 `>` 的规则在手机壳里换了父级层级就整条不命中（队列空态贴到屏幕左缘 x=0；本地文件副标题拼出「· 0 B」） | 手机壳的 DOM 不是桌面的 DOM：写选择器别假定父级，拼 meta 先过滤空段再 join；改完真机截图看边缘 |
+| 生成封面（渐变 + 首字母）的容器漏写 `color:#fff` 时，字母继承 `--on-surface`（`#17171a`）压在深色渐变上，对比 <1.5：`.mt-pc-art`（播放器）、`.mp-podart`（节目页头图）、`.mp-epart`（单集页）都中过；后两者还漏了居中/同心圆，字母从左上角溢出去 | 生成封面统一白字 + `display:grid; place-items:center` + `cover-ring`；门禁 skin 组断言 `color === rgb(255,255,255)` 与居中（`dx/dy ≤ 4`） |
+| 原型参数按位置传，读错一位就是另一种样式：`stLogo(live, 64, 18)` 第三个是**字号**，被读成 `border-radius:18px`，电台直播卡台标从正圆变圆角方块 | 抄原型前先看函数签名（`const stLogo = (s, size, fs) =>`），别按「看起来像圆角」猜 |
+| 手机端播放器的芯片跳页而不是弹浮层：原型 `pv-cover` 八枚芯片全是 `data-act="sheet"`，章节/队列在应用里却 `navigate()` 走，播放页当场关掉只剩迷你条 | 播放器内的芯片一律 `mtPcSheet`（章节 seek、队列 `playTarget`）；`⋯` 才进单集页 |
+| 电台按钮不看播放状态：文案写死「收听」，已经在播的台点下去其实是暂停，看着像没反应；行也没有「正在播」标记 | 按钮/行都按 `state.stream.id === station.id` 渲染（正在听 + 暂停图标 + `.mp-rrow.on`），`radioStop()` 末尾派发 `myt:radio-stop` 让手机壳重绘 |
 | Windows 控制台是 GBK，emoji/中文会让 stdout 崩 | 脚本里 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")` |
 | lxml 把含 `%` 的相对路径当 URI，Windows 上写 `feed.xml` 失败 | 用 `with open(tmp, "wb")` 再 `tree.write(handle)` |
 | bash heredoc 里写 `\\n` 会被吞成真换行 | 用 `chr(10)` 拼字符串，或写脚本文件而不是 heredoc |
@@ -223,6 +234,29 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | 浏览器模式的 `check_mobile_ui` 会连到安卓 WebView：探针留下的 `adb forward tcp:9335` 占着端口，Edge 绑不上，脚本连上去后 `localStorage` 直接 `Access is denied`（或拿桌面断言量手机） | 脚本连上先核 `window.__TAURI_INTERNALS__`（**不能看 UA**：浏览器模式本来就伪装安卓 UA），不符就中止并提示 `adb forward --remove tcp:9335`；手跑探针后记得撤 forward |
 | 「画了控件但没人接」：第七轮一次扫出 8 个死键（节目页整页按钮、播客库 chip/视图切换、发现页 8 枚 chip、单集章节、发现搜索框、队列拖动、统计柱子）。状态变量和渲染都在，就是没有监听，点下去零反应零报错 | 交互一律 document 级委托（`mtBindSectionDelegates()` 那一段），别挂在被 `innerHTML` 重写的 host 上；每项都要在 `check_mobile_ui.mjs` 留一条状态增量断言，`test_mobile_shell_guards.py` 再拦「只有渲染没有读取方」 |
 | 种进 localStorage 的测试数据读不到：只改 hash 不会重载文档，`progressAll` 这类内存缓存还停在旧值 | 种完必须 `Page.reload`（或带 `?v=` 参数），再落路由；门禁里 `load()` 只换 hash 时不算重载 |
+| 浮层「开了又自己关」：`⋯` 的点击处理里同步调 `$('dockToolsBtn').click()` 打开桌面 sheet，那一次合成事件继续冒泡到 document 的「点外部关闭」监听，面板当场被摘掉；截图里只能看到「点了没反应」 | 浮层入口的 click 里 `event.stopPropagation()`（或改由本页自己的按钮直接开），别用「借点另一个按钮」的方式开门 |
+| `lazyFn('05-transcript-nav', …)` 静默不执行：模块名少了 `-transport-`，`lazyFn` 找不到实现就把它排进等待队列，永远不跑也不报错；`isFavorite` / `readTranscriptDoc` / `offlineKeyOf` 三处都中过（单集页文字稿预览因此一直空白） | `lazyFn` 的模块 id 只写真实文件名的段（`05-transport-transcript-nav`），拿不准就 `grep registerLayer('05`；`check_mobile_ui` 至少留一条依赖该函数的断言 |
+| 阅读页「页内查找 / 复制当前句」读 `state.cues` 搜不到眼前那句：JSON 文字稿和实时 ASR 是两份句表，`state.cues` 只装正在跑的那一路（离线单集里就是一句 `static`） | 先读 `#transcript .cue`（`data-ci` / `.stamp` / `span[lang="en"]` 都在），拿不到才退回 `state.cues`；跳转用 `.stamp` 的秒数 seek，别用 `jumpCue(index)` 的相对位移 |
+| `myt-rd-type` 这类新键直接 `localStorage.setItem` 会被 `check_arch` 计进「直连」并让 `check_arch`/`unittest` 一起红 | 新键一律走 `15-store.js` 的 `readJSON` / `writeJSON` + `defineStore` 登记版本；`migrateKnownKeys` 里加形状收敛，老数据下次启动自动带版本 |
+| 手机阅读页的控制条是「把桌面 `footer.dock` 借过来改样式」拼的：−15″ / +30″ 米色文字按钮、右边挂桌面「⋯」、播放键带着桌面阴影，跟原型 `.rd-bar`（时间 / ↺ / ▶ / ↺ / 收起 + 顶部进度线）差一整代 | 手机端独占的控制条要有自己的节点（`.mt-rd-bar` + `mtRdBarSync`），动作转发既有 `#back`/`#play`/`#forward`；借桌面 DOM 改样式只能凑出「像」，结构对不上就会被用户一眼看出 |
+| 词级 JSON 把译文放在同段的 `zh` 字段（本机转写的 `<audio>.transcript.json` 就是这个形状 `segments[{start,end,text,zh}]`）时，`kernel.parseJson` 只从 `body`（`en\nzh`）里分语言 → `zhVtt` 恒为 null，`merge` 又把 `lang==='zh'` 退回 `en`：阅读页永远没有中文行，「仅中文」点了像没反应，控制台一句错都没有 | `parseJson` 现在 `zhText = split.zh \|\| s.zh`（`tests/test_player.py::test_parse_json_reads_zh_field` 兜住）；查「没有中文 / 只有英文」先数 `#transcript .zh`，再看接口返回的 segment 到底把译文放 body 还是 `zh` |
+| 手机端同一块内容左缘忽 20 忽 40：`.mp-sec` 已经 `padding: 0 20px`，里面的 `.mp-live`（`margin: 0 20px`）和 `.mp-chips`（`padding: 0 20px`）又各吃一遍，卡片比标题窄 40、chip 比行台标右 20，真机上整页看着「没对齐」但每条规则单看都没错 | 段落里的块不要再自带 20：卡片 `margin: 8px 0 0`；chip 行要全出血就 `margin: 0 -20px` 保留自己的 `padding: 0 20px`；门禁按「标题 / 卡片 / 首枚 chip / 行台标左缘相等」断言，别只看截图 |
+| 迷你药丸是 `position: fixed` 浮层，静置时正好压在 chip 行 / 列表行中间：看着像「切了一半」，但原型 `.minibar`（`design.css` 367）就是 `bottom:96px` 悬浮在滚动区上、内容从它身下走过（用户明确要求照原型穿透） | **别给 `.shell-main` 加 `margin-bottom` 把滚动区缩到药丸上方**（试过，与原型不符，已回退）；占位只靠滚动区自身的 `padding-bottom`（`--nav-h + --safe-b + 100px`），保证最后一条能滚到药丸上方看全；门禁断言 `main.margin-bottom === 0` 且 `main.bottom > pill.top`（穿透），不是 `gap >= 0` |
+| 切页「当前页先闪一下」：`mtRouteDirection` 在切页**之前**就写了 `html[data-mt-dir="push"]`，此刻旧页还是 `.page.active`，于是命中 `html[data-ui="mobile"][data-mt-dir="push"] .page.active { animation: mtInPush … }`（0,4,1 权重压过基础 `.page.anim-page-leave{animation:none}`）——旧页播的是**进场**关键帧：先淡到 0 再带 0.34→0.65 透明度滑回来，实测 opacity 时间线 `0/0/0/0.338/0.647` | 退场页必须有一条与进场规则**同权重且写在后面**的 `html[data-ui="mobile"][data-mt-dir] .page.anim-page-leave{animation:none;opacity:0;translate:-12% 0;transition:opacity 200ms linear,translate 200ms accel}`（别调顺序，注释已写）；`mtInPush/mtInPop` 里**不要放 opacity**；`check_mobile_ui --only=motion` 有两条：`leaveAnim==='none'` + 逐帧 `worstBlankRun===0` |
+| 进场关键帧带 `opacity:0 → 1` + `120ms both` 延迟时，切页那一刻旧页已 `display:none`（原型靠「旧页截图层」兜底，真机没有），于是问 120ms 整屏空白，用户描述成「点了要等一下才出来」 | 手机端路由动画只做位移不做透明度，`animation-delay` 保持 0；要「淡入」就让旧页淡出兜住画面（见上一条），别指望延迟期有东西可看 |
+| 播客库两列卡片封面一高一低（左卡名字一行、右卡两行时差 9px）：`.mp-pcell` 是 `<button>`，Chrome 把按钮内容放进匿名 flex 盒里**竖直居中**，同一行里名字行数少的卡被拉伸后封面被整体下推 | 网格单元显式 `display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch`；门禁现造「左短名 / 右两行长名」量 `dTop<=1 && dW<=1 && w===h`，这台 Chrome 的 `justifyContent` 计算值是 `flow-start`（别只匹配 `flex-start`） |
+| 页面卡片写成 `margin: 0 -20px` 全出血、而标题在 `padding: 0 20px` 里 → 卡片比标题宽 40（用户说「不和谐」）；同一张卡还叠了三个对不上的数：副标题「4 个节目」、缩略图只 `slice(0,3)` 渲染 3 张、集数求和也只加了那 3 个 | 段落内的卡片 `margin: 0 0 12px` 跟标题同缩进；统计口径要和渲染条数同源（这里直接渲染整组，超过 12 个才截断、行内横滑）；门禁按「`cardLeft === 标题 left > 0` 且 `cardRight ≈ 段落内容右缘`」断言（别拿全出血的 `.mp-rows` 比） |
+| 「本周收听」柱子的 `.on` 判定写成 `i === 0`（**是不是今天**）而不是「有没有听过」：真机上「今天 0 秒」是一根红柱、真正听了的那天是一根灰柱，观感完全反转（`paintMeMonth` 的「本月收听」同款） | 语义按数据给：`d.sec ? class="on"` / `data-zero="1"`；空天用**背景图**画 6×4 圆点（`background-size:6px 4px`），**不要给 `i` 设 `width:6px`**（flex 会把相邻柱撑到 233 宽）；今天另给 `span.today` 加粗；门禁断言 `(h>5)===on` + `zero` 的 `bgSize==='6px 4px'`（盒子仍是整格宽，别量 width） |
+| 发现页「排行榜」标题右侧那颗胶囊写成 `data-route="search"`（照原型 `data-act="toast"` 抄的通用「切换地区」提示），用户点下去落在「搜索我的播客」页——用户原话「排行榜点击是其他页面」 | 它必须是榜单本身：`mtChartSectionHTML` 出 `[data-mtchart="open"]`，点开 `#mtChartSheet` 浮层（22 地区 + 总榜/10 分类 + 前 50，行内可订阅），数据走 06 层 `app.chart`；有榜单时标题写「地区 · 总榜/分类榜」，浏览器模式 `chartSupported()=false` 才回落「本站 · 按集数」；门禁断言入口无 `data-route`/`href` 且点开 `hash` 仍是 `#/discover` |
+| 手机端浮层挂错层会被整块压没：`#page-discover > *:not(#mtDiscoverBody){display:none!important}`，把 `#mtChartSheet` 追加到 `#page-discover` 后实测 `h=0/w=0`、`display:none`，点开像「没反应」 | 路由级浮层一律 `document.body.appendChild`；查「浮层不出现」先量 panel 的 `getBoundingClientRect()` 与 computed `display`，别只看 `sheet.open` |
+| 手机端「书签」入口被 `07-routes-pages` 静默重定向到「收藏」：`page === 'bookmarks'` 时只要 `subtitlePluginOn()` 为假就 `navigate('favorites')`，用户点书签看到的是收藏列表、没有任何提示（和发现页排行榜点出搜索页同一类「点它却落到别处」） | 手机端不要静默改道：书签页照常进，空态写「书签来自文字稿…」并给 `data-mt-pane="modules"` 直达「设置 · 模块开关」（`mtGotoSettingsPane` 按 `.settings-pane.active` 重试 8 次，不写死延时）；桌面保持原行为 |
+| 手机搜索分段把 `library` 写成了「生词」（桌面同一个 tab 叫「文字稿库」），而且文字稿模块关着时两个 chip 仍在：点了桌面会静默退回「全部」，看着像没反应 | chip 文案对齐桌面（文字稿库）；`mtSubtitlesOn()` 为假时只出「全部/节目/单集」三个 chip，paint 时当前 tab 不在 chip 里就回落 all |
+| 交互门禁「组间」会互相污染：新加的 me 组最后停在 `#/search`（`body.mt-search-mode` + 搜索页整屏），紧跟的 skin 组去点播放器「收起 / …」全被 `#app` 挡住，7 条假红 | 每组收尾 `location.hash='#/home'` + 关掉 `dialog[open]`；看到「elementFromPoint 命中 #app」先怀疑上一组没复位，别去改播放器 |
+| 手机端 `.online-detail*` 一条样式都没有（基础层只有桌面 hero）：外站榜单卡点开「节目详情」后封面约 700px 撑满、标题贴左缘被切、正文无左右内边距 | `player-mobile.css` 补 `html[data-ui="mobile"] .online-detail { padding: 2px 20px 6px }`，hero 改横向：封面 `flex:0 0 96px` 96×96、标题在右、简介 `max-height:30vh` 可滚；封面上的首字母 `span` 在桌面是 `z-index:0` 压在 `img` 之上，手机端给 `img` 补 `z-index:1` |
+| 队列行左滑「移除」点掉后行还在：红块用 desktop 的 `data-remove-queue`，那条路只 `app.queue.splice` + `saveQueue` + `renderQueue()`（桌面 `#queueList`），手机 `#mtQueueBody` 纹丝不动——数据少了、列表还是原样，看着像「没删掉」 | `mtQueueSwipeBind` 里自己接 capture click：`#mtQueueBody .mt-swipe-act` 命中就 `preventDefault + stopPropagation`，splice → `saveQueue` → `renderQueue` → `paintQueueMobile()`；只靠 desktop 那条路必然 rows 不变 |
+| 给队列行套 `.mp-swipe`（左滑要用 `overflow:hidden` 夹住红块）会顺手拆掉拖动重排：`mtBindQueueDrag` 原用 `row.parentElement` 当容器，套壳后每层只有一个行、永远排不动；若改回 `#mtQueueBody` + `querySelectorAll('.mp-swipe')`，单集章节页那种没有壳的 `.mp-qrow` 会 `insertBefore` 抛 `NotFoundError`（门禁「运行期没有未捕获异常」红） | 拖动容器取 `row.parentElement`（必须是 `.mp-swipe`），移动的节点也是这层壳，`cells()` 用 `host.children` 过滤 `.mp-swipe`；没有壳的 `.mp-qrow` 直接不参与，别用跨页 `querySelectorAll` |
+| 队列左滑门禁放在 qdrag 组末尾，测完停在 `#/queue`，紧跟的 skin 组 `hashForce(playerHash)` 打不开播放器、7 条假红 | 借播放器队列测的左滑，收尾要 `hashForce(playerHash)` 回到原处（和后组的前提一致），别留在队列页 |
+| 队列左滑在浏览器门禁里绿、真机上「怎么滑都不动」：WebView 把横向手势判成列表滚动，先发 `pointercancel` 把指针收走，`pointerup` 压根不来（adb 真手势 trace = down → move → cancel → touchend） | `.mp-swipe .mp-qrow` 必须 `touch-action: pan-y`（横向自己收、竖向留给滚动）；拖动排序手柄本来就 `touch-action:none`。判断「手势没反应」先打 trace 看有没有 `pointerup`，别先怀疑阈值 |
 
 ## 改动完成后
 
@@ -233,6 +267,7 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 4. **动了 `21-mobile-shell.js` / `22-mobile-motion.js` / `player-mobile.css` 的，必须跑
    `node scripts/check_mobile_ui.mjs`（动效改动加 `--only=motion`）
    与 `python tests/test_mobile_shell_guards.py`**——出图好看不代表按钮能点；
+   只动主题令牌 / 生成封面 / 电台的，至少单跑 `--only=skin` 或 `--only=radio`；
 5. 如果动了 workflow，`yaml.safe_load` 通过；
 6. 涉及 Data 格式（JSON / sidecar / state / progress）的改动，必须同时更新 `docs/handover.md`；
 7. 新增平台能力或改动存储结构，同步更新 `docs/handover.md`；

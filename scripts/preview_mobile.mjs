@@ -211,6 +211,23 @@ try {
   };
 
   await send('Page.enable');
+  // --demo 的种子必须在 app 脚本跑起来之前落到 localStorage：
+  // 先写再 reload 会被卸载时的 saveSubs()/saveQueue() 空数组盖掉（实测 subs 变 []）。
+  if (DEMO) {
+    const demo = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'demo-state.json'), 'utf8'));
+    const seed = {
+      'myt-progress': demo.progress,
+      'myt-subs': demo.subs || [],
+      'myt-queue': demo.queue || [],
+      'myt-inbox': demo.inbox || [],
+    };
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => { if (window.__mtDemoSeeded) return; window.__mtDemoSeeded = 1;
+        const seed = ${JSON.stringify(seed)};
+        for (const k of Object.keys(seed)) { try { localStorage.setItem(k, JSON.stringify(seed[k])); } catch {} }
+      })();`,
+    });
+  }
   // Edge 的 --window-size 有最小内容宽度（实测 375 会开出 481 的视口），
   // 不覆盖设备指标的话，「320/375 窄屏」其实是在 480 上看的。
   await send('Emulation.setDeviceMetricsOverride', {
@@ -247,13 +264,9 @@ try {
   }
 
   if (DEMO) {
-    const demo = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'demo-state.json'), 'utf8'));
-    await evaluate(`(() => {
-      try { localStorage.setItem('myt-progress', ${JSON.stringify(JSON.stringify(demo.progress))}); } catch {}
-      return true;
-    })()`);
+    // 种子已在文档脚本之前注入，这里只需重载一次让 app 读到它（见上）。
     await send('Page.reload', { ignoreCache: true });
-    await sleep(Math.max(WAIT, 1200));
+    await sleep(Math.max(WAIT, 1600));
   }
 
   if (EVAL) {

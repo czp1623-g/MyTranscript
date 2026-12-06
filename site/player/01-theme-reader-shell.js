@@ -84,7 +84,9 @@ $('exportSubBtn').onclick = () => {
 $('shareCueBtn').onclick = shareCurrentCue;
 
 
-const READER_DEFAULTS = { width: 780, scale: 100, lh: 1.78, gap: 4, ls: 0.06, pending: 42, segment: true, lang: 'en' };
+/* 默认双语：原型 reader 每句都是「英文 + 中文」，而这条偏好桌面在底栏「双语」键上、
+   手机在阅读页 Aa → 译文 里都能改；只读英文的旧默认会让双语节目一进来就像没译文。 */
+const READER_DEFAULTS = { width: 780, scale: 100, lh: 1.78, gap: 4, ls: 0.06, pending: 42, segment: true, lang: 'both' };
 const readerFields = [
   ['width', 'rdWidth', 'outWidth', v => v + ' px'],
   ['scale', 'rdScale', 'outScale', v => v + '%'],

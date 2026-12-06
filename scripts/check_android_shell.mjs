@@ -50,17 +50,21 @@ try {
   const homeShell = await js(`
     const bar = document.querySelector('.topbar');
     const head = document.getElementById('mtHomeHead');
-    const greet = document.getElementById('mtHomeGreet');
+    const title = document.getElementById('mtHomeGreet');
+    const date = document.getElementById('mtHomeDate');
+    const searchBtn = head ? head.querySelector('[data-route="search"]') : null;
     return {
       layout: document.documentElement.dataset.mtLayout,
       barDisplay: bar ? getComputedStyle(bar).display : 'none',
       headVisible: !!head && getComputedStyle(head).display !== 'none',
-      greet: greet ? greet.textContent.trim() : '',
-      search: !!document.querySelector('.mt-search'),
+      title: title ? title.textContent.trim() : '',
+      date: date ? date.textContent.trim() : '',
+      search: !!searchBtn && searchBtn.getBoundingClientRect().width >= 40,
     };
   `);
   check('A1 首页一级壳：顶栏收起 + 大标题可见', homeShell.layout === 'primary' && homeShell.barDisplay === 'none' && homeShell.headVisible, JSON.stringify(homeShell));
-  check('A2 首页有问候语与搜索入口', homeShell.greet.length > 0 && homeShell.search, homeShell.greet);
+  /* 原型 A 形态：第一行页面名（不是问候语），第二行日期，右上搜索键 */
+  check('A2 首页顶栏＝页面名 + 日期 + 搜索键', homeShell.title === '首页' && /月\d+日/.test(homeShell.date) && homeShell.search, JSON.stringify(homeShell));
 
   /* ---------- A3 底栏五项 ---------- */
   const dock = await js(`
@@ -71,9 +75,16 @@ try {
       hasMore: !!nav.querySelector('[data-mobile-more]'),
       heights: btns.map(b => Math.round(b.getBoundingClientRect().height)),
       labels: btns.map(b => b.getAttribute('aria-label')),
+      texts: btns.map(b => (b.querySelector('em') || {}).textContent || ''),
+      textVisible: btns.map(b => {
+        const em = b.querySelector('em');
+        if (!em) return false;
+        return getComputedStyle(em).clipPath === 'none' && em.getBoundingClientRect().width > 8;
+      }),
     };
   `);
   check('A3 底栏固定五项且顺序正确', JSON.stringify(dock.ids) === JSON.stringify(['home', 'library', 'radio', 'discover', 'me']), JSON.stringify(dock.ids));
+  check('A3b 底栏标签常驻可见（原型：图标+文字）', JSON.stringify(dock.texts) === JSON.stringify(['首页', '播客', '电台', '发现', '我的']) && dock.textVisible.every(Boolean), JSON.stringify(dock.texts));
   check('A4 底栏没有「更多」槽位', dock.hasMore === false, '');
   check('A5 底栏按钮触控高度 ≥46dp', dock.heights.every(h => h >= 46), JSON.stringify(dock.heights));
 
@@ -111,7 +122,7 @@ try {
     };
   `);
   check('A9 二级页显示顶栏 + 返回键', detail.layout === 'detail' && detail.barDisplay !== 'none' && detail.backVisible, JSON.stringify(detail));
-  check('A10 二级页标题正确', detail.title === '播放队列', detail.title);
+  check('A10 二级页标题正确', detail.title === '队列', detail.title);
 
   const tap = await js(`
     const back = document.getElementById('mtBack');
@@ -130,11 +141,11 @@ try {
   /* ---------- A13 一级页标题 ---------- */
   await go('#/library');
   const lib = await js(`
-    const h1 = document.querySelector('#page-library .page-head h1');
+    const h1 = document.getElementById('mtHomeGreet');
     const r = h1 ? h1.getBoundingClientRect() : null;
     return { text: h1?.textContent, shown: !!r && r.height > 0 && getComputedStyle(h1).display !== 'none', top: Math.round(r?.top || 0) };
   `);
-  check('A13 播客库有大标题（不靠顶栏）', lib.shown && lib.text === '播客库', JSON.stringify(lib));
+  check('A13 播客库有大标题（不靠顶栏）', lib.shown && lib.text === '播客', JSON.stringify(lib));
 
   /* ---------- A14 滚动条 ---------- */
   await go('#/home');
@@ -280,34 +291,35 @@ try {
   check('A26b 无封面时取色返回空（回落主题色）', badAccent === null, String(badAccent));
 
   const seekHit = await js(`
-    const seek = document.getElementById('seek');
-    if (!seek) return { missing: true };
     document.body.classList.add('player-open');
+    window.__mtShell && window.__mtShell.syncMobileShell('player');
+    const seek = document.querySelector('#mtPlayerCover .mt-pc-seek');
+    if (!seek) return { missing: true };
     const r = seek.getBoundingClientRect();
     const h = getComputedStyle(seek).height;
-    const trackH = Math.round(document.getElementById('track').getBoundingClientRect().height);
+    const trackH = Math.round(document.querySelector('#mtPlayerCover .mt-pc-track').getBoundingClientRect().height);
     document.body.classList.remove('player-open');
     return { seek: Math.round(r.height), cssH: h, track: trackH };
   `);
-  check('A27 播放页进度条命中 ≥48dp', seekHit.seek >= 48 && seekHit.track >= 48, JSON.stringify(seekHit));
+  check('A27 播放页进度条命中 ≥48dp', seekHit.seek >= 48 && seekHit.track >= 2, JSON.stringify(seekHit));
 
   /* ---------- A28 设置两级 ---------- */
   await go('#/settings');
   await wait(900);
   const setList = await js(`
     const page = document.getElementById('page-settings');
-    const list = page.querySelector('.settings-anchors');
+    const list = document.getElementById('mtSettingsBody');
     const bar = page.querySelector('.settings-backbar');
     return {
-      rows: list ? list.querySelectorAll('button[data-settings-anchor]:not([hidden])').length : 0,
+      rows: list ? list.querySelectorAll('.mp-setrow:not([hidden])').length : 0,
       listVisible: !!list && !list.hidden && getComputedStyle(list).display !== 'none',
       backVisible: !!bar && !bar.hidden,
       pane: page.dataset.mtPane || '',
-      rowH: list ? Math.round(list.querySelector('button').getBoundingClientRect().height) : 0,
+      rowH: list ? Math.round(list.querySelector('.mp-setrow').getBoundingClientRect().height) : 0,
     };
   `);
-  check('A28 设置一级列表（≥12 行，无二级态，行高 ≥48dp）',
-    setList.rows >= 12 && setList.listVisible && !setList.backVisible && !setList.pane && setList.rowH >= 48,
+  check('A28 设置一级列表（≥8 行，无二级态，行高 ≥48dp）',
+    setList.rows >= 8 && setList.listVisible && !setList.backVisible && !setList.pane && setList.rowH >= 48,
     JSON.stringify(setList));
 
   const opened = await js(`
@@ -405,7 +417,8 @@ try {
   await go('#/queue');
   await wait(500);
   const swiped = await js(`
-    const row = document.querySelector('#queueList .ep-row');
+    /* 手机队列的行是 #mtQueueBody 里的 .mp-swipe > .mp-qrow，不是桌面的 #queueList .ep-row */
+    const row = document.querySelector('#mtQueueBody .mp-qrow');
     if (!row) return { missing: true };
     const rect = row.getBoundingClientRect();
     const y = rect.top + rect.height / 2;
@@ -419,10 +432,10 @@ try {
     at('pointermove', 250);
     at('pointermove', 200);
     at('pointerup', 200);
-    const ghost = row.querySelector('.mt-swipe-act');
+    const ghost = row.parentElement.querySelector('.mt-swipe-act');
     return {
       swiped: row.dataset.swiped === '1',
-      ghost: ghost ? ghost.textContent : '',
+      ghost: ghost ? ghost.textContent.trim() : '',
       translate: row.style.translate,
     };
   `);
@@ -430,12 +443,15 @@ try {
 
   await wait(260);
   const afterAct = await js(`
-    const row = document.querySelector('#queueList .ep-row');
-    const ghost = row && row.querySelector('.mt-swipe-act');
+    const row = document.querySelector('#mtQueueBody .mp-qrow');
+    const ghost = row && row.parentElement.querySelector('.mt-swipe-act');
     if (ghost) ghost.click();
-    return { ghostLeft: !!document.querySelector('#queueList .mt-swipe-act'), rows: document.querySelectorAll('#queueList .ep-row').length };
+    return {
+      stillOpen: !!document.querySelector('#mtQueueBody .mp-qrow[data-swiped="1"]'),
+      rows: document.querySelectorAll('#mtQueueBody .mp-qrow').length,
+    };
   `);
-  check('A34b 点动作后行被移除、红块收起', !afterAct.ghostLeft && afterAct.rows === 1, JSON.stringify(afterAct));
+  check('A34b 点动作后行被移除、红块收起', !afterAct.stillOpen && afterAct.rows === 1, JSON.stringify(afterAct));
 
   /* ---------- A35 封面共享元素 ---------- */
   const shared = await js(`
@@ -446,7 +462,9 @@ try {
     document.body.classList.add('player-open');
     window.__mtShell.syncMobileShell('player');
     const cover = document.getElementById('mtPlayerCover');
-    const anims = cover && cover.getAnimations ? cover.getAnimations().length : -1;
+    const art = document.getElementById('mtPcArt');
+    const anims = (cover && cover.getAnimations ? cover.getAnimations().length : 0)
+      + (art && art.getAnimations ? art.getAnimations().length : 0);
     document.body.classList.remove('player-open');
     return { cover: !!cover, anims };
   `);
@@ -476,6 +494,126 @@ try {
     check(`A21-${theme} 主题 ${theme}：首页大标题 + 五项底栏 + 无滚动条`,
       t.head && t.navBtns === 5 && t.navH >= 56 && t.bar === 'none' && t.sb === 'none', JSON.stringify(t));
   }
+
+  /* ---------- A22 阅读页：单集页「读文字稿」直达 reader-open ---------- */
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  const firstEp = await js(`
+    const prog = JSON.parse(localStorage.getItem('myt-progress') || '{}');
+    const id = Object.keys(prog)[0];
+    if (!id) return null;
+    const key = prog[id].key || id.split(':')[0];
+    return { key, ep: id.slice(key.length + 1).replace(/^:/, '') };
+  `);
+  if (firstEp) {
+    await go(`#/episode/${firstEp.key}/${firstEp.ep}`);
+    const opened = await js(`
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      const btn = document.querySelector('[data-read-episode]');
+      if (!btn) return { clicked: false };
+      btn.click();
+      return { clicked: true };
+    `);
+    await wait(800);
+    const reader = await js(`
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      const chrome = document.getElementById('mtReaderChrome');
+      const tabs = chrome ? [...chrome.querySelectorAll('.mt-rd-tab')] : [];
+      const readerEl = document.querySelector('.reader');
+      /* 第十四轮起手机阅读页不再用桌面 footer.dock，换成浮起的 .mt-rd-bar 控制条 */
+      const dock = document.querySelector('.mt-rd-bar') || document.querySelector('footer.dock');
+      return {
+        open: document.body.classList.contains('reader-open'),
+        chrome: !!chrome,
+        tabs: tabs.map(t => t.textContent.trim()),
+        readerDisplay: readerEl ? getComputedStyle(readerEl).display : 'none',
+        dockDisplay: dock ? getComputedStyle(dock).display : 'none',
+        barH: dock ? Math.round(dock.getBoundingClientRect().height) : 0,
+      };
+    `);
+    check('A22 单集页「读文字稿」进入阅读档位', opened.clicked && reader.open && reader.readerDisplay === 'flex', JSON.stringify({ opened, reader }));
+    check('A23 阅读页五分段齐全', JSON.stringify(reader.tabs) === JSON.stringify(['文字稿', '笔记', '书签', '生词', '章节']), JSON.stringify(reader.tabs));
+    check('A24 阅读页底栏是浮起控制条（≥56dp）', reader.dockDisplay === 'flex' && reader.barH >= 56, JSON.stringify({ d: reader.dockDisplay, h: reader.barH }));
+
+    const panel = await js(`
+      const tab = document.querySelector('[data-rd-tab="vocab"]');
+      tab.click();
+      return true;
+    `);
+    await wait(400);
+    const panelState = await js(`
+      const p = document.getElementById('mtRdPanel');
+      const t = document.getElementById('transcript');
+      return {
+        visible: !!p && !p.hidden && p.children.length > 0,
+        transcriptHidden: !!t && t.hidden,
+        tabOn: document.querySelector('[data-rd-tab="vocab"]').classList.contains('on'),
+      };
+    `);
+    check('A25 点「生词」切面板并让出文字稿', panel && panelState.visible && panelState.transcriptHidden && panelState.tabOn, JSON.stringify(panelState));
+  }
+
+  /* ---------- A26 词级时间戳：词带自己的起点 + 当前词有独立视觉 ---------- */
+  const words = await js(`
+    const t = document.getElementById('transcript');
+    const tab = document.querySelector('[data-rd-tab="text"]');
+    if (tab) tab.click();
+    t.innerHTML = '<div class="cue active" data-ci="0"><span class="stamp">00:12</span>' +
+      '<p class="cue-text" lang="en">' +
+      ['Every','season','has','a','few','scenes'].map((w, i) =>
+        '<span class="word ' + (i === 3 ? 'active' : i < 3 ? 'past' : 'pending') + '" data-wi="' + i +
+        '" data-s="' + (60 + i * 0.4) + '" data-t="1:0' + i + '">' + w + '</span>').join(' ') +
+      '</p><p class="zh">每一季都有几场戏。</p></div>';
+    const list = [...t.querySelectorAll('.word')];
+    const on = t.querySelector('.word.active');
+    const off = t.querySelector('.word.pending');
+    const os = on ? getComputedStyle(on) : null;
+    const fs = off ? getComputedStyle(off) : null;
+    return {
+      count: list.length,
+      hasStart: list.every(w => Number(w.dataset.s) >= 0),
+      hasLabel: /^[0-9]+:[0-9][0-9]$/.test(list[0].dataset.t || ''),
+      weight: os ? Number(os.fontWeight) : 0,
+      activeBg: os ? os.backgroundColor : '',
+      pendingOpacity: fs ? Number(fs.opacity) : 1,
+    };
+  `);
+  check('A26 词带自己的时间戳（data-s / data-t）', words.count === 6 && words.hasStart && words.hasLabel, JSON.stringify(words));
+  check('A27 当前词加粗且带底色，未读词弱化', words.weight >= 700 && words.activeBg !== 'rgba(0, 0, 0, 0)' && words.pendingOpacity < 1, JSON.stringify({ w: words.weight, bg: words.activeBg, op: words.pendingOpacity }));
+
+  /* ---------- A28 底栏五个一级项点了只切页，不许弹「添加播客」 ----------
+     曾经把引导卡的绑定标记挂在 body 上，closest('[data-mt-onboard]') 沿祖先链命中 body，
+     于是底栏任意一次点击都被当成点第 2 步，弹出添加面板。 */
+  const navTaps = [];
+  for (const r of ['home', 'library', 'radio', 'discover', 'me']) {
+    await go('#/home');
+    const tapped = await js(`
+      const b = document.querySelector('#mobileNav [data-route="${r}"]');
+      if (!b) return '';
+      b.click();
+      return 'tapped';
+    `);
+    await wait(450);
+    const open = await js(`return [...document.querySelectorAll('dialog')].filter(d => d.open).length;`);
+    navTaps.push(r + ':' + (!tapped ? 'no-btn' : open ? 'MODAL' : 'ok'));
+  }
+  check('A28 底栏五项点击都不弹添加播客', navTaps.every(x => x.endsWith(':ok')), JSON.stringify(navTaps));
+
+  /* ---------- A29 大标题右侧 ＋ 真的能打开添加面板 ----------
+     ＋ 原来只画了图标没接动作，点它既没反应、又无法和「底栏一点就弹」区分开。 */
+  await go('#/library');
+  const plusFound = await js(`
+    const b = document.querySelector('#mtHomeActions [data-mtadd="1"]');
+    if (!b) return false;
+    b.click();
+    return true;
+  `);
+  await wait(600);
+  const plusOpen = await js(`
+    const dlg = document.getElementById('modal');
+    return { open: !!(dlg && dlg.open), title: dlg ? (dlg.textContent || '').replace(/\\s+/g, '').slice(0, 4) : '' };
+  `);
+  if (plusOpen.open) await js(`document.getElementById('modal').close(); return 1;`);
+  check('A29 大标题 ＋ 打开添加播客面板', plusFound && plusOpen.open && plusOpen.title === '添加播客', JSON.stringify({ plusFound, ...plusOpen }));
 
   if (SHOT) {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

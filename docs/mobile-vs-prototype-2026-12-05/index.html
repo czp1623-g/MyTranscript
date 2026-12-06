@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<title>手机端 vs 原型 · 逐页对照</title>
+<style>
+  body { margin: 0; padding: 32px 28px 64px; background: #FBFAF7; color: #17171A;
+         font: 15px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.01em; }
+  p.lead { color: #5E5C58; margin: 0 0 22px; max-width: 860px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 22px; }
+  .card { display: block; background: #fff; border: 1px solid #ECE9E2; border-radius: 16px;
+          overflow: hidden; text-decoration: none; color: inherit; transition: .15s; }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 10px 28px rgba(23,23,26,.08); }
+  .card img { display: block; width: 100%; height: auto; }
+  .cap { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px;
+         font-size: 13px; color: #6E6B65; border-top: 1px solid #F2EFE8; }
+  .cap b { color: #17171A; font-size: 14px; }
+  p.note { margin-top: 26px; color: #918E88; font-size: 13px; }
+  h2 { font-size: 19px; margin: 34px 0 12px; }
+  table { border-collapse: collapse; width: 100%; max-width: 1080px; background: #fff;
+           border: 1px solid #ECE9E2; border-radius: 14px; overflow: hidden; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid #F2EFE8; vertical-align: top; }
+  th { font-size: 12px; color: #918E88; font-weight: 600; background: #FCFBF8; }
+  tr:last-child td { border-bottom: 0; }
+  td.pg { white-space: nowrap; font-weight: 600; }
+  td.kd { white-space: nowrap; }
+  .k-已修 { color: #1F7A46; }
+  .k-缺失, .k-结构 { color: #B43A24; }
+  .k-性能 { color: #A05A00; }
+  .k-文案, .k-数据 { color: #6E6B65; }
+</style>
+<h1>手机端 vs 原型 · 逐页对照</h1>
+<p class="lead">左边是设计原型（390×844 @2x），右边是 MuMu 真机 WebView 当前构建（360×640 CSS，dpr3，1080×1920）。
+每张图点开是原图；文件名与截图目录一一对应，方便逐项标注差异。</p>
+<div class="grid">
+    <a class="card" href="home-cmp.png" target="_blank">
+      <img src="home-cmp.png" alt="首页 对照" loading="lazy">
+      <div class="cap"><b>首页</b><span>home-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="library-cmp.png" target="_blank">
+      <img src="library-cmp.png" alt="播客库 对照" loading="lazy">
+      <div class="cap"><b>播客库</b><span>library-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="discover-cmp.png" target="_blank">
+      <img src="discover-cmp.png" alt="发现 对照" loading="lazy">
+      <div class="cap"><b>发现</b><span>discover-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="radio-cmp.png" target="_blank">
+      <img src="radio-cmp.png" alt="电台 对照" loading="lazy">
+      <div class="cap"><b>电台</b><span>radio-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="me-cmp.png" target="_blank">
+      <img src="me-cmp.png" alt="我的 对照" loading="lazy">
+      <div class="cap"><b>我的</b><span>me-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="settings-cmp.png" target="_blank">
+      <img src="settings-cmp.png" alt="设置 对照" loading="lazy">
+      <div class="cap"><b>设置</b><span>settings-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="stats-cmp.png" target="_blank">
+      <img src="stats-cmp.png" alt="统计与回顾 对照" loading="lazy">
+      <div class="cap"><b>统计与回顾</b><span>stats-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="search-cmp.png" target="_blank">
+      <img src="search-cmp.png" alt="搜索 对照" loading="lazy">
+      <div class="cap"><b>搜索</b><span>search-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="queue-cmp.png" target="_blank">
+      <img src="queue-cmp.png" alt="队列 对照" loading="lazy">
+      <div class="cap"><b>队列</b><span>queue-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="history-cmp.png" target="_blank">
+      <img src="history-cmp.png" alt="收听历史 对照" loading="lazy">
+      <div class="cap"><b>收听历史</b><span>history-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="notes-cmp.png" target="_blank">
+      <img src="notes-cmp.png" alt="笔记 对照" loading="lazy">
+      <div class="cap"><b>笔记</b><span>notes-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="favorites-cmp.png" target="_blank">
+      <img src="favorites-cmp.png" alt="收藏 对照" loading="lazy">
+      <div class="cap"><b>收藏</b><span>favorites-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="bookmarks-cmp.png" target="_blank">
+      <img src="bookmarks-cmp.png" alt="书签 对照" loading="lazy">
+      <div class="cap"><b>书签</b><span>bookmarks-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="downloads-cmp.png" target="_blank">
+      <img src="downloads-cmp.png" alt="下载管理 对照" loading="lazy">
+      <div class="cap"><b>下载管理</b><span>downloads-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="local-cmp.png" target="_blank">
+      <img src="local-cmp.png" alt="本地文件 对照" loading="lazy">
+      <div class="cap"><b>本地文件</b><span>local-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="podcast-cmp.png" target="_blank">
+      <img src="podcast-cmp.png" alt="节目页 对照" loading="lazy">
+      <div class="cap"><b>节目页</b><span>podcast-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="episode-cmp.png" target="_blank">
+      <img src="episode-cmp.png" alt="单集页 对照" loading="lazy">
+      <div class="cap"><b>单集页</b><span>episode-cmp.png · 1108×1104</span></div>
+    </a>
+    <a class="card" href="inbox-cmp.png" target="_blank">
+      <img src="inbox-cmp.png" alt="收件箱 对照" loading="lazy">
+      <div class="cap"><b>收件箱</b><span>inbox-cmp.png · 1108×1104</span></div>
+    </a>
+</div>
+<h2>逐条结论</h2>
+<table>
+  <tr><th>页面</th><th>类型</th><th>差异</th></tr>
+    <tr><td class="pg">全局</td><td class="kd k-已修">已修</td><td>浅色主题下顶栏、底栏是纯白 rgb(255,255,255)，页面是米底 #FBFAF7，对照图里上下两条白带。已改为 var(--bg)。</td></tr>
+    <tr><td class="pg">全局</td><td class="kd k-已修">已修</td><td>屏幕尺寸差异：真机 360×640，原型 390×844，同屏内容天然更少；这一条不是 bug。</td></tr>
+    <tr><td class="pg">收藏</td><td class="kd k-已修">已修</td><td>列表封面被 flex 压成 17×64 的竖条。已加 flex:0 0 64px。</td></tr>
+    <tr><td class="pg">首页</td><td class="kd k-缺失">缺失</td><td>原型「今日新单集」右侧有「收件箱 7 ›」，实现里没有这个入口（DOM 内无相关节点）。</td></tr>
+    <tr><td class="pg">收听历史</td><td class="kd k-结构">结构</td><td>缺 全部/今天/本周 筛选条；列表没有日期分组，行是大卡片（缩略图 100px），原型是 52px 小行 + 日期小标题。</td></tr>
+    <tr><td class="pg">收藏</td><td class="kd k-结构">结构</td><td>缺 全部/节目/单集 筛选条与日期分组。</td></tr>
+    <tr><td class="pg">本地文件</td><td class="kd k-缺失">缺失</td><td>只有「选择音频」，没有原型的「导入文件夹」；顶栏也没有「导入」。</td></tr>
+    <tr><td class="pg">节目页</td><td class="kd k-性能">性能</td><td>The Daily 3038 集全部一次性渲染（63,916 个节点，正文 19 万字符），首屏明显卡；应分批/虚拟列表。</td></tr>
+    <tr><td class="pg">设置</td><td class="kd k-文案">文案</td><td>行尾取值与原型不同：外观「原型」vs「跟随系统」、订阅「7 个节目」vs「14 个节目」、存储「2 集已听」vs「已用 1.2 GB」。</td></tr>
+    <tr><td class="pg">空态</td><td class="kd k-结构">结构</td><td>收件箱/书签/下载/笔记：原型没有空态稿；笔记空态直接摊开「快速记录」表单，下载空态同时有搜索框+刷新+空卡三层。</td></tr>
+    <tr><td class="pg">数据</td><td class="kd k-数据">数据</td><td>订阅 7（原型 14）、收件箱 0（原型 7）、我的电台 0（原型 6）、未读角标不出现——本地抓取/转写未跑全，属数据断层。</td></tr>
+</table>
+  <p class="note">原型里有、实现里没有独立路由的页面（打开会回落到首页）：<li>vocab</li><li>modes</li>。这两页没有做对照图。</p>
+</html>

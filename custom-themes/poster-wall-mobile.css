@@ -1,0 +1,964 @@
+/* ==========================================================================
+   封面墙 · 手机（poster-wall-mobile）
+   --------------------------------------------------------------------------
+   一张只给手机形态用的自定义主题卡：近黑底 + 双色光晕 + 胶片噪点，
+   封面出血的无缝瓦片墙，角标编号，底部渐变压字。
+
+   为什么全部挂 [data-ui="mobile"]：卡在桌面端也会被注入（用户卡没有 mobileOnly
+   开关，导入时写不进去），不带守卫就会把桌面版式打散。带守卫后桌面一行都不变。
+
+   为什么令牌要全量接管：只改 --bg/--ink 三个变量是不够的——手机端底座有
+   --surface-1/2/3、--on-surface-variant、--variant、--line 一整套语义色，
+   漏一个就会出现「深底上浅色胶囊里的字消失」（探针实测）。这里整张表重写。
+
+   手机与桌面的取舍（不是把桌面墙缩小）：
+   - 桌面是 12 列 dense 网格 + 无限延展 + 3D 平面；手机上这些都去掉，
+     改 2 列 + 周期性大块：拇指滚动时每一屏都有节奏变化。
+   - 桌面把报头/引导/继续收听/最近更新/统计全藏了只留墙；手机保留「继续收听」
+     和引导卡——手机上没有它们，新用户面对空墙不知道该点哪。
+   - 触控目标一律 44dp（--tap），底栏与迷你播放器都按拇指可达区摆。
+
+   怎么装（卡文件见同目录 poster-wall-mobile.theme.json）：
+   1. 设置 → 外观与主题 → 自定义主题 → 「导入主题」，选那个 .theme.json
+      （或把本文件内容贴进「手机 CSS」输入框，桌面 CSS 留空）。
+   2. 导入器会自动 setTheme 切过去；切不回来就在主题列表里点别的卡。
+   3. 这张卡在桌面端一行都不生效（css 为空 + 守卫），桌面仍是原封面墙。
+   ========================================================================== */
+
+/* ---------- 1) 令牌：近黑底 + 珊瑚/紫双色 ----------
+   对比度是实测出来的，不是拍的（.tmp-wall/audit.mjs 逐叶子节点算 WCAG）：
+   - 珊瑚 #fd5c47 配白字只有 3.09，达不到正文 4.5；压暗珊瑚到 #d13a28 白字够 4.83，
+     但珊瑚自己在暗底上就掉到 4.17（当描边/强调文字时不够）。
+     两全不了，所以反过来：珊瑚保持亮做填充色，填充上的字用近黑（实测 6.31）。
+     所有「珊瑚底 + 白字」的地方一律改成 --on-accent。
+   - --variant 原来按 44% 白取值，正文只有 4.07；提到 58% 后 6.30。 */
+html[data-theme][data-ui="mobile"] {
+  color-scheme: dark;
+
+  --bg: #070708;
+  --surface-1: #101014;
+  --surface-2: #191a20;
+  --surface-3: #24262e;
+  --on-surface: #f7f4ee;
+  --on-surface-variant: rgba(247, 244, 238, 0.66);
+  --variant: rgba(247, 244, 238, 0.58);
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.18);
+
+  --primary: #fd5c47;
+  --on-primary: #140a08;
+  --accent: #fd5c47;
+  --accent-ink: #ff8a78;
+  --accent-container: rgba(253, 92, 71, 0.18);
+  --on-accent: #140a08;
+  --accent2: #6a48ff;
+  --danger: #ff8a78;
+  --danger-container: rgba(253, 92, 71, 0.16);
+
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 -8px 34px rgba(0, 0, 0, 0.6);
+
+  --wall-gap: 2px;
+  --wall-radius: 0px;
+  --wall-glass: rgba(14, 14, 17, 0.72);
+  --wall-glass-line: rgba(255, 255, 255, 0.10);
+
+  /* 桌面令牌别名：radio.css 与内置插件吃这些，不给值会整条失效 */
+  --ink: var(--on-surface);
+  --bright: #ffffff;
+  --muted: var(--on-surface-variant);
+  --dim: var(--variant);
+  --soft: var(--on-surface-variant);
+  --meta: var(--variant);
+  --panel: var(--surface-1);
+  --panel2: var(--surface-2);
+  --card: var(--surface-1);
+  --card2: var(--surface-2);
+  --line2: var(--line);
+  --accentText: var(--on-primary);
+  --coverbg: #101014;
+  --wordactive: #ffffff;
+  --serif: var(--font);
+}
+
+/* 浅色系统下也强制深色：封面墙的暗场托字依赖近黑底，浅色方案下渐变压字会失效 */
+@media (prefers-color-scheme: light) {
+  html[data-theme][data-ui="mobile"] { color-scheme: dark; }
+}
+
+/* ---------- 2) 底：光晕 + 噪点 ---------- */
+html[data-theme][data-ui="mobile"] body { background: var(--bg); }
+
+html[data-theme][data-ui="mobile"] .app {
+  background:
+    radial-gradient(circle at 12% 8%, rgba(253, 92, 71, 0.14), transparent 34%),
+    radial-gradient(circle at 88% 92%, rgba(106, 72, 255, 0.18), transparent 38%),
+    var(--bg);
+}
+/* 状态栏补色跟着底走，不要 --surface-1 那条浅一档的边 */
+html[data-theme][data-ui="mobile"] .app::before { background: var(--bg); }
+
+/* 噪点：挂在 .app 上、纯透明度叠加。
+   不要用 mix-blend-mode —— 实测在滚动容器（.shell-main）的 fixed 伪元素上它会创建
+   独立合成层，soft-light 对透明底算不出结果，整层渲染成一块实心黑圆（探针截图可见）。
+   也不要盖在 fixed 的底栏/弹层之上：z-index 放低，只铺在内容层下面。 */
+html[data-theme][data-ui="mobile"] .app::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.06;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---------- 3) 顶栏：非首页保留，首页让位给墙 ---------- */
+html[data-theme][data-ui="mobile"] .topbar {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+html[data-theme][data-ui="mobile"] .topbar .crumb b {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+/* 首页没有顶栏：墙直接顶到状态栏下，标题交给搜索胶囊 */
+body.on-home .topbar { display: none !important; }
+
+/* 顶栏右侧那颗设置键：玻璃圆钮，和底栏语汇一致 */
+html[data-theme][data-ui="mobile"] .topbar .icon-btn,
+html[data-theme][data-ui="mobile"] .topbar .rail-toggle {
+  background: var(--wall-glass);
+  border: 1px solid var(--wall-glass-line);
+  color: var(--on-surface);
+}
+
+/* ---------- 4) 悬浮搜索胶囊（桌面封面墙的标志件，手机上救活） ----------
+   底座把 .ledger-mast 整块 display:none !important，胶囊在手机上是死的。
+   这里让 mast 回到文档流但零高，只把胶囊 fixed 出来。 */
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-mast {
+  display: block !important;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-mast-copy { display: contents; }
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-mast-copy > .eyebrow,
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-mast-copy > h1,
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-mast-copy > p,
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-editor,
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-rule { display: none !important; }
+
+/* 底座在手机端没有给 .ledger-search 设 flex（桌面的 display:flex 在 player.css 里，
+   那张表在 data-ui=mobile 时整张禁用），胶囊会退化成 block：input 按块级流排，
+   offsetTop 327 / scrollHeight 418，fixed 的 44px 只是裁剪窗口，内容全被推到窗口外。
+   这里必须自己把 flex 补回来。 */
+html[data-theme][data-ui="mobile"] .ledger-search {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--safe-t) + 8px);
+  left: 12px;
+  right: 12px;
+  width: auto;
+  max-width: none;
+  height: 44px;
+  margin: 0;
+  padding: 0 6px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--wall-glass-line);
+  border-radius: 999px;
+  background: var(--wall-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  backdrop-filter: blur(18px) saturate(1.1);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  transform: none;
+  translate: 0 0;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .ledger-search span { color: rgba(247, 244, 238, 0.5); display: grid; place-items: center; }
+html[data-theme][data-ui="mobile"] .ledger-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .ledger-search input::placeholder { color: rgba(247, 244, 238, 0.44); }
+/* 提交钮：视觉 34，命中区撑到 44。
+   不能用负 margin——命中区是 border box，负外边距只让盒子溢出容器，
+   可点区域仍是 34。改用 ::before 外扩（底座给 .switch 同一招）。
+   胶囊高 44、右侧留 6px，::before 上下各外扩 5px 正好贴胶囊内壁，不会被 overflow 裁掉。 */
+html[data-theme][data-ui="mobile"] .ledger-search button {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .ledger-search button::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+}
+
+/* ---------- 5) 底栏：悬浮胶囊，拇指可达 ---------- */
+html[data-theme][data-ui="mobile"] .mobile-bottom {
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--safe-b) + 10px);
+  height: 64px;
+  padding: 6px;
+  border: 1px solid var(--wall-glass-line);
+  border-radius: 999px;
+  background: var(--wall-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  backdrop-filter: blur(20px) saturate(1.1);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--variant);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button > span:first-child {
+  width: 40px;
+  height: 26px;
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button.active { color: #ffffff; }
+html[data-theme][data-ui="mobile"] .mobile-bottom > button.active > span:first-child {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---------- 6) 迷你播放器：带封面的悬浮胶囊 ---------- */
+html[data-theme][data-ui="mobile"] .mini-player {
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--safe-b) + 84px);
+  border: 1px solid var(--wall-glass-line);
+  border-radius: 20px;
+  background: var(--wall-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  backdrop-filter: blur(20px) saturate(1.1);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+html[data-theme][data-ui="mobile"] .mini-cover {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+html[data-theme][data-ui="mobile"] .mini-info strong { font-size: 14px; font-weight: 650; }
+html[data-theme][data-ui="mobile"] .mini-step {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .mini-play { background: var(--accent); color: var(--on-accent); }
+html[data-theme][data-ui="mobile"] .mini-track .progress { background: rgba(255, 255, 255, 0.14); }
+html[data-theme][data-ui="mobile"] .mini-track .progress i { background: var(--accent); }
+
+/* 内容区要让出「悬浮底栏 + 迷你播放器」的实占高度。
+   底栏悬浮后底边在 safe-b + 10px、高 64px；迷你播放器再叠在它上面（底边 safe-b + 84px、
+   实测约 76px 高）。两项相加 84 + 76 = 160，再留 16px 呼吸位。
+   底座给的 166px 是按贴边底栏算的，悬浮后最后一屏仍会被压住（实测第二行瓦片标题被盖）。 */
+html[data-theme][data-ui="mobile"] .shell-main {
+  padding-bottom: calc(var(--safe-b) + 84px + 76px + 16px);
+}
+
+/* ---------- 7) 首页：让位给墙 ---------- */
+html[data-theme][data-ui="mobile"] #page-home { padding: 0; }
+/* 顶栏隐藏后内容会顶到状态栏下；首页再让出悬浮搜索胶囊的高度 */
+html[data-theme][data-ui="mobile"] .ledger-home { padding-top: calc(var(--safe-t) + 8px + 44px + 12px); }
+
+/* 桌面墙把这些全藏了只留墙；手机保留「继续收听」与引导卡（见文件头说明） */
+/* 桌面墙用 `.ledger-section:has(#homeRecommended)` 隐藏标题，但那是空的：
+   骨架里 .ledger-section 和 #homeRecent / #homeRecommended 是兄弟节点，不是父子，
+   :has() 永远命中不了（实测 hasRecent/hasRec 全 false，标题照样显示）。
+   改用「内容紧跟在标题后面」的结构关系定位。 */
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-section:has(+ #homeRecent),
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-section:has(+ #homeRecommended),
+html[data-theme][data-ui="mobile"] .ledger-home #homeRecent,
+html[data-theme][data-ui="mobile"] .ledger-home #homeStats { display: none !important; }
+
+html[data-theme][data-ui="mobile"] .ledger-home .home-onboard,
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-section,
+html[data-theme][data-ui="mobile"] .ledger-home #homeContinue { padding-left: 16px; padding-right: 16px; }
+
+/* 区块标题：小号大写标签，墙面语汇 */
+html[data-theme][data-ui="mobile"] .ledger-section { margin: 22px 0 10px; }
+html[data-theme][data-ui="mobile"] .ledger-section h3 {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .ledger-section small { font-size: 11.5px; color: var(--variant); }
+
+/* 引导卡：玻璃卡 + 珊瑚进度点 */
+html[data-theme][data-ui="mobile"] .home-onboard {
+  margin: 0 0 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-theme][data-ui="mobile"] .home-onboard > header strong { font-size: 15px; font-weight: 700; color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .home-onboard > header span { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .home-onboard .onb-step {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .home-onboard .onb-step b {
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .home-onboard .onb-step.done b { background: var(--accent); color: var(--on-accent); }
+html[data-theme][data-ui="mobile"] .home-onboard > footer small { color: var(--variant); }
+
+/* 继续收听：一张宽瓦片，封面出血在左 */
+html[data-theme][data-ui="mobile"] #homeContinue { margin: 0; padding-left: 16px; padding-right: 16px; }
+/* 空态（没有收听记录）时不占首屏：标题和那句说明一起收掉，墙直接顶上来。
+   桌面墙的做法是整块隐藏；手机上没有引导会不知道点哪，但引导卡已经在了，
+   这句「还没有收听记录」是重复信息（第二轮 UX 清单 P1-3 记过同样的重复 CTA）。
+
+   写法上连踩两个坑，都记在这里：
+   1) `.ledger-section:has(+ #homeContinue:not(:has(.continue)))` —— 结构完全对
+      （实测 nextElementSibling 就是 #homeContinue、里面只有 empty-line），
+      但 Chromium 对「:has() 参数里再嵌 :has()」整条丢弃，CSSOM 里查不到这条规则。
+   2) 改成「隐藏 + 放回」两条后，放回那条 `:has(+ #homeContinue:has(.continue))`
+      同样因为嵌套 :has() 被丢弃，结果有卡时也保持隐藏（实测注入 .continue 后
+      secDisp 仍是 none）。
+   结论：:has() 不能嵌套，但 :has() 的参数可以是完整的后代链。
+   所以「后面的兄弟里有 .continue」要写成 `:has(+ #homeContinue > .continue)`
+   —— 一层 :has()，里面是普通后代选择器。 */
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-section:has(+ #homeContinue),
+html[data-theme][data-ui="mobile"] #homeContinue { display: none !important; }
+html[data-theme][data-ui="mobile"] #homeContinue:has(.continue) { display: flex !important; }
+/* 标题在容器前面，用「后面那个兄弟里有卡」放回；权重比隐藏那条高（多一个 class） */
+html[data-theme][data-ui="mobile"] .ledger-home .ledger-section:has(+ #homeContinue > .continue) { display: flex !important; }
+html[data-theme][data-ui="mobile"] .continue {
+  flex: 1 0 100%;
+  grid-template-columns: 64px minmax(0, 1fr) 44px;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-theme][data-ui="mobile"] .continue .pod-art { width: 64px; height: 64px; border-radius: 12px; }
+html[data-theme][data-ui="mobile"] .continue-main strong { font-size: 15px; font-weight: 650; color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .continue-main span { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .continue-main .progress { background: rgba(255, 255, 255, 0.14); }
+html[data-theme][data-ui="mobile"] .continue-main .progress i { background: var(--accent); }
+html[data-theme][data-ui="mobile"] .continue .round-play { background: var(--accent); color: var(--on-accent); }
+html[data-theme][data-ui="mobile"] #homeContinue > .empty-line,
+html[data-theme][data-ui="mobile"] #homeContinue > .empty { color: var(--variant); }
+
+/* ---------- 8) 封面墙 ---------- */
+html[data-theme][data-ui="mobile"] #homeRecommended {
+  counter-reset: wall;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row dense;
+  gap: var(--wall-gap);
+  margin: 0;
+  padding: 0;
+}
+
+/* 瓦片：封面出血、无圆角、2px 暗缝 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wall-radius);
+  background: var(--coverbg);
+  counter-increment: wall;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* 节奏：每 5 张一张跨两列的宽幅，末尾孤悬的那张也拉宽，不留半行空白 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card:nth-child(5n + 1),
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card:last-child:nth-child(odd) {
+  grid-column: span 2;
+  aspect-ratio: 16 / 9;
+}
+
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card-main {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: none;
+}
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card .pod-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--coverbg);
+}
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card .pod-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* 图片没加载出来时的占位字母：压在封面中央，别和底部标题抢 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card .pod-art > span {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* 底部渐变暗场托字：起于中段、到底渐深，不能有硬边 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg,
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.22) 56%,
+    rgba(0, 0, 0, 0.58) 78%,
+    rgba(0, 0, 0, 0.80) 100%);
+}
+
+/* 角标编号：按墙面顺序递增 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card-main::before {
+  content: counter(wall, decimal-leading-zero);
+  position: relative;
+  z-index: 2;
+  padding: 0 12px 4px;
+  font: 800 10.5px/1 var(--mono);
+  letter-spacing: 0.16em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card-main > strong {
+  position: relative;
+  z-index: 2;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 宽幅瓦片上的标题可以更大 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card:nth-child(5n + 1) .pod-card-main > strong,
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card:last-child:nth-child(odd) .pod-card-main > strong {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card-main > .pod-meta {
+  position: relative;
+  z-index: 2;
+  padding: 3px 12px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgba(247, 244, 238, 0.74);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 墙上不放这些：简介、徽标、最新集、订阅按钮——订阅入口在节目页 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-desc,
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-badges,
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-latest,
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-actions,
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-check { display: none !important; }
+
+/* 按下反馈：手指压下去要有回应 */
+html[data-theme][data-ui="mobile"] #homeRecommended .pod-card:active { filter: brightness(0.82); }
+
+/* ---------- 9) 通用控件：玻璃胶囊语汇 ---------- */
+html[data-theme][data-ui="mobile"] .btn {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .btn.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-theme][data-ui="mobile"] .btn.ghost { background: rgba(255, 255, 255, 0.07); }
+html[data-theme][data-ui="mobile"] .btn.danger {
+  border-color: transparent;
+  background: var(--danger-container);
+  color: var(--danger);
+}
+
+html[data-theme][data-ui="mobile"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme][data-ui="mobile"] select,
+html[data-theme][data-ui="mobile"] textarea {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] input::placeholder,
+html[data-theme][data-ui="mobile"] textarea::placeholder { color: var(--variant); }
+
+html[data-theme][data-ui="mobile"] .search-box {
+  height: 48px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+}
+html[data-theme][data-ui="mobile"] .search-box button { background: var(--accent); color: var(--on-accent); }
+
+html[data-theme][data-ui="mobile"] .tabs button,
+html[data-theme][data-ui="mobile"] .ep-filter-row button,
+html[data-theme][data-ui="mobile"] .online-chips button,
+html[data-theme][data-ui="mobile"] .idx-bar button,
+html[data-theme][data-ui="mobile"] .pod-filter button,
+html[data-theme][data-ui="mobile"] .settings-menu button {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .tabs button.active,
+html[data-theme][data-ui="mobile"] .ep-filter-row button.on,
+html[data-theme][data-ui="mobile"] .online-chips button.on,
+html[data-theme][data-ui="mobile"] .idx-bar button.on,
+html[data-theme][data-ui="mobile"] .pod-filter button.active,
+html[data-theme][data-ui="mobile"] .settings-menu button.active {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 卡片：玻璃 + 细描边，不要实底白卡 */
+html[data-theme][data-ui="mobile"] .card {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .card.card-pad { padding: 14px; }
+
+/* ---------- 10) 页头 ---------- */
+html[data-theme][data-ui="mobile"] .page-head { padding: 10px 0 12px; }
+html[data-theme][data-ui="mobile"] .page-head h1 {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .page-head .eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .page-head .subtitle { color: var(--on-surface-variant); }
+
+/* ---------- 11) 单集行：封面优先 ---------- */
+html[data-theme][data-ui="mobile"] .ep-row {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom-color: var(--line);
+}
+html[data-theme][data-ui="mobile"] .ep-art {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  background: var(--coverbg);
+}
+html[data-theme][data-ui="mobile"] .ep-art > span { color: rgba(255, 255, 255, 0.5); }
+html[data-theme][data-ui="mobile"] .ep-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .ep-sub { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .ep-dur { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .ep-actions .mini-btn:first-child {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
+}
+/* 节目详情里几十集共用一张封面：封面收掉（底座已做），这里只调字号 */
+html[data-theme][data-ui="mobile"] #page-podcast .ep-row { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* ---------- 12) 播客卡（库 / 发现 / 搜索）：与墙同语汇 ---------- */
+html[data-theme][data-ui="mobile"] .pod-grid { gap: 16px 12px; }
+html[data-theme][data-ui="mobile"] .pod-card .pod-art {
+  border-radius: 14px;
+  background: var(--coverbg);
+}
+html[data-theme][data-ui="mobile"] .pod-card .pod-art > span { color: rgba(255, 255, 255, 0.5); }
+html[data-theme][data-ui="mobile"] .pod-card strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .pod-meta { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .pod-desc { color: var(--on-surface-variant); }
+/* 库/发现页的卡片保留订阅按钮（墙上不给）：它是列表页的主操作 */
+html[data-theme][data-ui="mobile"] .pod-card .pod-actions { display: flex !important; }
+html[data-theme][data-ui="mobile"] .pod-card .pod-actions .btn { min-height: 40px; }
+html[data-theme][data-ui="mobile"] .pod-badges .pill,
+html[data-theme][data-ui="mobile"] .pill {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--on-surface-variant);
+}
+
+/* ---------- 13) 详情页：封面出血 + 渐变压字 ---------- */
+html[data-theme][data-ui="mobile"] .detail-hero {
+  position: relative;
+  display: block;
+  padding: 0;
+  margin-top: 0;
+  border: 0;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--coverbg);
+  isolation: isolate;
+}
+/* 封面铺满整块，文字压在渐变上 */
+html[data-theme][data-ui="mobile"] .detail-hero .pod-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] .detail-hero .pod-art img { width: 100%; height: 100%; object-fit: cover; }
+html[data-theme][data-ui="mobile"] .detail-hero .pod-art > span {
+  font-size: 44px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.42);
+}
+html[data-theme][data-ui="mobile"] .detail-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg,
+    rgba(0, 0, 0, 0) 30%,
+    rgba(0, 0, 0, 0.3) 55%,
+    rgba(0, 0, 0, 0.7) 80%,
+    rgba(0, 0, 0, 0.88) 100%);
+}
+/* 文字层：压在渐变上，垫一层内边距 */
+html[data-theme][data-ui="mobile"] .detail-hero > div {
+  position: relative;
+  z-index: 2;
+  padding: 132px 16px 16px;
+}
+html[data-theme][data-ui="mobile"] .detail-hero h1 {
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+html[data-theme][data-ui="mobile"] .detail-meta { margin: 8px 0 0; }
+html[data-theme][data-ui="mobile"] .detail-meta span {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.86);
+}
+html[data-theme][data-ui="mobile"] .detail-hero .show-desc,
+html[data-theme][data-ui="mobile"] .detail-hero .show-desc-toggle { color: rgba(247, 244, 238, 0.8); }
+html[data-theme][data-ui="mobile"] .detail-actions { margin-top: 12px; }
+html[data-theme][data-ui="mobile"] .detail-actions .btn {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+html[data-theme][data-ui="mobile"] .detail-actions .btn.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 单集详情页的 hero 矮一些（标题更长，别让封面吃掉首屏） */
+html[data-theme][data-ui="mobile"] .ep-hero > div { padding-top: 108px; }
+html[data-theme][data-ui="mobile"] .ep-hero .ep-title { color: #ffffff; font-weight: 800; }
+html[data-theme][data-ui="mobile"] .ep-desc { color: var(--on-surface-variant); }
+html[data-theme][data-ui="mobile"] .crumb-link { color: var(--accent-ink); }
+
+/* ---------- 14) 设置页 ---------- */
+html[data-theme][data-ui="mobile"] .settings-pane > .card {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-theme][data-ui="mobile"] .settings-anchors button {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .settings-anchors button.active,
+html[data-theme][data-ui="mobile"] .settings-anchors button[aria-selected="true"] {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-theme][data-ui="mobile"] .settings-gtitle {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .setting-row { border-bottom-color: var(--line); }
+html[data-theme][data-ui="mobile"] .setting-row strong { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .setting-row p { color: var(--variant); }
+
+/* 统计三格：墙面语汇的数字排版 */
+html[data-theme][data-ui="mobile"] .grid.three > * + *::before { background: var(--line); }
+html[data-theme][data-ui="mobile"] .grid.three strong { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .grid.three label,
+html[data-theme][data-ui="mobile"] .grid.three span,
+html[data-theme][data-ui="mobile"] .grid.three small { color: var(--variant); }
+
+/* 空态：别用实底卡，墙面语汇下只是一行弱化文字 */
+html[data-theme][data-ui="mobile"] .empty,
+html[data-theme][data-ui="mobile"] .empty-line {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--variant);
+}
+
+/* ---------- 15) 播放页：沉浸深色 ---------- */
+html[data-theme][data-ui="mobile"] .reader { background: var(--bg); }
+
+/* 顶栏：玻璃条，和墙的胶囊语汇一致 */
+html[data-theme][data-ui="mobile"] #readerTop {
+  background: rgba(10, 10, 12, 0.86);
+  border-bottom-color: var(--line);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+html[data-theme][data-ui="mobile"] .reader-back,
+html[data-theme][data-ui="mobile"] .reader-rail-btn {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .reader-rail-btn[aria-expanded="true"] {
+  border-color: transparent;
+  background: var(--accent-container);
+  color: var(--accent-ink);
+}
+html[data-theme][data-ui="mobile"] .reader-show-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* 逐字稿：墙的语汇下，句子是被「选中」的那一层 */
+html[data-theme][data-ui="mobile"] .cue { border-radius: 14px; }
+html[data-theme][data-ui="mobile"] .cue .stamp { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .cue > span:last-of-type,
+html[data-theme][data-ui="mobile"] .cue > .cue-text { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .cue.active {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+html[data-theme][data-ui="mobile"] .cue.active .word.active {
+  color: #ffffff;
+  background: rgba(253, 92, 71, 0.26);
+}
+html[data-theme][data-ui="mobile"] .cue .zh,
+html[data-theme][data-ui="mobile"] .cue .cue-zh,
+html[data-theme][data-ui="mobile"] .cue .zh-line { color: var(--on-surface-variant); }
+html[data-theme][data-ui="mobile"] .cue-clip-btn {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--accent-ink);
+}
+
+/* 精听四步 */
+html[data-theme][data-ui="mobile"] .intensive {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-theme][data-ui="mobile"] .intensive-head em { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .intensive-steps button {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .intensive-steps button.on {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-theme][data-ui="mobile"] .intensive-foot { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .livebar { color: var(--on-surface-variant); }
+
+/* 侧栏（剧集 / 笔记）：底部 sheet 语汇 */
+html[data-theme][data-ui="mobile"] .reader-rail {
+  border-top: 1px solid var(--line);
+  border-radius: 26px 26px 0 0;
+  background: var(--surface-1);
+}
+html[data-theme][data-ui="mobile"] .rail-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .reader-rail h2 { color: var(--on-surface); font-weight: 700; }
+html[data-theme][data-ui="mobile"] .rail-close {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .rail-ep { border-bottom-color: var(--line); }
+html[data-theme][data-ui="mobile"] .rail-ep.on { color: var(--accent-ink); }
+html[data-theme][data-ui="mobile"] .rail-art { background: var(--coverbg); }
+html[data-theme][data-ui="mobile"] .rail-note { background: rgba(255, 255, 255, 0.06); color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .rail-empty,
+html[data-theme][data-ui="mobile"] .rail-label { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .rail-action {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+
+/* 传输条：玻璃胶囊 */
+html[data-theme][data-ui="mobile"] body.player-open .dock {
+  border-color: var(--wall-glass-line);
+  border-radius: 22px;
+  background: var(--wall-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  backdrop-filter: blur(20px) saturate(1.1);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+}
+html[data-theme][data-ui="mobile"] .dock .pbar { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .dock .pbar .track::before { background: rgba(255, 255, 255, 0.16); }
+html[data-theme][data-ui="mobile"] .dock .pfill { background: var(--accent); }
+html[data-theme][data-ui="mobile"] .dock .ptitle { color: var(--on-surface); font-weight: 650; }
+html[data-theme][data-ui="mobile"] .dock .pmeta { color: var(--variant); }
+html[data-theme][data-ui="mobile"] .dock .skipbtn { color: var(--on-surface-variant); }
+html[data-theme][data-ui="mobile"] .dock .playbtn { background: var(--accent); color: var(--on-accent); }
+html[data-theme][data-ui="mobile"] .dock .toolsbtn { color: var(--on-surface-variant); }
+
+/* ---------- 16) 弹层：面板保持实色（底座 11.9 已用 bg 打底），控件给可见底 ---------- */
+html[data-theme][data-ui="mobile"] .anim-sheet,
+html[data-theme][data-ui="mobile"] .msheet-panel,
+html[data-theme][data-ui="mobile"] .modal {
+  border-top: 1px solid var(--line);
+}
+html[data-theme][data-ui="mobile"] .anim-sheet::before { background: rgba(255, 255, 255, 0.2); }
+html[data-theme][data-ui="mobile"] .msheet-handle { background: rgba(255, 255, 255, 0.2); }
+html[data-theme][data-ui="mobile"] .msheet-scrim { background: rgba(0, 0, 0, 0.66); }
+
+html[data-theme][data-ui="mobile"] .msheet-head h2 { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .msheet-close,
+html[data-theme][data-ui="mobile"] .msheet-add,
+html[data-theme][data-ui="mobile"] .msheet-quick button,
+html[data-theme][data-ui="mobile"] .msheet-body .nav button {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .msheet-body .nav button.active {
+  border-color: transparent;
+  background: var(--accent-container);
+  color: var(--accent-ink);
+}
+html[data-theme][data-ui="mobile"] .msheet-gtitle {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+
+/* 工具面板的 tile：触屏没有 hover，必须常驻可见底 */
+html[data-theme][data-ui="mobile"] .anim-sheet .dstile,
+html[data-theme][data-ui="mobile"] .anim-sheet .dspill,
+html[data-theme][data-ui="mobile"] .anim-sheet .dsmute {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .dslabel,
+html[data-theme][data-ui="mobile"] .dsglabel { color: var(--variant); }
+
+/* 详情 / 章节 / 学习 / 生词面板 */
+html[data-theme][data-ui="mobile"] #details .dtitle { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] #details .dmeta,
+html[data-theme][data-ui="mobile"] #details .status,
+html[data-theme][data-ui="mobile"] #details .legend { color: var(--variant); }
+html[data-theme][data-ui="mobile"] #details .stat {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+}
+html[data-theme][data-ui="mobile"] #details .stat b { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] #details .stat span { color: var(--variant); }
+html[data-theme][data-ui="mobile"] #details .dhead2 h3,
+html[data-theme][data-ui="mobile"] .chapter-sheet header span,
+html[data-theme][data-ui="mobile"] .study-sheet header span { color: var(--accent); }
+html[data-theme][data-ui="mobile"] .chapter-sheet header b,
+html[data-theme][data-ui="mobile"] .study-sheet header b,
+html[data-theme][data-ui="mobile"] .word-panel header strong { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .chapter-sheet header button,
+html[data-theme][data-ui="mobile"] .study-sheet header button,
+html[data-theme][data-ui="mobile"] .word-panel header button {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .study-tabs button {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--on-surface-variant);
+}
+html[data-theme][data-ui="mobile"] .study-tabs button.active {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-theme][data-ui="mobile"] .chapter-item { border-bottom-color: var(--line); }
+html[data-theme][data-ui="mobile"] .find-bar {
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+}
+html[data-theme][data-ui="mobile"] .find-bar input { color: var(--on-surface); }
+html[data-theme][data-ui="mobile"] .find-bar button,
+html[data-theme][data-ui="mobile"] .sel-tools button {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
+}

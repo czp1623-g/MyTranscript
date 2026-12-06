@@ -580,24 +580,15 @@ html[data-theme][data-ui="mobile"] .mp-live-logo {
 html[data-theme][data-ui="mobile"] .mp-live-kicker i { background: #ffffff; }
 html[data-theme][data-ui="mobile"] .mp-live-btn { background: #ffffff; color: #000000; border-color: #ffffff; }
 
-/* 剧集页：大封面 + 白字标题 + 玻璃副操作 */
-html[data-theme][data-ui="mobile"] .mp-eph { padding-top: 6px; }
+/* 剧集页：玻璃底 + 白字，尺寸交给 base 布局，主题只管配色 */
 html[data-theme][data-ui="mobile"] .mp-epart {
-  width: 132px;
-  height: 132px;
-  border-radius: 12px;
+  border-radius: 18px;
   box-shadow: 0 26px 48px -28px rgba(0, 0, 0, 0.95);
 }
 html[data-theme][data-ui="mobile"] .mp-ephead {
-  margin: 18px 24px 0;
-  font-size: 23px;
-  line-height: 1.24;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  text-align: center;
   color: #ffffff;
 }
-html[data-theme][data-ui="mobile"] .mp-epsub { margin-top: 8px; color: rgba(255, 255, 255, 0.42); }
+html[data-theme][data-ui="mobile"] .mp-epsub { color: rgba(255, 255, 255, 0.42); }
 
 @media (prefers-reduced-motion: reduce) {
   html[data-theme][data-ui="mobile"] * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

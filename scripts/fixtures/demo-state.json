@@ -1,8 +1,145 @@
 {
-  "_note": "演示用的本地状态：只写进度，够点亮首页「继续收听」的占位与「我的」计数。真实节目数据在 data 分支，本地稀疏检出没有。",
   "progress": {
-    "demo-show:ep-1": { "at": 42, "dur": 600, "title": "Demo Episode", "show": "Demo Show" },
-    "demo-show:ep-2": { "at": 12, "dur": 900, "title": "Second Episode", "show": "Demo Show" },
-    "demo-show:ep-3": { "at": 305, "dur": 1800, "title": "Third Episode", "show": "Demo Show" }
-  }
+    "smartless:5ed092a1-9148-4653-9112-288ddb9007da": {
+      "t": 780,
+      "d": 2700,
+      "at": 1796431703460,
+      "title": "\"RE-RELEASE: Bill Hader\"",
+      "show": "SmartLess"
+    },
+    "hidden-brain:71e560a4-8dd4-44a6-9dce-4dab1372a9f8": {
+      "t": 780,
+      "d": 2700,
+      "at": 1796431703460,
+      "title": "Dropping the Mask",
+      "show": "Hidden Brain"
+    },
+    "how-we-made-your-mother:9268d9d4-a541-11f0-8e9d-f74e745694ad": {
+      "t": 780,
+      "d": 2700,
+      "at": 1796431703460,
+      "title": "How We Met Under the Table | S4E6 \"Happily Ever After\"",
+      "show": "How We Made Your Mother"
+    },
+    "office-ladies:544bf30c-89c6-11f0-aa08-9fe4c1d0a3f6": {
+      "t": 780,
+      "d": 2700,
+      "at": 1796431703460,
+      "title": "The Party Planning Committee",
+      "show": "Office Ladies"
+    }
+  },
+  "subs": [
+    {
+      "key": "smartless",
+      "name": "SmartLess",
+      "feed": "smartless/feed.xml",
+      "builtin": true,
+      "artwork": "",
+      "description": "",
+      "addedAt": 1700000000000
+    },
+    {
+      "key": "hidden-brain",
+      "name": "Hidden Brain",
+      "feed": "hidden-brain/feed.xml",
+      "builtin": true,
+      "artwork": "",
+      "description": "",
+      "addedAt": 1700000000000
+    },
+    {
+      "key": "how-we-made-your-mother",
+      "name": "How We Made Your Mother",
+      "feed": "how-we-made-your-mother/feed.xml",
+      "builtin": true,
+      "artwork": "",
+      "description": "",
+      "addedAt": 1700000000000
+    },
+    {
+      "key": "office-ladies",
+      "name": "Office Ladies",
+      "feed": "office-ladies/feed.xml",
+      "builtin": true,
+      "artwork": "",
+      "description": "",
+      "addedAt": 1700000000000
+    }
+  ],
+  "queue": [
+    {
+      "key": "smartless",
+      "ep": "5ed092a1-9148-4653-9112-288ddb9007da",
+      "title": "\"RE-RELEASE: Bill Hader\"",
+      "show": "SmartLess",
+      "date": "Thu, 12 Nov 2026 08:00:00 +0000",
+      "duration": 2700,
+      "img": ""
+    },
+    {
+      "key": "hidden-brain",
+      "ep": "71e560a4-8dd4-44a6-9dce-4dab1372a9f8",
+      "title": "Dropping the Mask",
+      "show": "Hidden Brain",
+      "date": "Mon, 9 Nov 2026 15:00:00 +0000",
+      "duration": 2700,
+      "img": ""
+    },
+    {
+      "key": "how-we-made-your-mother",
+      "ep": "9268d9d4-a541-11f0-8e9d-f74e745694ad",
+      "title": "How We Met Under the Table | S4E6 \"Happily Ever After\"",
+      "show": "How We Made Your Mother",
+      "date": "Mon, 09 Nov 2026 08:00:00 +0000",
+      "duration": 2700,
+      "img": ""
+    }
+  ],
+  "inbox": [
+    {
+      "key": "smartless:5ed092a1-9148-4653-9112-288ddb9007da",
+      "showKey": "smartless",
+      "ep": "5ed092a1-9148-4653-9112-288ddb9007da",
+      "show": "SmartLess",
+      "title": "\"RE-RELEASE: Bill Hader\"",
+      "date": "",
+      "duration": "2700",
+      "img": "",
+      "at": 1796431703460
+    },
+    {
+      "key": "hidden-brain:71e560a4-8dd4-44a6-9dce-4dab1372a9f8",
+      "showKey": "hidden-brain",
+      "ep": "71e560a4-8dd4-44a6-9dce-4dab1372a9f8",
+      "show": "Hidden Brain",
+      "title": "Dropping the Mask",
+      "date": "",
+      "duration": "2700",
+      "img": "",
+      "at": 1796431703460
+    },
+    {
+      "key": "how-we-made-your-mother:9268d9d4-a541-11f0-8e9d-f74e745694ad",
+      "showKey": "how-we-made-your-mother",
+      "ep": "9268d9d4-a541-11f0-8e9d-f74e745694ad",
+      "show": "How We Made Your Mother",
+      "title": "How We Met Under the Table | S4E6 \"Happily Ever After\"",
+      "date": "",
+      "duration": "2700",
+      "img": "",
+      "at": 1796431703460
+    },
+    {
+      "key": "office-ladies:544bf30c-89c6-11f0-aa08-9fe4c1d0a3f6",
+      "showKey": "office-ladies",
+      "ep": "544bf30c-89c6-11f0-aa08-9fe4c1d0a3f6",
+      "show": "Office Ladies",
+      "title": "The Party Planning Committee",
+      "date": "",
+      "duration": "2700",
+      "img": "",
+      "at": 1796431703460
+    }
+  ]
 }

@@ -1332,6 +1332,9 @@ model / endpoint 存在 study 引擎设置里，宿主读 `studyEngine().setting
 - 产物：`<音频路径>.transcript.json`，格式
   `{audio_seconds,complete,native,source:"local-asr",segments:[{start,end,text,words:[[w,startMs,durMs]]}]}`，
   播放页 `cuesFromJson` 直接吃。
+  segment 上如果带 `zh` 字段（译文与英文并列存放，而不是拼成 `body:"en\nzh"`），
+  `kernel.parseJson` 从 2026-12-06 起也认：`zhText = splitJsonBody(body).zh || s.zh`，
+  进 `zhVtt`；不认的那版会把中文整段丢掉，阅读页「仅中文」因此看着没反应。
 - 命令：`local_transcribe_start(path)`（立即返回）、`local_transcribe_status()`、
   `local_transcribe_stop()`、`local_transcript_load(path)`；进度事件 `myt://localasr`，
   页面同时按 1.2 s 轮询兜底。一次只允许一个任务。
@@ -4680,9 +4683,35 @@ videoAsr / overlayCaptions / media / offline / assetProtocol / llm`），false 6
 `check_theme_specificity` / 全部 Python 测试通过；`arch_baseline.json` 里
 `13-theme.js` 的 localStorage 直连为 24（锁定主题时归一陈旧值那一次写）。
 
+### 2026-12-05 · 安卓放开主题切换 + 玻璃唱片（安卓专属主题包）
+
+**反转上一条的锁定**：`platform.rs` 的 `themeSwitch` 从 `!cfg!(target_os = "android")`
+改成恒 `true`——安卓要能选「玻璃唱片」这类只给手机写的主题包。锁定机制（`LOCKED_THEME` /
+`themeSwitchOff()` / `lockedThemeAllows()` / `lockTheme()` / `data-theme-locked` 的 CSS）
+原样留在前端：哪天某个端要退回单套主题，把它报回 `false` 就够，不用再动 JS。
+`18-platform.js` 的 BASE 没改（本来就是 `true`），`tests/platform-caps.test.mjs`
+与 `tests/test_theme_lock.py` 的安卓期望同步改成 `true`。
+
+**玻璃唱片改成 mobileOnly**：`themes/glass-record.json` 加 `"mobileOnly": true`，
+`glass-record-mobile.css` 的内容整体成为 `glass-record.css`（那份文件被删），
+主题只剩手机这一层——没有 Windows 版，桌面上连卡片都不出现：
+
+- `isPack` / `renderThemePopPacks` / `renderCustomThemeGrid` / `setTheme` 都按
+  `mobileOnly && !isMobileUI()` 挡掉，和 `celadon` 同路；
+- `mobileThemeCss(picked, mobileOnly)`：mobileOnly 包注入 `css`（不是 `cssMobile`），
+  所以手机层必须写在 `.css` 里、`cssMobile` 留空；
+- 选择器统一写成 `html[data-theme][data-ui="mobile"] …`——`test_custom_themes.py`
+  要求包里出现 `html[data-theme` 子串，且这和 `[data-ui="mobile"][data-theme]`
+  权重相同（0,2,0），手机端仍是靠后注入所以赢；
+- 拼贴墙的 2 栏大格加了 `:nth-last-child(n + 5)` 护栏：尾巴剩不到 4 格时不放大格，
+  订阅只有三四个时最后一行不会顶出半行空洞。
+
+**验收**：`check_theme_specificity`（14 个 CSS）/ `check_layers` / `check_arch`（17 键）/
+`test_custom_themes` / `test_theme_lock` / `test_theme_specificity` / `platform-caps`
+全过；`preview_mobile --theme ct-pack-glass-record` 下播客库、播放页、设置页正常；
+DOM 探针在手机形态拿到 8 张内置卡（含「玻璃唱片」），桌面形态按 `isMobileUI()` 过滤掉。
 
 ### 2026-12-05 · 安卓 UI/UX 第二轮 13 条收口
-
 清单与逐条落地见 `docs/android-ux-2026-12-05-round2.md`。这一轮**改动只在手机样式表与两个前端分片**，
 没有动 Kotlin/Rust；为真机复核重编了 debug 包，release 未出。
 

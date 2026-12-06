@@ -9,6 +9,7 @@ import { LISTEN_APPEARANCE, LISTEN_CONTINUE, addToQueue, applyRoute, importLocal
 import { openSettingsPane, renderSidebarSettings, resetSidebarSettings, saveStudyCache, studyAddVocab, studyCache, studyChat, studyClockSeconds, studyCueBounds, studyCurrentCue, studyDueItems, studyExportCsv, studyLangName, studyMarkWord, studyOpenEpisodeSummary, studyParseJson, studyPlayRange, studyReady, studyRenderEpisode, studyRenderPractice, studyStats, studyView, studyVocab, syncThemeSwatches } from './08-study-ai.js';
 import { currentPlaylist, nextTarget, stepEpisode, syncBookmarkBtn, syncMini, toggleBookmarkCue, toggleMiniCaption } from './09-player-integration.js';
 import { registerLayer } from './00-layers.js';
+import { cap } from './18-platform.js';
 import { motionCancel, motionEnter, motionLeave } from './11-motion.js';
 import { pause as transportPause, play as transportPlay, rate as transportRate, toggle as transportToggle } from './14-transport.js';
 
@@ -22,6 +23,21 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     rawSeek((audio.currentTime || 0) + delta);
     paint(true);
   };
+
+  // 系统媒体控制（桌面 myt://media、安卓通知栏/锁屏/耳机键）统一落到这组动作。
+  function mediaAction(cmd, arg) {
+    if (cmd === 'play') { if (state.current && audio.paused) transportPlay(); }
+    else if (cmd === 'pause') { transportPause(); }
+    else if (cmd === 'playpause') { transportToggle(); }
+    else if (cmd === 'prev') { stepEpisode(-1); }
+    else if (cmd === 'next') { stepEpisode(1); }
+    else if (cmd === 'seek') {
+      const sec = Number(arg) || 0;
+      if (!state.stream && sec >= 0) { rawSeek(sec); paint(true); }
+    }
+  }
+  // Kotlin 的 MediaSession / MediaActionReceiver 通过它把系统按键送回网页。
+  try { window.__mtMediaCmd = mediaAction; } catch (e) {}
 
   
   
@@ -156,15 +172,137 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
   });
   
   T.event.listen('myt://media', (ev) => {
-    const cmd = String(ev.payload || '');
-    if (cmd === 'playpause') { transportToggle(); }
-    else if (cmd === 'prev') stepEpisode(-1);
-    else if (cmd === 'next') stepEpisode(1);
+    mediaAction(String(ev.payload || ''));
   });
 
-  pushMini(); msSync();
+  // 安卓：WebView 的 navigator.mediaSession 不会进系统媒体控制，改由 Kotlin 侧
+  // MediaSession 承担通知栏/锁屏/耳机键；这里只负责按变化把状态推过去。
+  // 位置推进每 3 秒补一次（系统会按播放速率外推），桌面上这步是空操作。
+  let mediaSig = '';
+  let mediaAt = 0;
+  function pushMediaSession() {
+    if (document.documentElement.dataset.platform !== 'android') return;
+    const core = T.core;
+    if (!core || typeof core.invoke !== 'function') return;
+    let payload;
+    if (!state.current) {
+      payload = { empty: true };
+    } else {
+      const list = currentPlaylist();
+      const index = list.findIndex((item) => item.id === state.current.id);
+      payload = {
+        title: state.current.title || '',
+        artist: (state.show && state.show.name) || 'MyTranscript',
+        playing: !audio.paused,
+        position: audio.currentTime || 0,
+        duration: Number.isFinite(audio.duration) ? audio.duration : 0,
+        canPrev: index > 0,
+        canNext: index >= 0 && index < list.length - 1,
+      };
+    }
+    const sig = payload.empty ? 'empty'
+      : [payload.title, payload.artist, payload.playing, payload.canPrev, payload.canNext].join('|');
+    const now = Date.now();
+    if (sig === mediaSig && now - mediaAt < 3000) return;
+    mediaSig = sig;
+    mediaAt = now;
+    try {
+      Promise.resolve(core.invoke('media_session_update', { jsonText: JSON.stringify(payload) })).catch(() => {});
+    } catch (e) {}
+  }
+
+  pushMini(); msSync(); pushMediaSession();
+  // 安卓：实时识别的字幕同步到系统叠加层，退出应用也能看见（桌面走 captions 窗口）。
+  let overlaySig = '';
+  let overlayAsked = false;
+  function pushOverlayCaption() {
+    if (!cap('overlayCaptions')) return;
+    const core = T.core;
+    if (!core || typeof core.invoke !== 'function') return;
+    let live = null;
+    if (LIVE.on) {
+      const key = LIVE.order[LIVE.order.length - 1];
+      const row = key ? LIVE.rows.get(key) : null;
+      // 实时行只有 DOM span（{el,s,e}），没有 .t；取 el.textContent 兜底，别把空格推成「字幕」。
+      const text = row
+        ? row.words.map((w) => (w.t != null ? w.t : (w.el && w.el.textContent) || '')).join(' ').replace(/\s+/g, ' ').trim()
+        : '';
+      live = { text: text || '正在听…', zh: (row && row.zhText) || '' };
+    }
+    if (!live) {
+      if (overlaySig !== '') {
+        overlaySig = '';
+        try {
+          Promise.resolve(core.invoke('overlay_caption_update', {
+            jsonText: JSON.stringify({ show: false }),
+          })).catch(() => {});
+        } catch (e) {}
+      }
+      return;
+    }
+    const sig = live.text + '\u0001' + live.zh;
+    if (sig === overlaySig) return;
+    overlaySig = sig;
+    try {
+      Promise.resolve(core.invoke('overlay_caption_update', {
+        jsonText: JSON.stringify({ show: true, text: live.text, zh: live.zh }),
+      })).catch(() => {});
+    } catch (e) {}
+    if (!overlayAsked) {
+      overlayAsked = true;
+      try {
+        Promise.resolve(core.invoke('overlay_caption_permission', { request: true })).then((granted) => {
+          if (!granted) showToast('已打开系统设置：允许「悬浮窗」后字幕才能浮在其他应用上。', 7000);
+        }).catch(() => {});
+      } catch (e) {}
+    }
+  }
+
+  // 安卓：系统分享进来的链接（浏览器/播客 App → 分享到 MyTranscript）。
+  // 冷启动时 Kotlin 先存进 ShareBridge，这里轮询取走；取一次就清空，不会重复订阅。
+  let shareBusy = false;
+  function handleSharedTarget(raw) {
+    const text = String(raw || '').trim();
+    const hit = /https?:\/\/[^\s"'<>）)】]+/i.exec(text);
+    if (!hit) { showToast('收到分享内容，但里面没有链接。', 5000); return; }
+    const norm = normalizeFeedUrl(hit[0]);
+    if (!norm) { showToast('分享的链接不是可订阅的地址。', 5000); return; }
+    // 冷启动时内置目录（feeds.json）可能还没加载完，findBuiltinByFeed 会先返回 null；
+    // 等最多 2 秒再判定，别把内置 feed 误当成普通网页丢进对话框。
+    const decide = (attempt) => {
+      const builtin = findBuiltinByFeed(norm);
+      const looksFeed = builtin || /(\.xml|\.rss|\.atom)(\?|#|$)|\/(feed|rss)(\/|\?|#|$)/i.test(norm);
+      if (looksFeed) {
+        showToast('收到分享的链接，正在订阅…', 6000);
+        addFeedFromUrl(norm);
+        return;
+      }
+      if (attempt < 10) { setTimeout(() => decide(attempt + 1), 200); return; }
+      // 普通播客页/文章链接：不猜它是不是 RSS，填进「添加播客」让用户确认。
+      openAddFeed();
+      const input = $('feedUrl');
+      if (input) input.value = norm;
+      showToast('已把分享链接填进「添加播客」，确认后订阅。', 6000);
+    };
+    decide(0);
+  }
+  async function pullSharedTarget() {
+    if (!cap('shareTarget')) return;
+    const core = T.core;
+    if (!core || typeof core.invoke !== 'function' || shareBusy) return;
+    shareBusy = true;
+    try {
+      const text = await core.invoke('share_take');
+      if (text) handleSharedTarget(text);
+    } catch (e) {}
+    finally { shareBusy = false; }
+  }
+  setTimeout(pullSharedTarget, 800);
+  setInterval(pullSharedTarget, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pullSharedTarget(); });
+
   try { T.core.invoke('dbg_note', { msg: 'bridge ready current=' + (state.current ? state.current.id : 'null') }); } catch (e) {}
-  setInterval(() => { pushMini(); msSync(); }, 600);
+  setInterval(() => { pushMini(); msSync(); pushMediaSession(); pushOverlayCaption(); }, 600);
 })();
 
 function saveSleep() {
@@ -466,10 +604,15 @@ async function lazyLoadExternal() {
 
 
 const autoDelay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// 壳里的通知只能走宿主命令（host().notify）。Web Notification API 留给浏览器：
+// 安卓 WebView 把 window.Notification 接到了 Tauri 的 notification 插件上，而能力清单
+// 没放行 is_permission_granted，读一次 permission 就抛一个未处理的 rejection
+// （门禁实测：每次加载 3 条，界面上什么也看不到）。
+const canWebNotify = () => !host() && 'Notification' in window;
 function desktopNotify(title, body) {
   try {
     if (host() && host().notify) { host().notify(title, body); showToast(body, 8000); return; }
-    if (!('Notification' in window)) { showToast(body, 8000); return; }
+    if (!canWebNotify()) { showToast(body, 8000); return; }
     const fire = () => { try { new Notification(title, { body, silent: false }); } catch (e) {} };
     if (Notification.permission === 'granted') fire();
     else if (Notification.permission === 'default') {
@@ -1209,7 +1352,7 @@ function bindShell() {
       app.auto[key] = !app.auto[key];
       saveAuto();
       el.setAttribute('aria-checked', String(!!app.auto[key]));
-      if (key === 'notify' && app.auto[key] && 'Notification' in window && Notification.permission === 'default') {
+      if (key === 'notify' && app.auto[key] && canWebNotify() && Notification.permission === 'default') {
         Notification.requestPermission().catch(() => {});
       }
       if (after) after();
@@ -1343,8 +1486,14 @@ function bindShell() {
       exported_at: new Date().toISOString(), subs: app.subs, progress: readAllProgress(),
       queue: app.queue, bookmarks: app.bookmarks, notes: app.notes,
       favorites: [...app.favorites], played: app.played, inbox: app.inbox, auto: app.auto, showPrefs: app.showPrefs,
-      theme: localStorage.getItem('myt-theme'), reader, prefs, customTheme: readCustomTheme(),
+      reader, prefs,
     };
+    // 主题是「这台设备自己的事」：桌面导出带主题，安卓端不导出也不接受，
+    // 否则一次数据同步就把两端主题互相覆盖（安卓只保留随包主题）。
+    if (cap('themeSwitch')) {
+      data.theme = localStorage.getItem('myt-theme');
+      data.customTheme = readCustomTheme();
+    }
     downloadFile('mytranscript-data.json', JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
     showToast('已导出本地数据。');
   };
@@ -1376,7 +1525,7 @@ function bindShell() {
       app.auto = Object.assign({}, app.auto, data.auto || {});
       app.showPrefs = Object.assign({}, app.showPrefs, data.showPrefs || {});
       if (data.prefs && typeof data.prefs === 'object') replacePrefs(Object.assign({}, prefs, data.prefs));
-      if (data.customTheme && typeof data.customTheme === 'object') {
+      if (cap('themeSwitch') && data.customTheme && typeof data.customTheme === 'object') {
         const cfg = {
           css: String(data.customTheme.css || ''),
           html: String(data.customTheme.html || ''),

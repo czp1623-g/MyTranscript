@@ -46,7 +46,7 @@ document.addEventListener('myt:reader-overlay-open', () => {
 
 function railCoverHTML(ep, show) {
   const art = ep?.img || show?.artwork || '';
-  const img = art ? '<img src="' + esc(coverSrc(art, 200)) + '"' + coverAttrs(art, 200) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '';
+  const img = art ? '<img src="' + esc(coverSrc(art, 200)) + '"' + coverAttrs(art, 200) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' : '';
   return '<div class="rail-art" style="' + coverGrad(show?.key || show?.slug || ep?.title || 'podcast') + '"><span>' +
     esc(initialsOf(show?.name || show?.slug || 'Podcast')) + '</span>' + img + '</div>';
 }
@@ -605,7 +605,11 @@ function syncMini() {
     });
   }
   $('miniTitle').textContent = state.current.title || '(无标题)';
-  $('miniMeta').textContent = (state.show?.name || '') + (state.current.date ? ' · ' + formatDate(state.current.date) : '');
+  // 手机端迷你条第二行只放节目名（原型 mb-s）；桌面保留日期，多一列信息不占地方。
+  const miniSubName = state.show?.name || '';
+  $('miniMeta').textContent = document.documentElement.dataset.ui === 'mobile'
+    ? miniSubName
+    : miniSubName + (state.current.date ? ' · ' + formatDate(state.current.date) : '');
   const img = state.current.img || state.show?.artwork || '';
   
   
@@ -613,7 +617,7 @@ function syncMini() {
   if (coverKey !== miniCoverKey) {
     miniCoverKey = coverKey;
     
-    $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '') +
+    $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer">' : '') +
       '<span>' + esc(initialsOf(state.show?.name || '')) + '</span>';
   }
   const duration = Number.isFinite(audio.duration) ? audio.duration : 0;

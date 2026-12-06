@@ -676,3 +676,398 @@ device 门禁 **64/0**。
 stagger、胶囊 FLIP（200ms）、封面 FLIP（420ms，`dx=-20 dy=-72 scale=0.28`）、播放器滑入、
 Sheet 开合、motion-off 在真 WebView 上全部成立。arm64 包也已重出（99.40 MB，06:02:07），
 等真机接上再补一次 device 门禁。
+
+
+## 第十二轮 · 模拟器实机试用找 bug（2026-12-06）
+
+巡检 16 个路由（`D:\tmp\qa\explore.mjs`）：所有页面 **hOverflow=0 / 越界 0**，横向没问题；
+真正的问题都在「旧内核能力」和「桌面标记漏进手机」两类。
+
+### 五个已修
+
+1. **底栏整条透明（WebView 110 不认 `color-mix`）**
+   `html[data-ui="mobile"] .mobile-bottom` 的获胜声明是 `color-mix(in oklab, var(--bg) 82%, transparent)`
+   + `backdrop-filter: blur(24px)`。模拟器 WebView 是 **110.0.5481.154**：`CSS.supports` 全 false，
+   带 `var()` 的 color-mix 在**计算值阶段**失效 → 整条 `background` 回落 initial=transparent，
+   库页/设置页/统计页的内容直接透上来（字叠字）。修：`player-mobile.css` 末尾新增
+   「46. 旧内核兜底」`@supports not (background: color-mix(in oklab, #000 50%, #fff))`，
+   给底栏实底 + 去掉 blur、`.mp-qnow` / `.mp-live::after` / `.ms-field:focus-within` 兜底。
+   设备实测：`rgb(251, 250, 247)`、`backdrop-filter: none`。
+2. **`--accent-ink` 是白字**（浅色调色板）→ 设置在 `#fbfaf7`/`#fbe7e2` 上完全看不见。
+   `.settings-backbar button`（「‹ 返回设置列表」）实测 `rgb(255,255,255)`，`.chip.active` 对比度 **1.19**。
+   改 `--accent-ink: #a5301c`（≈6~7:1），并在令牌旁注明「压白字的场景用 `--on-primary`」。
+3. **播放器「收起」落错页**：播放器是全屏覆盖层，`goBack()` 依赖 `app.pageTrail`，
+   实测「播客页 → 播放 → ⋯ 进单集 → 系统返回 → 收起」会落到 `#/home`。
+   修：22 新增 `playerOrigin` + `mtNotePlayerOrigin/mtTakePlayerOrigin`（只认「非播放器页 → player」，
+   且 `prevHash` 不能是 `#/player/…`——`applyRoute` 同一跳会走两次，第二次会把 origin 覆盖成播放器自己）；
+   07 记 `mtLastRouteHash` 并把 prevHash 传下去；21 的 `[data-mtpc-close]` 改成
+   `history.replaceState(origin) + hashchange`，失败才回落 `goBack()`。
+4. **排行榜序号不可读**：原型 `cover(s,150,{rank})` 渲染的是 `.q-num`（左下 26×26 圆角、`rgba(0,0,0,.55)`、
+   13/700），手机端却是「整条居中的裸白字」，压到 The Daily 这种亮封面上直接看不见。
+   按原型改回深色小方块。
+5. **队列空态贴屏幕左缘**：`.mp-empty` 塞在 `.mp-lrows` 里，规则写的是 `#mtQueueBody > .mp-empty`，
+   子选择器不命中 → x=0。改成后代选择器，空态恢复居中 28px 内边距。
+   同批：本地文件行的副标题把空路径/0 字节也拼进去，出现「· 0 B」半个分隔符，改成过滤空段再 join。
+
+### 门禁
+
+`check_mobile_ui.mjs` 新增 **skin 组 9 项**（总 **105 项**）：底栏 alpha ≥0.78（新旧内核都能过）、
+设置子页返回条对比度 ≥4.5、`.chip.active` 对比度、排行榜序号尺寸/底色/内缩、
+节目页→播放器→收起回节目页、绕经单集页后收起不落首页。设备侧同跑 **105/0**。
+
+其它：`build_player_js.py` 34 模块、`unittest` 652 OK、`check_mobile_shell_guards` 12 OK、
+`check_layers` / `check_arch` / `check_theme_specificity` 全绿。
+
+
+## 第十三轮 · 第二轮试用：播放器芯片 / 封面 / 电台（2026-12-06）
+
+第二轮拿 `prototypes/android-redesign-2026` 的 13 屏截图跟应用 13 屏逐页对照，
+再补一轮功能探针。修掉 7 个问题，门禁 105 → **118 项**，浏览器与模拟器（`--device=127.0.0.1:16384`）
+均 118/0，x86_64 包已重出装机复验。
+
+### 七个已修
+
+1. **设置页「下载与存储」的值抄错**：`mtSettingValue('downloads')` 原来返回
+   `Object.keys(app.played).length + ' 集已听'`（把收听数当成占用），跟下载页「已用 X / 8 GB」自相矛盾。
+   改成累加 `offlineEntries()` 的 `size + transcriptSize`，返回 `已用 X`。设机实测「已用 2 MB」。
+2. **我的页「下载」瓦片角标永远为空**：`paintMeCounts()` 写了七个计数，
+   漏了 `meDownloadCount`，瓦片右上角一直是空白。补 `putCount('meDownloadCount', offlineEntries().length)`。
+3. **播放器「章节 / 队列」芯片把人踢出播放器**：原型 `pv-cover` 的八枚芯片全部
+   `data-act="sheet"`（盖在播放器上的浮层），应用里这两颗直接 `navigate('episode/…')` /
+   `navigate('queue')`，播放页当场关掉、只剩迷你条。改成 `mtPcSheet`：章节列出「时间 + 标题」，
+   点行 seek（当前章标「当前」）；队列列出「接下来播放」，点行走 `playTarget` + 失败提示。
+   `more（⋯）` 仍然进单集页（原型也是弹 more 浮层，但应用的单集页信息更全，保留）。
+4. **播放器封面字母深字压深底**：`.mt-pc-art span` 没写颜色也没居中，继承 `--on-surface`
+   （`#17171a`）压在 `#0f1a20→#3f7a8a` 渐变上，对比不到 1.5，且字母从左上角溢出。
+   改白字 + `display:grid; place-items:center`，并补上列表封面那圈 `.cover-ring`。
+5. **节目页头图 / 单集页封面同一个坑**：`.mp-podart` / `.mp-epart` 也没 `color:#fff`
+   （前者还没居中、没同心圆）。一并补上。单集卡的日期行没有 `margin`，标题却有 `4px 20px`，
+   两者左缘差 20px；日期补 `0 20px` 对齐。
+6. **直播卡台标从正圆变成圆角方块**：原型 `stLogo(live, 64, 18)` 的第三个参数是**字号**，
+   之前被读成 `border-radius:18px`。改回 `border-radius:50%`、字号 18。
+7. **电台「收听」不看播放状态**：按钮文案写死「收听」，已经在播那个台时点下去其实是暂停，
+   看着像没反应；行也没有「正在播」标记。改：`state.stream.id === station.id` 时按钮变
+   「正在听 + 暂停图标」、`article.mp-live` 加 `on`、行加 `.mp-rrow.on` 底色与呼吸小圆点；
+   播放/暂停后立刻重绘；`radioStop()` 末尾派发 `myt:radio-stop`，手机壳据此把状态擦回去。
+
+### 门禁
+
+`check_mobile_ui.mjs` 新增 **radio 组 6 项** + skin 组 3 项（总 **118 项**）：
+- nav 组改写：章节芯片 → 仍留在 `#/player`、浮层两行、点第二行跳到 01:15；
+  队列芯片 → 仍留在播放器、浮层三行；点遮罩后节点被摘掉（240ms 退场）。
+- radio 组：种一页「热门榜」电台缓存（台标指向门禁本地 WAV），点「收听」→ 按钮变「正在听」、
+  行有高亮与呼吸点、台标是正圆；跑完 `Page.reload` 清掉直播态，避免底栏 LIVE 带到后面的播放器断言。
+- skin 组：播放器封面字母白字且居中、节目页头图白字带同心圆、单集页封面白字。
+
+其它：`build_player_js.py` 34 模块、`unittest` 652 OK、`check_mobile_shell_guards` 12 OK、
+`check_layers` / `check_arch` / `check_theme_specificity` 全绿。
+
+### 看过但没改（记着，不是没看见）
+
+- 原型播放器进度条有章节刻度与拖拽气泡（显示时间 + 中文句），手机端只有普通进度条。
+- 原型队列行拖拽柄是 ↕ 箭头，应用是 6 点把手（`MP_SORT`）；功能一致。
+- 原型单集页右上角有 `⋯`，应用放在页内四枚芯片里（加入队列/下载/收藏/分享），功能不缺。
+- 统计页「最近 7 天」在只有一天有数据时看起来像「一根大红柱 + 空白卡」，是数据（4% 的零值柱几乎看不见），
+  与原型的多日形状差异来自数据量，不是布局。
+
+## 第十四轮 · 第三轮试用：阅读页三颗按钮 / 工具面板（2026-12-06）
+
+用户截图指出两件事：点「⋯」弹出来的是一整屏桌面「播放工具」瓦片（原型 reader 根本没设计这一屏，
+13 块瓦片里大半在手机上点了没用）；顶栏 🔍 / Aa / ⋯ 三颗按钮要逐颗验证真伪。另外单词面板
+「本词 01:49」徽标压住了音标。
+
+### 根因（三颗一起查）
+
+1. `⋯` 的 handler 是 `$('dockToolsBtn')?.click()` —— 直接借点桌面那枚按钮，把桌面 `#dockSheet`
+   的 13 块瓦片整屏漏进手机阅读页。而且这一次合成点击继续冒泡到 document 的「点外部关闭」监听，
+   面板一开就被关掉，截图里只剩「点了没反应」。
+2. `🔍` 调 `lazyFn('05-transcript-nav', 'openFind')` —— 模块 id 少一个 `-transport-`，
+   `lazyFn` 找不到实现就静默排队，`#findBar` 永远是 `display:none`。
+3. `Aa` 是 `navigate('settings')` —— 点一下阅读页直接关掉、落到设置页，和原型「就地改排版」不是一回事。
+
+### 重做
+
+- `21-mobile-shell.js` 新增 `mtRdSheet*`：`mtRdSheetHost(title, body)` 生成
+  `grab + head(h3 + 关闭) + body` 的 `.mt-sht` 底部浮层（z-index 97，动画复用 `mtSheetIn/Out`），
+  `mtRdSheetRows/BindRows` 生成原型那套 `sheet-list` 行；三颗按钮分别开 `find / type / more`。
+- **页内查找**：输入行（聚焦时 accent 内描边）+ 实时在**眼前这份文字稿**里搜。搜的是
+  `#transcript .cue` 而不是 `state.cues`——JSON 文字稿与实时 ASR 是两份句表，离线单集里
+  `state.cues` 只有一句 `static`，搜 `whenever` 会得到 0 处。命中行带序号、`<mark>` 高亮、时间；
+  点行关浮层、滚到那句、按 `.stamp` 的秒数 seek。
+- **排版**：字号滑杆 14–24（写 `--mt-rd-fs` / `--mt-rd-fs-on`）、英文字体 衬线/无衬线
+  （写 `.reader` 上的 `--serif`，只影响阅读层）、行距 紧 1.4 / 标准 1.55 / 松 1.9、当前句放大开关。
+  偏好存 `myt-rd-type`，`mtSetReaderMode(true)` 时重新套用。
+- **更多**：7 行按原型排——复制当前句（也改成读 `#transcript .cue.active`；桌面那版 canvas 分享图
+  在 Android WebView 里没有 DownloadListener，`<a download>` 静默失败却照样弹「已保存」）/
+  下载到本地（本地单集副标题写「本集就是本地文件」）/ 收藏 / 标记已听 / 加入播放队列 / 查看单集 /
+  节目信息。收藏与已听的状态用右侧小字「已收藏 / 已听」表示，不再把整行文字染成砖红。
+- `#dockSheet` 在 `html[data-ui="mobile"]` 下 `display:none !important` 彻底下线。
+- 同源 bug 顺手修：三处 `lazyFn('05-transcript-nav', …)`（`isFavorite` / `readTranscriptDoc` /
+  `offlineKeyOf`）改成正确 id；单集页「文字稿预览」空壳就是 `readTranscriptDoc` 一直取不到。
+- 视觉：阅读页隐藏桌面字幕视图给无词级句挂的 `.badge`（「句级 / 官网」紧跟句号）；
+  句与词统一吃 `--mt-rd-fs` / `--mt-rd-lh`；`.word-at` 26dp 药丸 + `#wordPhon` 限宽，
+  「本词 01:49」不再压音标（实测徽标 89×26、`overlap=false`）。
+- 架构：`myt-rd-type` 走 `15-store.js` 的 `readJSON/writeJSON`，并在 `migrateKnownKeys`
+  登记版本 1（`check_arch` 的 localStorage 直连不许再涨）。
+
+### 门禁
+
+`check_mobile_ui.mjs` 新增 `--only=rd` 组 12 项（dockSheet 下线、🔍 开「页内查找」铺满宽贴底、
+关闭摘节点、Aa 开「排版」且不跳 settings、滑杆落盘、⋯ 开「更多」7 行且无壁纸/悬浮窗/AI 学英语瓦片），
+总数 **118 → 132**。模拟器（MuMu `SM_A5360`，WebView 110）实测：查找 `whenever` → 2 处 / 2 行 /
+2 个 `mark`，点第 2 条关浮层并滚到 00:15 那句；排版 21px 落到 `span[lang=en]`
+（`32.55px` 行高、衬线生效、`myt-rd-type` 与 `myt-meta:myt-rd-type` 都落盘）；
+更多 7 行都点得动（收藏写 `myt-favorites`、标记已听写 `myt-played`、队列写 `myt-queue`、
+查看单集 / 节目信息真换路由、下载在本地单集给「已经在本地了」）。
+
+其余：`--only=skin` 16/0、`test_mobile_shell_guards` 12 OK、`unittest` 652 OK、
+`check_layers` / `check_arch` / `check_theme_specificity` 全绿。
+
+## 第十五轮 · 阅读页悬浮播放条按原型重做（2026-12-06）
+
+用户指出「悬浮播放器和原型不一样」。对照原型 `reader()` 的 `.rd-bar`，差得确实远：
+
+| 原型 `.rd-bar` | 之前实现（借桌面 `footer.dock` 改样式） |
+| --- | --- |
+| 顶部 3px 进度线（accent 填充） | 桌面 `.pbar` 被塞进来，时间/总长留着又藏掉，看着像没有 |
+| 时间 `12:45`（12px 600 等宽） | 塞进 `pcontrols` 首位的临时 span |
+| ↺ 旋转箭头 44px（无底色） | 桌面 `−15″` / `+30″` 米色圆形文字按钮 |
+| ▶ 48px、无阴影 | 桌面 `#play` 54px + 桌面阴影（截图里还有一圈白边） |
+| 右侧「收起阅读页」slide 图标 | 桌面「⋯」三点 |
+
+改法：桌面底栏在阅读页整条 `display:none`，由 `21-mobile-shell.js` 自己铺一条
+`.mt-rd-bar`（`mtRdBarEnsure / mtRdBarClick / mtRdBarSync / mtRdBarBindAudio`）：
+- 结构 1:1 原型：`.rb-line > i` 进度线 / `#mtRdTime` / ↺ −15 / 48px 主键（play·pause 两个 svg 靠 `.playing` 翻面）/
+  ↺ +30 / `.sp` 弹性 / slide 收起；
+- 动作全部转发已有按钮（`#back` / `#play` / `#forward`），拿不到时才退回 `seekBy` + `audio.play()`，不重造播放逻辑；
+- `timeupdate / play / pause / durationchange / loadedmetadata / ended` 一处同步「时间 + 进度线宽度 + 播放态」；
+- 符号沿用原型 `i-rotate` / `i-slide` 的 path，不新增全局 sprite。
+
+### 门禁
+
+`--only=rd` 组 12 项 → **25 项**，总 **132 → 145**：
+悬浮条结构（时间 + ↺/▶/↺ + 收起、没有 ⋯）、贴底 12px / 左右各 12px / 高 60 / 顶部 3px 进度线、
+主键 48px 且 `box-shadow: none`、桌面 `footer.dock` 在阅读页整条下线、点 ↺ 时间真的变、
+点主键播放态翻面再点回去、点收起离开阅读层且条跟着藏起来。
+
+模拟器（MuMu，WebView 110）实测：条高 60 / 左 12 / 底 12 / 进度线 3px / 主键 48×48 / 条底 `rgb(255,255,255)`；
+00:17 → 点 ↺ 变 00:47（进度线 14.59% → 39.59%）；播放态 `playing` 类正确翻面，暂停/播放各一次都生效。
+
+其余：`unittest` 652 OK、`check_layers` / `check_arch` / `check_theme_specificity` / `test_mobile_shell_guards` 全绿。
+
+## 第十六轮 · 阅读页支持「双语 / 仅英文 / 仅中文」（2026-12-06）
+
+用户一句「支持双语单语切换」。之前手机端根本没有入口：`reader.lang` 只在桌面设置页和
+`#dockLangBtn` 上改，手机壳把 `footer.dock` 藏了（第十五轮起整条下线），阅读页里换不了。
+
+### 落点：Aa 排版浮层顶部
+
+原型 `sheetBody()` 的 `'trans'` 屏（并排显示 / 点按显示 / 关闭）只挂在**横屏播放器**的
+`ll-sec` 里，竖屏 reader 顶栏没有；为了竖屏 reader 顶栏 1:1 不塞第五颗按钮，
+把三档收进已有的 `Aa 排版` 浮层第一行，用原型 `.opt` / `.seg` 那套视觉（`.mt-sht-opt` + `.mt-sht-seg`）：
+
+- 文案：`译文` + 副标题「英文与中文怎么排」，三档 `双语 / 仅英文 / 仅中文`；
+- 这一集没有中文（`state.zhVtt` 空且 `state.cues` 里没有 `zh`）时，「仅中文」置灰并提示「这一集还没有中文文字稿」；
+- 写的是**同一条共享偏好** `reader.lang`（`myt-reader`），桌面设置页和 `#dockLangBtn` 看到的是同一个值；
+- 切换后 `mtRebuildCues()`（有 vtt）或 `renderCues()`（纯 JSON 稿）重渲染，40ms 后
+  `paint(true)` 补回当前句高亮与竖条，底部 toast「已显示双语 / 只显示中文 / 只显示英文」。
+
+默认值从 `'en'` 改成 `'both'`：原型 reader 每句都是英+中，双语节目一进来只给英文像「没译文」。
+
+### 顺带修掉的真 bug：词级 JSON 的 `zh` 字段被丢掉
+
+验证时发现「切仅中文，正文还是英文」。根因不在切换逻辑，在 `subtitles/kernel.js` 的 `parseJson`：
+它只从 `body`（`en\nzh` 拼一行）里分语言，而 `<audio>.transcript.json` 这个契约把译文放在同段的
+`zh` 字段里（`segments[{start,end,text,zh}]`）。结果 `zhVtt` 恒为 `null`，`merge` 里
+`lang==='zh' && !cues.some(c=>c.zh)` 又把语言退回 `en`——「仅中文」看着像没反应，
+双语模式也永远只有英文行（前几轮阅读页截图里一直没有中文行就是这个）。
+
+改法：`parseJson` 额外认 `s.zh`（`zhText = split.zh || s.zh.trim()`），没有 `body` 时
+`text` 照旧当英文；`tests/test_player.py` 加 `test_parse_json_reads_zh_field`
+（英文行不变 / `zh` 进 `zhVtt` / 双语挂 `.zh` / 没译文的那句留空不串行 / 仅中文换正文）。
+
+### 验收
+
+门禁总数 **145 → 150**：`--only=rd` 组断言排版浮层 8 个 `.seg`（含 `langSegs === 3`）、
+「切仅英文写回 `myt-reader` 且档位跟随」「译文双语可命中」「切回双语同样落盘并回选」。
+
+模拟器（MuMu，WebView 110，x86_64 debug 包重装）实测 8 段 fixture：
+- 清掉 `myt-reader` 重进 → 默认双语，`#transcript .zh` 8 个，当前句高亮 + `00:05` 时间戳；
+- 切「仅中文」→ 首句 `00:05 每次灯灭，我都会回到楼梯间。`，`.zh` 0 个，`.cue.active` 与时间戳保留；
+- 切「仅英文」→ 首句回到英文；
+- 切回「双语」→ `.zh` 恢复 8 个、仍停在当前句。
+
+其余：`unittest` 653 OK、`test_mobile_shell_guards` 12 OK、`check_layers` / `check_arch` /
+`check_theme_specificity` 全绿、`check_ui --launch --diff` 39/0（默认改双语后桌面布局指纹未变）。
+
+## 第十六轮补 · 电台页「不和谐」：左缘参差 + 药丸切内容（2026-12-06）
+
+用户截图指出电台页看着乱。量下来两处是硬伤：
+
+1. **直播卡、chip 行比标题多缩进 20**：`.mp-live { margin: 8px 20px 0 }`、`.mp-chips { padding: 0 20px }` 都写在
+   `.mp-sec`（`padding: 0 20px`）里面，20 吃两遍——卡片左缘 40、宽 280，标题/电台行左缘 20、宽 320；
+   骨架态 `.mp-live-skel` 一样多缩进 20。改成卡片 `margin: 8px 0 0`、段落内 chip 行 `margin: 0 -20px`
+   （全出血滚动、首枚 chip 回到 20）、骨架同步。实测三处左缘都回到 20，卡片宽 = 行宽 = 320。
+2. **迷你药丸把内容切一半**：药丸是 `position: fixed` 浮层，滚动区只加了 `padding-bottom`，
+   首屏正好把 chip 行切成上下两半。改成「有在播时滚动区收在药丸上方」：
+   `.app:has(> .mini-player:not([hidden])) .shell-main { margin-bottom: calc(--nav-h + --safe-b + 76px) }`，
+   药丸坐标不动（仍悬在底栏上方 8），内容不再从它身下穿过；`:has` 在 WebView 110 上可用（站点已在用）。
+
+门禁 150 → **152**：电台组加「直播卡 / chip 行 / 标题 / 行四个左缘同一条线、卡片宽等于行宽」与
+「有正在播放时 `main.bottom` 在药丸上方且间距 ≤20」。模拟器（MuMu，x86_64 debug 重装）实测：
+左缘全 20、卡宽 320、`main.bottom 476` / 药丸 `top 484`（8px 缝）；首页 / 播客库 / 设置同一条占位，
+`check_ui --launch --diff` 39/0 未动桌面。
+
+### 追加：药丸改回原型穿透（同日，用户拍板）
+
+上一小节第 2 条（把滚动区收在药丸上方）已**回退**：用户对照原型要求「内容穿透药丸」。
+原型 `.minibar` 是 `absolute; bottom:96px` 悬浮在滚动区上，内容从它身下走过、不另留占位。
+
+现在只保留滚动区自身的 `padding-bottom`（`--nav-h + --safe-b + 100px`）：
+
+- 静置时药丸压住列表行（与原型的既定观感一致），chip 行正好压在药丸上沿；
+- 滚到底时最后一行仍在药丸上方留 60px（实测 `last.bottom 424` / `pill.top 484`）。
+
+门禁那条断言改成反向：`shell-main` 的 `margin-bottom === 0` 且 `main.bottom > pill.top`（穿透），
+防止以后又有人加 `margin-bottom` 把滚动区缩上去。总数仍 152。
+
+### 第十八轮：三张截图（网格 / 合集 / 周柱）+ 设置页切页闪一下
+
+用户给了播客库、发现合集、本周收听三张图（「封面一高一低」「其余两张不和谐」），
+外加一句「打开设置动画为什么会当前页面先闪一下才切换」。四个问题都是先写探针量出来再动的：
+
+1. **切页「先闪一下」= 旧页播了进场关键帧**：`mtRouteDirection` 在切页前就写了
+   `html[data-mt-dir="push"]`，此刻旧页仍是 `.page.active` → 命中 `… .page.active { animation: mtInPush }`
+   （0,4,1 压过基础 `.page.anim-page-leave{animation:none}`），于是旧页先淡到 0 再带 0.34→0.65
+   透明度滑回来（探针逐帧 opacity：`0/0/0/0.338/0.647`）。修法：加一条同权重、写在后面的
+   `html[data-ui="mobile"][data-mt-dir] .page.anim-page-leave{animation:none;opacity:0;translate:-12% 0}`，
+   并把 `mtInPush/mtInPop` 里的 `opacity` 去掉。
+2. **切页后整屏空白 120ms**：进场 `animation-delay:120ms` + `opacity:0` 起，而旧页在切页那一刻
+   就 `display:none`（原型靠「旧页截图层」兜底）。修：delay 归零，动画只做位移不做透明度，
+   画面由「旧页 200ms 线性淡出」兜住。实测 `leaveAnim==="none"`、`worstBlankRun===0`。
+3. **播客库两列封面一高一低 9px**：`.mp-pcell` 是 `<button>`，Chrome 把按钮内容竖直居中，
+   同一行里名字一行的那张被拉伸后封面被下推。修：`.mp-pgrid > .mp-pcell` 显式
+   `display:flex; flex-direction:column; justify-content:flex-start`。
+4. **精选合集卡「不和谐」三处**：`margin: 0 -20px` 全出血（比标题宽 40）、简介 `slice(0,80)` 断在
+   `conn` 词中间、副标题「4 个节目」但只渲染 3 张封面且集数只加了那 3 个。修：卡片 `margin: 0 0 12px`、
+   简介按词边界切 96 字 + 两行 `-webkit-line-clamp`、渲染整组封面（>12 才截断、行内横滑）+ 集数同源。
+   实测「4 个节目 · 共 1329 集」对应 4 张封面，卡 20→340。
+5. **本周收听柱子语义反转**：`.on` 用的是 `i === 0`（是不是今天）而不是「有没有听过」，
+   真机上是「今天 0 秒一根红柱、听过的那天一根灰柱」；「我的 · 本月收听」同款，一并修。
+   顺带 `<i>` 的 `width:6px` 会把 flex 相邻柱撑到 233 宽 —— 空天改用**背景图**画圆点
+   （`background-size:6px 4px`），`span.today` 加粗标今天。
+
+门禁 152 → **163**：lib 组加封面齐平（现造一行短名 + 两行长名）、disc 组加合集内缩与两行截断、
+stats 组加周柱/月柱（补种 `myt-subs`，否则首页走空态没有 `.mp-week`）、motion 组加
+「退场页不播进场帧 + 全程无空屏」。模拟器（x86_64 debug，pid 11519）实测：封面 top 274/274、510/510，
+合集卡 20→340 且 4 张封面，周柱 6 点 + 1 红柱 34px + 「日」700，转场 `minOp 1 / blank 0`。
+`check_mobile_ui` 163/0、`unittest` 653 OK、`check_ui --launch --diff` 39/0。
+
+## 第十九轮（2026-12-06）· 发现页排行榜换成真 Apple 榜单
+
+用户一句话：「排行榜点击是其他页面」。探针先量出两件事：
+
+- 点排行榜**卡片** → `#/podcast/the-daily`，正常；
+- 点标题右侧那颗 `美国 · 总榜 ›` → `hash=#/search`、页面标题变「搜索我的播客」——这就是
+  「其他页面」。原码写死 `data-route="search"`（原型 `app.js:218` 那颗按钮是
+  `data-act="toast" data-arg="切换地区"`，原型没有榜单详情页）。
+
+顺着这条线发现口径本来就是假的：桌面端早就有 `app.chart`（Apple 前 50，`loadChart` /
+`setChartStorefront` / `setChartCategory` / `CHART_STORES` / `onlineRowHTML` 全在 06 层），
+手机端却一直拿「本站目录按集数」凑 8 张、标题硬写「美国 · 总榜」。于是不是改 route，而是整块重做：
+
+1. **发现页那一节改吃真榜单**：`mtChartSectionHTML()` 出 `[data-mtchart="open"]` 胶囊，
+   标题按当前 `storefront/category` 显示「中国大陆 · 总榜」「美国 · 喜剧榜」；
+   卡片 `chart.rows`（前 8），无数据且 `chartSupported()` 时 `mtChartPull()` 拉一次再重画那一节；
+   浏览器模式（`chartSupported()=false`）回落本站目录，标题写「本站 · 按集数」，仍是 8 张。
+2. **点标题开 `#mtChartSheet` 浮层**：22 地区 chips + 总榜/10 分类 chips + 前 50 行，
+   行内按状态出「订阅 / 已订阅 / 打开」；点地区 `setChartStorefront`、点分类 `setChartCategory`、
+   失败 `data-mtchart-retry` 重拉。浮层**必须挂 `document.body`**——挂 `#page-discover`
+   会被 `> *:not(#mtDiscoverBody){display:none!important}` 压成 h=0。
+3. `mtChartWatch()` 400ms 盯 `chart.loading`：浮层边拉边刷，取完 `mtRepaintChartSection()`
+   让页面那一节跟着换地区/分类（同一次取数两处同步）；关闭浮层时若还在 loading 继续盯完，
+   否则页面停在回落卡片上。
+4. **外站卡点开的「节目详情」弹窗在手机上版式是坏的**：`.online-detail*` 在这套手机样式里
+   一条都没有，封面 700px 撑满、标题贴左缘被切、正文零内边距。补 `html[data-ui="mobile"]
+   .online-detail { padding: 2px 20px 6px }` + hero 横向（封面 96×96、标题在右、
+   简介 `max-height:30vh` 可滚），封面首字母 `span` 在桌面 `z-index:0` 压 `img`，手机端补
+   `img{z-index:1}`。
+
+门禁 163 → **169**：disc 组加「入口无 `data-route`/`href`」「入口可命中」「浮层打开且
+`hash` 仍 `#/discover`、面板 ≥ 半屏、`regions>=20`、`cats>=6`」「默认总榜选中」
+「关掉后节点摘除、路由不变」（关浮层必须点 `#mtChartSheet .mt-chart-x`，用
+`[data-mtchart-close]` 会命中全屏 scrim）。模拟器（x86_64 debug，pid 13137）实测：
+标题「中国大陆 · 总榜」、卡片 声动早咖啡/凹凸电波/岩中花述、浮层 50 行、切美国后页面同步、
+外站卡弹窗封面 96 且标题不切、正文可滚。
+`check_mobile_ui` 169/0、`unittest` 653 OK、`check_layers` / `check_arch` / `check_theme_specificity`
+全绿、`check_android_shell` 56/58。**仍红两条**：A34 / A34b —— 队列行左滑露出「移除」
+从未实现（`src/player-js/` 里搜不到 `swiped` / `mt-swipe-act`），留作下一轮。
+
+
+## 第十九轮续（2026-12-06）· 同类入口审计：两处「点它却落到别处」
+
+用户接着说「继续找相似bug」。做法不是再猜一个页面，而是把手机端**可见**的入口逐个走一遍
+（`offsetParent` + `getBoundingClientRect()>0` 过滤掉桌面残留在手机壳里 0×0 的废按钮），
+记录「点了之后 hash / 打开的浮层」，再按「文案说的」对「实际去的」逐条核。走完 17 个页面
+（home / discover / library / radio / me / stats / history / queue / downloads / favorites /
+bookmarks / notes / listening / local / inbox / settings / search），字典里两处对不上：
+
+1. **「书签」→ 收藏**。`07-routes-pages.js` 里 `page === 'bookmarks'` 只要字幕插件没开就
+   `navigate('favorites')` 直接走人（桌面靠这个避免空页）。手机端用户点「书签」，看到的是
+   「收藏」列表且毫无提示 —— 与发现页排行榜那颗 `data-route="search"` 同一类。
+   改：手机不静默改道，留在书签页，空态写「书签来自文字稿：在句子上点 ☆ 收藏当前句才会出现在
+   这里。」+ `data-mt-pane="modules"` 按钮直达「设置 · 模块开关」；新增
+   `mtGotoSettingsPane(key)`，按 `.settings-pane.active` 是否真的切过去重试（最多 8 次 × 100ms），
+   不写死一次 240ms 的延时（设置页是异步渲染，点早了就空转）。桌面保持原行为。
+2. **搜索分段「生词」其实是「文字稿库」**。`21-mobile-shell.js` 的 chips 表写
+   `['library', '生词']`，而桌面同名 tab 叫「文字稿库」；且文字稿模块关着时这两个 chip 照样出，
+   点下去桌面 `renderSearch` 会静默把 `library/transcripts` 退回 `all`，看着像「点了没反应」。
+   改：文案对齐「文字稿库」；`mtSubtitlesOn()`（`lazyFn('04-local-audio-plugin-host','subtitlePluginOn')`）
+   为假时只出「全部 / 节目 / 单集」，paint 时当前 tab 不在 chips 里回落 `all`。
+
+顺带排掉的假阳性（都实测正常，别当 bug 改）：`主题外观›` 落在 `#/settings` 后 **确实** 切到了
+`pane-theme`（之前量的 `.pane.on` 类名是错的，手机用的是 `.settings-pane.active`）；
+`全部功能›` 打开的是「更多」面板（列出全部模块，不是搜索页）；`换一批` 在 demo 只有 4 条推荐时
+offset+5 会绕回同一组；发现页那三颗 `data-discover-tab` 在手机端是 0×0 的桌面残留，用户点不到。
+
+门禁 169 → **176**：新增 `me` 组 7 条 —— 书签留在书签页、空态文案与出口按钮、按钮直达
+`pane-modules`、主题外观直达 `pane-theme`、搜索 chips 不再有「生词」、模块关时只有 3 个 chip。
+新组收尾要 `location.hash='#/home'`：第一版停在 `#/search`（整屏搜索 + `mt-search-mode`），
+紧跟的 skin 组 7 条「收起 / …」全被 `#app` 挡住，变成假红 —— 这条也写进 AGENTS 已知坑。
+实测 `check_mobile_ui` 176/0、`unittest` 653 OK、`check_layers` / `check_arch` /
+`check_theme_specificity` 全绿；模拟器（x86_64 debug，pid 14156）上「书签」留在书签页、
+搜索 chips 是「全部 / 节目 / 单集 / 文字稿 / 文字稿库」。
+
+## 第十九轮续二（2026-12-06）· 队列行左滑「移除」
+
+待做清单里第一条。`check_android_shell` 的 A34/A34b 早就写着「左滑露出移除、点掉后行被移除」，
+但 `src/player-js/` 全局搜不到 `swiped` / `mt-swipe-act` —— 功能从来没实现过，那两条一直红。
+
+实现（`21-mobile-shell.js` + `player-mobile.css`）：
+
+1. `paintQueueMobile` 每行外面套一层 `.mp-swipe`（`overflow:hidden` 夹住红块）：
+   `<div class="mp-swipe" data-qidx="i"><button class="mt-swipe-act" data-remove-queue="i">移除</button><div class="mp-qrow" …>…</div></div>`。
+2. `mtQueueSwipeBind()`（幂等，`window.__mtQueueSwipeBound`）document 级 pointerdown / move / up：
+   位移 >8px 才分轴，横向才接管、竖向交还滚动；拖动时 `.is-dragging` 关掉 transition；滑过 56dp
+   停在 -88px 并置 `data-swiped="1"`；滑开一行会收起其他行。
+3. **红块自己处理移除**：capture click 里命中 `.mtQueueBody .mt-swipe-act` 就
+   `preventDefault + stopPropagation` → `app.queue.splice` → `saveQueue` → `renderQueue` →
+   `paintQueueMobile()`。只交给 desktop 的 `[data-remove-queue]` 会「数据变了、手机列表没重绘」，
+   A34b 就一直 `rows=2 stillOpen=true`。
+4. `touch-action: pan-y`（`.mp-swipe .mp-qrow`）：不写这条，真机上横向手势会被 WebView 判成滚动、
+   直接发 `pointercancel` 把指针收走 —— adb 真手势实测 trace 是
+   `pointerdown → pointermove → pointercancel`，`pointerup` 根本不发，怎么滑都不动。
+   浏览器里 pointer 事件不受影响，所以门禁绿、真机红，这条坑单独记进 AGENTS。
+
+被左滑壳顺手拆掉的东西：`mtBindQueueDrag` 原来拿 `row.parentElement` 当拖动容器，套壳后每层只有
+一个行、永远排不动（门禁「拖动后顺序变了」红）。改成「容器 = 行的父节点且必须是 `.mp-swipe`，
+移动的也是这层壳，`cells()` 用 `host.children` 过滤」，没有壳的 `.mp-qrow`（单集章节页）直接不参与；
+换成 `#mtQueueBody` + `querySelectorAll('.mp-swipe')` 会让单集章节的 `insertBefore` 抛
+`NotFoundError`（门禁「运行期没有未捕获异常」红）。
+
+门禁：`check_android_shell` 58/58（A34/A34b 改测手机行 `#mtQueueBody .mp-qrow` + `.mt-swipe-act`）；
+`check_mobile_ui` 176 → **178**，qdrag 组补两条（左滑 120dp 露出「移除」并停在 -88dp；点掉后
+行真的少一条且红块收起），测完 `hashForce(playerHash)` 回播放器，否则紧跟的 skin 组 7 条假红。
+本次账：`check_mobile_ui` 178/0、`check_android_shell` 58/58、`unittest` 653 OK、
+`check_layers`（1287 顶层函数 / 34 模块）、`check_arch`、`check_theme_specificity` 14/14 全绿。
+

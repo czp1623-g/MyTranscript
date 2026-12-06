@@ -21,7 +21,11 @@ sys.modules["google"].genai.types = sys.modules["google.genai.types"]
 for _attr in ("Client", "GenerateContentConfig"):
     if not hasattr(sys.modules["google"].genai, _attr):
         setattr(sys.modules["google"].genai, _attr, object)
-sys.modules.setdefault("feedparser", types.ModuleType("feedparser"))
+# 只有环境里真没有 feedparser 时才补空壳：以前无条件 setdefault，
+# 谁先跑到就把真模块挤掉，同一进程后面的 RSS 缓存测试会变成
+# "module feedparser has no attribute parse"。
+if importlib.util.find_spec("feedparser") is None:
+    sys.modules.setdefault("feedparser", types.ModuleType("feedparser"))
 
 MODULE = Path(__file__).parents[1] / "scripts" / "run_pipeline.py"
 SPEC = importlib.util.spec_from_file_location("run_pipeline", MODULE)

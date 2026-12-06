@@ -451,7 +451,7 @@ function coverAttrs(url, px) {
   if (!url) return '';
   const small = smallArtwork(url);
   return ' data-art="' + esc(coverSrc(url, px)) + '" data-px="' + (px || 0) +
-    '" data-small="' + (small ? '1' : '0') + '" data-raw="' + esc(small || url) + '"';
+    '" data-small="' + (small ? '1' : '0') + '" data-raw="' + esc(small || url) + '" data-cover-err="1"';
 }
 
 function coverFallbackAllowed(img) {
@@ -471,7 +471,15 @@ function coverOnError(img) {
   }
   if (typeof img.remove === 'function') img.remove();
 }
-if (typeof window !== 'undefined') window.__coverErr = coverOnError;
+if (typeof window !== 'undefined') {
+  window.__coverErr = coverOnError;
+  // CSP 禁止内联 onerror="..."（整张页面会刷 "Refused to execute inline event handler"，
+  // 且封面加载失败后不会回落）。error 不冒泡，只能用捕获阶段统一接住。
+  document.addEventListener('error', event => {
+    const img = event.target;
+    if (img && img.tagName === 'IMG' && img.dataset && img.dataset.coverErr) coverOnError(img);
+  }, true);
+}
 
 function backfillWallArt() {
   

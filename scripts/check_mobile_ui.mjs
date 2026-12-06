@@ -374,7 +374,10 @@ try {
   const localSaved = await evalJS("localStorage.getItem('myt-local')");
   localBackup = localSaved;
   const queueSaved = await evalJS("localStorage.getItem('myt-queue')");
-  seededKeys.push({ key: 'myt-local', was: localSaved }, { key: 'myt-queue', was: queueSaved });
+  const radioCacheSaved = await evalJS("localStorage.getItem('myt-radio-cache')");
+  const radioPrefsSaved = await evalJS("localStorage.getItem('myt-radio-prefs')");
+  seededKeys.push({ key: 'myt-local', was: localSaved }, { key: 'myt-queue', was: queueSaved },
+    { key: 'myt-radio-cache', was: radioCacheSaved }, { key: 'myt-radio-prefs', was: radioPrefsSaved });
   const fixture = [{
     id: EP_ID,
     title: '门禁测试单集',
@@ -395,6 +398,18 @@ try {
   await evalJS(`(() => {
     localStorage.setItem('myt-local', ${JSON.stringify(JSON.stringify(fixture))});
     localStorage.setItem('myt-queue', ${JSON.stringify(JSON.stringify(queueFixture))});
+    // 电台：目录接口是网络的，别在门禁里赌它——把「热门榜」这一页塞进缓存，
+    // 台标指到本地 fixture WAV，点「收听」就能真的进直播态（用来验按钮/行高亮跟着状态走）。
+    localStorage.setItem('myt-radio-prefs', ${JSON.stringify(JSON.stringify({ tab: 'top', sort: 'click' }))});
+    localStorage.setItem('myt-radio-cache', ${JSON.stringify(JSON.stringify({
+      [JSON.stringify({ limit: '60', hidebroken: 'true', order: 'clickcount', reverse: 'true' })]: {
+        at: Date.now(),
+        rows: [{
+          id: 'gate-radio', name: 'Gate Radio 门禁台', url: SERVE + AUDIO_PATH,
+          country: 'CN', code: 'FM 99.0', tags: ['news'], bitrate: 128, codec: 'MP3',
+        }],
+      },
+    }))});
     // 清掉上一轮可能残留的播放态，避免 hash 相同导致不重渲染
     try { localStorage.removeItem('myt-progress'); } catch (e) {}
     return 1;
@@ -717,24 +732,298 @@ try {
     check('下载：给出明确结果（开始下载 / 失败）', /下载/.test(toast), `toast="${toast}"`);
   }
 
+  if (!ONLY || 'radio'.includes(ONLY)) {
+    // 电台：点「收听」后按钮要变「正在听 / 暂停」，被播的那一行打上高亮 + 呼吸点。
+    // 原来按钮文案写死「收听」，点已经在播的台（其实是暂停）看着像没反应。
+    await load('#/radio');
+    const heroBtn = await evalJS(`(() => { const b = document.querySelector('.mp-live-btn'); return b ? b.textContent.trim() : ''; })()`);
+    check('电台：直播卡渲染出门禁台且按钮是「收听」', heroBtn === '收听', `btn="${heroBtn}"`);
+    await tapOk('电台「收听」可命中', '.mp-live-btn');
+    await sleep(2000);
+    const liveState = await evalJS(`(() => ({
+      btn: ((document.querySelector('.mp-live-btn') || {}).textContent || '').trim(),
+      live: document.body.classList.contains('live-stream'),
+      onRows: document.querySelectorAll('.mp-rrow.on').length,
+      dot: !!document.querySelector('.mp-rrow-dot'),
+    }))()`);
+    check('电台：点后按钮变「正在听」', !!liveState && liveState.btn === '正在听', JSON.stringify(liveState));
+    check('电台：正在播的行有高亮与呼吸点', !!liveState && liveState.onRows >= 1 && liveState.dot, JSON.stringify(liveState));
+    /* 直播卡 / chip 行曾经在 .mp-sec 的 20 之外又各吃一遍 20：卡片比标题和行缩进一截、
+       宽度也窄 40，整页左缘参差。三个左缘必须都落在同一条线上。 */
+    const radioAlign = await evalJS(`(() => {
+      const left = el => el ? Math.round(el.getBoundingClientRect().left) : -1;
+      const page = document.querySelector('.page.active');
+      const h2 = page && page.querySelector('.mp-sec .mp-head h2');
+      const live = page && page.querySelector('.mp-live');
+      const chip = page && page.querySelector('.mp-chips .mp-chip');
+      const row = page && page.querySelector('.mp-rrow');
+      return {
+        h2: left(h2), live: left(live), chip: left(chip), row: left(row),
+        liveW: live ? Math.round(live.getBoundingClientRect().width) : 0,
+        rowW: row ? Math.round(row.getBoundingClientRect().width) : 0,
+      };
+    })()`);
+    check('电台：直播卡与 chip 行跟标题、行左缘齐平（不多缩进 20）',
+      !!radioAlign && radioAlign.live > 0 && radioAlign.live === radioAlign.h2 && radioAlign.chip === radioAlign.h2 &&
+        radioAlign.liveW === radioAlign.rowW,
+      JSON.stringify(radioAlign));
+    /* 药丸照原型是「内容从它身下穿过」的浮层：滚动区不另留占位，
+       最后一项仍要能靠 padding-bottom 滚到药丸上方看全。 */
+    const dockGeom = await evalJS(`(() => {
+      const pill = document.querySelector('.mini-player');
+      const main = document.querySelector('.shell-main');
+      if (!pill || pill.hasAttribute('hidden') || !main) return null;
+      const p = pill.getBoundingClientRect(), m = main.getBoundingClientRect();
+      return {
+        pillTop: Math.round(p.top), pillBottom: Math.round(p.bottom), mainBottom: Math.round(m.bottom),
+        over: Math.round(m.bottom - p.top),
+        pad: getComputedStyle(main).paddingBottom,
+        margin: getComputedStyle(main).marginBottom,
+      };
+    })()`);
+    check('电台：药丸照原型压在内容上（滚动区不缩、内容从它身下穿过）',
+      !!dockGeom && dockGeom.over > 0 && dockGeom.margin === '0px', JSON.stringify(dockGeom));
+    const logoShape = await evalJS(`(() => {
+      const el = document.querySelector('.mp-live-logo');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), radius: getComputedStyle(el).borderRadius };
+    })()`);
+    check('皮肤·直播卡台标是正圆（原型 stLogo 第三个参数是字号不是圆角）',
+      !!logoShape && logoShape.radius === '50%', JSON.stringify(logoShape));
+    await tapOk('电台「正在听」可命中（暂停）', '.mp-live-btn');
+    await sleep(600);
+    // 直播态是内存里的，不重载会一路带到后面的播放器断言（底栏挂着 LIVE）
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1600);
+  }
+
   if (!ONLY || 'nav'.includes(ONLY)) {
+    // 章节 / 队列：原型（pv-cover 的 .chips）八枚芯片全是盖在播放器上的浮层。
+    // 原来这两颗直接 navigate 到单集页 / 队列页，播放器当场被关掉、只剩迷你条。
     await load(playerHash);
     await tapOk('章节芯片可命中', '[data-mtpc-action="chapter"]');
-    await sleep(800);
+    await sleep(600);
     const h1 = await hashNow();
-    check('章节：跳到单集页', h1.includes('#/episode/local-files/'), h1);
+    const chapRows = await evalJS(`(() => {
+      const sheet = document.getElementById('mtPcSheet');
+      return sheet ? [...sheet.querySelectorAll('[data-pcs]')].map(row => row.textContent.trim()) : [];
+    })()`);
+    check('章节：留在播放器上弹浮层（不再掉出播放页）', h1.includes('#/player/') && chapRows.length === 2, `hash=${h1} rows=${chapRows.length}`);
+    await tapOk('章节浮层第二段可命中', '#mtPcSheet [data-pcs="1"]');
+    await sleep(600);
+    const chapSec = await curSec();
+    check('章节：点行把播放位置跳到 01:15', Math.abs(chapSec - 75) <= 3, `cur=${chapSec}s`);
 
     await load(playerHash);
     await tapOk('队列芯片可命中', '[data-mtpc-action="queue"]');
-    await sleep(800);
+    await sleep(600);
     const h2 = await hashNow();
-    check('队列：跳到队列页', h2.includes('#/queue'), h2);
+    const queueRows = await evalJS(`(() => {
+      const sheet = document.getElementById('mtPcSheet');
+      return sheet ? [...sheet.querySelectorAll('[data-pcs]')].length : 0;
+    })()`);
+    check('队列：留在播放器上弹浮层，列出队列条目', h2.includes('#/player/') && queueRows === 3, `hash=${h2} rows=${queueRows}`);
+    // 同一 hash 的 load() 不会重载文档，浮层还盖着；点遮罩关掉（顺便验退场）
+    await tapOk('浮层遮罩可命中', '#mtPcSheet [data-pcs-close]');
+    await sleep(500);
+    const sheetGone = await evalJS("!document.getElementById('mtPcSheet')");
+    check('浮层：点遮罩后摘掉节点（240ms 退场）', sheetGone, `closed=${sheetGone}`);
 
     await load(playerHash);
     await tapOk('译文芯片可命中', '[data-mtpc-action="translate"]');
     await sleep(800);
     const reader = await evalJS("document.body.classList.contains('reader-open')");
     check('译文：打开阅读层（body.reader-open）', reader, `reader-open=${reader}`);
+  }
+
+  /* ---------- 第十四轮：阅读页顶栏三颗按钮（🔍 / Aa / ⋯）各开自己的浮层 ----------
+     旧实现：🔍 调的模块 id 少一个 ‑transport‑（永远排在被等队列里，点了没反应）；
+     Aa 直接跳 #/settings 把人踢出阅读页；⋯ 点桌面 dock 的 #dockToolsBtn，
+     打开的是原型里根本不存在的 13 块瓦片，而且那次点击还会冒泡去触发「点外部关闭」。
+     这一组只看结构与绑定：三颗各开 .mt-sht、标题对、控件在、桌面面板在手机端彻底下线。 */
+  if (!ONLY || 'rd'.includes(ONLY)) {
+    await load(playerHash);
+    if (!(await evalJS("document.body.classList.contains('reader-open')"))) {
+      await tapOk('阅读页：译文芯片进阅读层', '[data-mtpc-action="translate"]');
+      await sleep(800);
+    }
+    const dockHidden = await evalJS(`(() => {
+      const s = document.getElementById('dockSheet');
+      return s ? getComputedStyle(s).display : 'missing';
+    })()`);
+    check('阅读页：桌面 #dockSheet 在手机端下线（不再漏 13 块瓦片）', dockHidden === 'none', `display=${dockHidden}`);
+
+    /* 底部悬浮条：原型 reader 的 .rd-bar = 时间 / ↺ / ▶ / ↺ / 收起 + 顶部进度线。
+       以前是把桌面 footer.dock 整条借过来（−15″ / +30″ 米色文字按钮 + 桌面 ⋯ + 带阴影的播放键）。 */
+    const rdBar = await evalJS(`(() => {
+      const b = document.getElementById('mtRdBar');
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      const line = b.querySelector('.rb-line');
+      const main = b.querySelector('.mt-rd-ctl.main');
+      return {
+        shown: getComputedStyle(b).display !== 'none',
+        h: Math.round(r.height),
+        left: Math.round(r.left),
+        right: Math.round(window.innerWidth - r.right),
+        bottom: Math.round(window.innerHeight - r.bottom),
+        lineH: line ? Math.round(line.getBoundingClientRect().height) : -1,
+        fill: (b.querySelector('#mtRdBarFill') || {}).style ? b.querySelector('#mtRdBarFill').style.width : '',
+        time: (b.querySelector('#mtRdTime') || {}).textContent || '',
+        skips: [...b.querySelectorAll('[data-rd-skip]')].map(x => x.dataset.rdSkip),
+        play: !!b.querySelector('[data-rd-toggle]'),
+        collapse: !!b.querySelector('[data-rd-collapse]'),
+        dots: b.textContent.indexOf('⋯') > -1,
+        shadow: main ? getComputedStyle(main).boxShadow : 'missing',
+        mainSize: main ? [Math.round(main.getBoundingClientRect().width), Math.round(main.getBoundingClientRect().height)] : [],
+        dockDisplay: getComputedStyle(document.querySelector('footer.dock')).display,
+      };
+    })()`);
+    check('阅读页：底部是原型 .rd-bar（时间 + ↺ / ▶ / ↺ / 收起，没有桌面 ⋯）',
+      !!rdBar && rdBar.shown && rdBar.play && rdBar.collapse && rdBar.skips.join(',') === '-15,30' && !rdBar.dots,
+      JSON.stringify(rdBar));
+    check('阅读页：悬浮条贴底 12px、左右各 12px、高 60、顶部 3px 进度线',
+      !!rdBar && rdBar.h === 60 && rdBar.left === 12 && rdBar.right === 12 && rdBar.bottom <= 40 && rdBar.lineH === 3,
+      JSON.stringify(rdBar));
+    check('阅读页：主键 48px 且没有桌面那圈阴影',
+      !!rdBar && rdBar.mainSize.join('x') === '48x48' && rdBar.shadow === 'none', JSON.stringify(rdBar && { s: rdBar.mainSize, shadow: rdBar.shadow }));
+    check('阅读页：桌面 footer.dock 在阅读页整条下线（不再被借成控制条）',
+      !!rdBar && rdBar.dockDisplay === 'none', `dock=${rdBar && rdBar.dockDisplay}`);
+
+    const barTime = () => evalJS("((document.getElementById('mtRdTime') || {}).textContent || '')");
+    const t0 = await barTime();
+    await tapOk('阅读页：悬浮条 +30 可命中', '[data-rd-skip="30"]');
+    await sleep(600);
+    const t1 = await barTime();
+    check('阅读页：点 ↺ 真的把进度往前推（时间跟着变）', t1 !== t0 && /\d:\d\d/.test(t1), `${t0} → ${t1}`);
+
+    const playingNow = () => evalJS("document.getElementById('mtRdBar').classList.contains('playing')");
+    const p0 = await playingNow();
+    await tapOk('阅读页：悬浮条主键可命中', '[data-rd-toggle]');
+    await sleep(900);
+    const p1 = await playingNow();
+    check('阅读页：主键切换播放态（图标跟着翻面）', p0 !== p1, `${p0} → ${p1}`);
+    await tapOk('阅读页：再点主键暂停回去', '[data-rd-toggle]');
+    await sleep(500);
+    const p2 = await playingNow();
+    check('阅读页：再点一次回到原状态', p2 === p0, `${p1} → ${p2}`);
+
+    await tapOk('阅读页：收起按钮可命中', '[data-rd-collapse]');
+    await sleep(500);
+    const closed = await evalJS("(() => ({ reader: document.body.classList.contains('reader-open'), bar: getComputedStyle(document.getElementById('mtRdBar')).display }))()");
+    check('阅读页：点收起离开阅读层（悬浮条跟着藏起来）', !closed.reader && closed.bar === 'none', JSON.stringify(closed));
+    // 后面还有三颗按钮的用例，回阅读层
+    await load(playerHash);
+    if (!(await evalJS("document.body.classList.contains('reader-open')"))) {
+      await tapOk('阅读页：重新进阅读层', '[data-mtpc-action="translate"]');
+      await sleep(800);
+    }
+
+    await tapOk('阅读页：🔍 可命中', '[data-rd-find]');
+    await sleep(500);
+    const findSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      const panel = s.querySelector('.mt-sht-panel').getBoundingClientRect();
+      return {
+        title: s.querySelector('.mt-sht-head h3').textContent,
+        input: !!s.querySelector('#mtRdFindInput'),
+        count: s.querySelector('#mtRdFindCount').textContent,
+        w: Math.round(panel.width), h: Math.round(panel.height), top: Math.round(panel.top),
+      };
+    })()`);
+    check('阅读页：🔍 开「页内查找」浮层（输入框 + 命中数）',
+      !!findSheet && findSheet.title === '页内查找' && findSheet.input && findSheet.h > 100,
+      `${JSON.stringify(findSheet)}`);
+    check('阅读页：查找浮层铺满屏宽、贴底（不是桌面那条 62px 细条）',
+      !!findSheet && findSheet.w >= 340 && findSheet.top > 300, `w=${findSheet && findSheet.w} top=${findSheet && findSheet.top}`);
+    await tapOk('阅读页：查找浮层关闭可命中', '.mt-sht .mt-sht-x');
+    await sleep(500);
+    const findGone = await evalJS("!document.querySelector('.mt-sht')");
+    check('阅读页：查找浮层关闭后摘掉节点', findGone, `gone=${findGone}`);
+
+    await tapOk('阅读页：Aa 可命中', '[data-rd-type]');
+    await sleep(500);
+    const typeSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      return {
+        title: s.querySelector('.mt-sht-head h3').textContent,
+        fs: s.querySelector('#mtRdFs') ? s.querySelector('#mtRdFs').value : '',
+        segs: s.querySelectorAll('.mt-sht-seg button').length,
+        langSegs: s.querySelectorAll('[data-mt-seg="lang"] button').length,
+        langOn: (s.querySelector('[data-mt-seg="lang"] button.on') || {}).dataset ? s.querySelector('[data-mt-seg="lang"] button.on').dataset.mtSegV : '',
+        sw: !!s.querySelector('#mtRdZoom'),
+        pageHash: location.hash,
+        reader: document.body.classList.contains('reader-open'),
+      };
+    })()`);
+    check('阅读页：Aa 开「排版」浮层且不把人踢出阅读页',
+      !!typeSheet && typeSheet.title === '排版' && typeSheet.reader && typeSheet.pageHash.indexOf('#/settings') !== 0 && typeSheet.segs === 8 && typeSheet.sw,
+      `${JSON.stringify(typeSheet)}`);
+    check('阅读页：排版里有「译文」三档（双语 / 仅英文 / 仅中文）',
+      !!typeSheet && typeSheet.langSegs === 3 && ['both', 'en', 'zh'].includes(typeSheet.langOn),
+      `segs=${typeSheet && typeSheet.langSegs} on=${typeSheet && typeSheet.langOn}`);
+
+    /* 切到「仅英文」：偏好写回 myt-reader（桌面设置页读的是同一条），档位跟着走 */
+    await tapOk('阅读页：译文「仅英文」可命中', '[data-mt-seg="lang"] [data-mt-seg-v="en"]');
+    await sleep(500);
+    const langEn = await evalJS(`(() => {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('myt-reader') || 'null'); } catch (e) { saved = null; }
+      const on = document.querySelector('[data-mt-seg="lang"] button.on');
+      return { lang: saved && saved.lang, on: on ? on.dataset.mtSegV : '', zhSpans: document.querySelectorAll('#transcript .zh').length };
+    })()`);
+    check('阅读页：切「仅英文」写回 myt-reader 且档位跟随', langEn.lang === 'en' && langEn.on === 'en', JSON.stringify(langEn));
+    await tapOk('阅读页：译文「双语」可命中', '[data-mt-seg="lang"] [data-mt-seg-v="both"]');
+    await sleep(500);
+    const langBoth = await evalJS(`(() => {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('myt-reader') || 'null'); } catch (e) { saved = null; }
+      const on = document.querySelector('[data-mt-seg="lang"] button.on');
+      return { lang: saved && saved.lang, on: on ? on.dataset.mtSegV : '' };
+    })()`);
+    check('阅读页：切回「双语」同样落盘并回选', langBoth.lang === 'both' && langBoth.on === 'both', JSON.stringify(langBoth));
+
+    // 字号真的落到正文上（改滑杆 → .cue 的 computed font-size 跟着变）
+    await evalJS(`(() => { const r = document.getElementById('mtRdFs'); r.value = '22'; r.dispatchEvent(new Event('input', { bubbles: true })); return r.value; })()`);
+    await sleep(400);
+    const fsApplied = await evalJS(`(() => {
+      const cue = document.querySelector('#transcript .cue');
+      const t = cue && (cue.querySelector('.cue-text') || cue.querySelector('span:last-of-type'));
+      const stored = localStorage.getItem('myt-rd-type');
+      return { size: t ? Math.round(parseFloat(getComputedStyle(t).fontSize)) : -1, stored: stored || '' };
+    })()`);
+    /* 浏览器门禁里没有原生字幕内核（插件是宿主能力），这一集经常一句都没有：
+       有句子时验「真的吃到 22px」，没句子时至少验「偏好已经按 22 落盘」。 */
+    check('阅读页：字号滑杆真的改到句子（22px）并落盘',
+      fsApplied.stored.indexOf('"fs":22') > -1 && (fsApplied.size === -1 || fsApplied.size >= 22),
+      `${JSON.stringify(fsApplied)}`);
+
+    await tapOk('阅读页：排版浮层关闭可命中', '.mt-sht .mt-sht-x');
+    await sleep(400);
+
+    await tapOk('阅读页：⋯ 可命中', '[data-rd-more]');
+    await sleep(500);
+    const moreSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      return {
+        title: s.querySelector('.mt-sht-head h3').textContent,
+        rows: [...s.querySelectorAll('.mt-sht-row')].map(r => r.querySelector('.mt-sht-t').textContent),
+        dock: getComputedStyle(document.getElementById('dockSheet')).display,
+        sheet: !!document.getElementById('dockSheet').classList.contains('on'),
+      };
+    })()`);
+    check('阅读页：⋯ 开「更多」浮层（原型那 7 行，不是桌面 13 块瓦片）',
+      !!moreSheet && moreSheet.title === '更多' && moreSheet.rows.length === 7 && moreSheet.dock === 'none' && !moreSheet.sheet,
+      `${JSON.stringify(moreSheet)}`);
+    check('阅读页：更多浮层里没有「浮窗 / 壁纸模式 / AI 学英语」这些手机端没有的瓦片',
+      !!moreSheet && !moreSheet.rows.some(r => /壁纸|悬浮窗|AI 学英语/.test(r)), `rows=${moreSheet && moreSheet.rows.join('|')}`);
+    await tapOk('阅读页：⋯ 浮层关闭可命中', '.mt-sht .mt-sht-x');
+    await sleep(400);
+    await evalJS("(() => { localStorage.removeItem('myt-rd-type'); document.querySelector('.reader') && document.querySelector('.reader').removeAttribute('style'); return 1; })()");
   }
 
   /* ---------- 第七轮死键：修完之后必须真有点击效果 ---------- */
@@ -753,6 +1042,40 @@ try {
 
     const viewTarget = () => evalJS("(() => { const el = document.querySelector('#mtHomeActions [data-libview]'); return el ? el.dataset.libview : ''; })()");
     const v0 = await viewTarget();
+    /* 网格单元是 <button>：按钮内容默认竖直居中，同行里「名字两行」的卡被撑高后
+       封面就被推到低 9px（真机截图「封面一高一低」）。门禁没有订阅数据，
+       所以现造两格：左边短名、右边两行长名，量两张封面是否同顶同尺寸。 */
+    const gridGeom = await evalJS(`(() => {
+      const host = document.getElementById('mtLibraryBody');
+      if (!host) return { error: 'no library host' };
+      const box = document.createElement('div');
+      box.className = 'mp-pgrid';
+      const cell = (name) => '<button type="button" class="mp-pcell">' +
+        '<div class="mp-cell-wrap"><div class="mp-cell-art"></div></div>' +
+        '<div class="mp-pname">' + name + '</div><div class="mp-pmeta">1 集</div></button>';
+      box.innerHTML = cell('Short') + cell('How We Made Your Mother Wrapping');
+      host.appendChild(box);
+      const cells = [...box.querySelectorAll('.mp-pcell')];
+      const rect = c => c.querySelector('.mp-cell-art').getBoundingClientRect();
+      const a = rect(cells[0]), b = rect(cells[1]);
+      const cs = getComputedStyle(cells[0]);
+      const out = {
+        disp: cs.display, justify: cs.justifyContent,
+        dTop: Math.round(Math.abs(a.top - b.top)), dW: Math.round(Math.abs(a.width - b.width)),
+        w: Math.round(a.width), h: Math.round(a.height),
+        nameLines: Math.round(cells[1].querySelector('.mp-pname').getBoundingClientRect().height /
+          parseFloat(getComputedStyle(cells[1].querySelector('.mp-pname')).lineHeight)),
+      };
+      box.remove();
+      return out;
+    })()`);
+    check('播客库：同一行封面顶边齐平（名字换行不会把封面往下推）',
+      !!gridGeom && !gridGeom.error && gridGeom.dTop <= 1 && gridGeom.dW <= 1 &&
+        gridGeom.w === gridGeom.h && gridGeom.nameLines === 2,
+      JSON.stringify(gridGeom));
+    check('播客库：网格单元是纵向 flex 顶部对齐（按钮默认竖直居中才会一高一低）',
+      !!gridGeom && gridGeom.disp === 'flex' && /^(flex|flow)-start$/.test(gridGeom.justify || ''),
+      JSON.stringify(gridGeom));
     await tapOk('播客库：右上视图切换可命中', '#mtHomeActions [data-libview]');
     await sleep(420);
     const v1 = await viewTarget();
@@ -778,6 +1101,84 @@ try {
     check('发现页：本站目录跟着 chip 换内容', disc.rows !== cats.rows || disc.rows > 0,
       `rows ${cats.rows} → ${disc.rows}`);
 
+    /* 精选合集卡：曾经 -20 全出血（白卡贴到屏幕缘、文字落在 16，跟标题的 20 差 4），
+       简介还把 80 字的英文描述从单词中间切断。这里现造一张卡量左缘/宽度/两行截断。 */
+    const collectGeom = await evalJS(`(() => {
+      const host = document.getElementById('mtDiscoverBody');
+      if (!host) return { error: 'no host' };
+      const sec = document.createElement('section');
+      sec.className = 'mp-sec';
+      sec.innerHTML = '<div class="mp-head"><h2>精选合集</h2></div>' +
+        '<div class="mp-collect"><div class="mp-collect-h"><div class="mp-collect-art"></div>' +
+        '<div><div class="mp-collect-t">科技精选</div><div class="mp-collect-s">4 个节目 · 共 1060 集</div></div></div>' +
+        '<div class="mp-collect-b">' + Array(40).fill('word').join(' ') + '</div></div>';
+      host.appendChild(sec);
+      const card = sec.querySelector('.mp-collect');
+      const h2 = sec.querySelector('h2');
+      const body = sec.querySelector('.mp-collect-b');
+      const secs = getComputedStyle(sec);
+      const r = card.getBoundingClientRect(), hr = h2.getBoundingClientRect();
+      const bs = getComputedStyle(body);
+      const contentRight = sec.getBoundingClientRect().right - parseFloat(secs.paddingRight);
+      const out = {
+        cardLeft: Math.round(r.left), cardRight: Math.round(r.right), h2Left: Math.round(hr.left),
+        contentRight: Math.round(contentRight),
+        clamp: bs.webkitLineClamp || bs.lineClamp,
+        bodyH: Math.round(body.getBoundingClientRect().height), lh: parseFloat(bs.lineHeight),
+      };
+      sec.remove();
+      return out;
+    })()`);
+    check('精选合集：卡片与段落标题同左缘、右缘到段落内容边（不再全出血）',
+      !!collectGeom && !collectGeom.error && collectGeom.cardLeft > 0 &&
+        collectGeom.cardLeft === collectGeom.h2Left && Math.abs(collectGeom.cardRight - collectGeom.contentRight) <= 1,
+      JSON.stringify(collectGeom));
+    check('精选合集：简介最多两行（不再把英文单词切成 "conn"）',
+      !!collectGeom && String(collectGeom.clamp) === '2' &&
+        collectGeom.bodyH <= Math.ceil(collectGeom.lh * 2) + 1,
+      JSON.stringify(collectGeom));
+
+    /* 排行榜入口：它原来是 data-route="search"，在发现页点「排行榜」整页跳到搜索页
+       （用户报「排行榜点击是其他页面」）。现在只开榜单浮层、路由不动；
+       浮层里是 22 个地区 + 总榜/分类（≥6 档），关掉以后节点要摘干净。 */
+    const chartBtn = await evalJS(`(() => {
+      const b = document.querySelector('#mtDiscoverBody [data-mtchart="open"]');
+      if (!b) return null;
+      return { route: b.dataset.route || '', label: b.textContent.trim(), href: b.getAttribute('href') || '' };
+    })()`);
+    check('发现页：排行榜入口不再是「跳到搜索页」（没有 data-route / href）',
+      !!chartBtn && !chartBtn.route && !chartBtn.href, JSON.stringify(chartBtn));
+    await tapOk('发现页：排行榜入口可命中', '[data-mtchart="open"]');
+    await sleep(760);
+    const chartSheet = await evalJS(`(() => {
+      const s = document.getElementById('mtChartSheet');
+      if (!s) return { open: false };
+      const panel = s.querySelector('.mt-chart-panel');
+      const r = panel.getBoundingClientRect();
+      return {
+        open: s.classList.contains('on'),
+        parentTag: s.parentElement ? s.parentElement.tagName : '',
+        h: Math.round(r.height), vh: document.documentElement.clientHeight,
+        regions: s.querySelectorAll('[data-mtchart-region]').length,
+        cats: s.querySelectorAll('[data-mtchart-cat]').length,
+        catOn: (s.querySelector('[data-mtchart-cat].on') || {}).dataset?.mtchartCat,
+        hash: location.hash,
+      };
+    })()`);
+    check('发现页：排行榜浮层打开、不换页（面板 ≥ 半屏、22 地区 + ≥6 档分类）',
+      !!chartSheet && chartSheet.open && /#\/discover/.test(chartSheet.hash || '') &&
+        chartSheet.h >= chartSheet.vh * 0.5 && chartSheet.regions >= 20 && chartSheet.cats >= 6,
+      JSON.stringify(chartSheet));
+    check('排行榜浮层：默认停在「总榜」且地区有选中态',
+      !!chartSheet && chartSheet.catOn === '' && chartSheet.regions >= 20,
+      JSON.stringify({ catOn: chartSheet && chartSheet.catOn }));
+    await tapOk('排行榜浮层：关闭键可命中', '#mtChartSheet .mt-chart-x');
+    await sleep(420);
+    const chartClosed = await evalJS(`({ exists: !!document.getElementById('mtChartSheet'), hash: location.hash })`);
+    check('排行榜浮层：关闭后节点摘掉、路由仍是发现页',
+      !!chartClosed && !chartClosed.exists && /#\/discover/.test(chartClosed.hash || ''),
+      JSON.stringify(chartClosed));
+
     // 搜索框原来是「能打字但回车什么都不发生」；现在回车要真的跳到搜索结果页
     await tapOk('发现页：搜索框可命中', '#mtDiscQ');
     await evalJS(`(() => {
@@ -795,6 +1196,79 @@ try {
     await sleep(900);
     const sh = await hashNow();
     check('发现页：回车把关键词带进搜索页', /#\/search\/.+/.test(sh), `hash=${sh}`);
+  }
+
+  /* 第十九轮补的「同类型」：点了落错页不能悄悄发生。三条静态入口各留一条状态断言。 */
+  if (!ONLY || 'me'.includes(ONLY)) {
+    await load('#/me');
+    await sleep(700);
+    const bm = await evalJS(`(() => {
+      const row = Array.from(document.querySelectorAll('#page-me .me-row'))
+        .find(el => el.textContent.includes('书签'));
+      if (!row) return { missing: true };
+      row.click();
+      return { clicked: true };
+    })()`);
+    await sleep(900);
+    const bmState = await evalJS(`(() => {
+      const body = document.getElementById('mtBookmarksBody');
+      return {
+        hash: location.hash,
+        active: Array.prototype.map.call(document.querySelectorAll('.page.active'), p => p.id).join(','),
+        empty: body && body.querySelector('.mp-empty') ? body.querySelector('.mp-empty').textContent.trim().slice(0, 40) : '',
+        paneBtn: !!(body && body.querySelector('[data-mt-pane]')),
+      };
+    })()`);
+    check('我的：点「书签」留在书签页（不再被悄悄甩到收藏）',
+      bmState.hash === '#/bookmarks' && bmState.active === 'page-bookmarks', JSON.stringify(bmState));
+    check('书签空态说清来源并给「启用文字稿模块」出口',
+      bmState.empty.includes('文字稿') && bmState.paneBtn, JSON.stringify(bmState));
+
+    const paneGo = await evalJS(`(() => {
+      const btn = document.querySelector('#mtBookmarksBody [data-mt-pane]');
+      if (!btn) return { clicked: false };
+      btn.click();
+      return { clicked: true };
+    })()`);
+    await sleep(1500);
+    const paneState = await evalJS(`(() => {
+      const active = document.querySelector('#page-settings .settings-pane.active');
+      return { hash: location.hash, pane: active ? active.id : '', menu: Array.prototype.map.call(document.querySelectorAll('#settingsMenu [data-pane].active'), b => b.dataset.pane).join(',') };
+    })()`);
+    check('空态按钮直达「设置 · 模块开关」分组',
+      paneGo.clicked && paneState.hash === '#/settings' && paneState.pane === 'pane-modules', JSON.stringify({ paneGo, paneState }));
+
+    await load('#/me');
+    await sleep(600);
+    await tapOk('我的：主题外观可命中', '#meThemeBtn');
+    await sleep(1500);
+    const themeState = await evalJS(`(() => {
+      const active = document.querySelector('#page-settings .settings-pane.active');
+      return { hash: location.hash, pane: active ? active.id : '' };
+    })()`);
+    check('我的：点「主题外观」直达外观与主题分组',
+      themeState.hash === '#/settings' && themeState.pane === 'pane-theme', JSON.stringify(themeState));
+
+    await load('#/search');
+    await sleep(800);
+    const chips = await evalJS(`(() => {
+      const box = document.querySelector('#mtSearchBody .ms-chips');
+      return {
+        labels: Array.prototype.map.call(box ? box.querySelectorAll('.mp-chip') : [], c => c.textContent.trim()),
+        subsOff: document.body.classList.contains('subs-off'),
+      };
+    })()`);
+    check('搜索分段：不再把「文字稿库」写成「生词」', !chips.labels.includes('生词'), JSON.stringify(chips));
+    check('搜索分段：文字稿模块关着时不出现文字稿相关 chip',
+      chips.subsOff ? chips.labels.length === 3 : chips.labels.includes('文字稿库'), JSON.stringify(chips));
+
+    /* 收个尾：把路由放回首页、关掉可能残留的浮层，后面 skin 组从干净状态起跑。 */
+    await evalJS(`(() => {
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      location.hash = '#/home';
+      return 1;
+    })()`);
+    await sleep(800);
   }
 
   if (!ONLY || 'chap'.includes(ONLY)) {
@@ -849,6 +1323,42 @@ try {
       const dom = await evalJS(`(() => [...document.querySelectorAll('#mtQueueBody .mp-qrow')].map(r => (r.querySelector('.mp-qname') || {}).textContent || ''))()`);
       check('队列：拖动后顺序变了（DOM）', String(dom) !== String(before), `${before.join('/')} → ${dom.join('/')}`);
       check('队列：新顺序真的持久化了（myt-queue）', String(after) === String(dom), `store=${String(after)}`);
+
+      /* 左滑露出「移除」，点掉这一条 —— 手机端才有，A34/A34b 在 check_android_shell 里也有同款 */
+      await load('#/queue');
+      await sleep(600);
+      const swiped = await evalJS(`(() => {
+        const row = document.querySelector('#mtQueueBody .mp-qrow');
+        if (!row) return { missing: true };
+        const rect = row.getBoundingClientRect();
+        const y = rect.top + rect.height / 2;
+        const at = (type, x) => row.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 9, isPrimary: true, clientX: x, clientY: y,
+        }));
+        at('pointerdown', 320); at('pointermove', 250); at('pointermove', 200); at('pointerup', 200);
+        const ghost = row.parentElement.querySelector('.mt-swipe-act');
+        return { swiped: row.dataset.swiped === '1', ghost: ghost ? ghost.textContent.trim() : '', translate: row.style.translate };
+      })()`);
+      check('队列：左滑 120dp 露出「移除」并停在 -88dp',
+        !swiped.missing && swiped.swiped && swiped.ghost === '移除' && /-88px/.test(swiped.translate), JSON.stringify(swiped));
+
+      const removed = await evalJS(`(() => {
+        const n = document.querySelectorAll('#mtQueueBody .mp-qrow').length;
+        const row = document.querySelector('#mtQueueBody .mp-qrow');
+        const ghost = row && row.parentElement.querySelector('.mt-swipe-act');
+        if (ghost) ghost.click();
+        return n;
+      })()`);
+      await sleep(300);
+      const afterRemove = await evalJS(`(() => ({
+        rows: document.querySelectorAll('#mtQueueBody .mp-qrow').length,
+        open: document.querySelectorAll('#mtQueueBody .mp-qrow[data-swiped="1"]').length,
+      }))()`);
+      check('队列：点「移除」真删一条并收起红块',
+        afterRemove.rows === removed - 1 && afterRemove.open === 0, JSON.stringify({ before: removed, after: afterRemove }));
+      /* 这一段是借播放器上那份队列数据测的，测完回到播放器，后一组（皮肤）接着从这里往下走 */
+      await evalJS(hashForce(playerHash));
+      await sleep(600);
     }
   }
 
@@ -860,6 +1370,15 @@ try {
     await evalJS(`localStorage.setItem('myt-progress', ${JSON.stringify(JSON.stringify({
       'local-files|stat-fixture': { t: 600, d: 1800, at: Date.now(), show: '测试节目', title: '统计用记录', key: 'local-files', feed: '' },
     }))})`);
+    /* 一个订阅都没有时 paintHomeMobile 走「为什么是读播客」的空态，没有「本周收听」卡
+       （--only=stats 单跑时前面没人订阅过）。补一条真实 slug 的订阅，收尾一起还原。 */
+    const subsSaved = await evalJS("localStorage.getItem('myt-subs')");
+    seededKeys.push({ key: 'myt-subs', was: subsSaved });
+    await evalJS(`(() => {
+      const cur = JSON.parse(localStorage.getItem('myt-subs') || '[]');
+      if (!Array.isArray(cur) || !cur.length) localStorage.setItem('myt-subs', JSON.stringify([{ key: 'smartless' }]));
+      return 1;
+    })()`);
     // 只换 hash 不会重载文档（progressAllCache 还在内存里），必须整页 reload 再落路由
     await send('Page.reload', { ignoreCache: true });
     await sleep(DEVICE ? 2400 : 1500);
@@ -887,6 +1406,52 @@ try {
     await sleep(300);
     const closed = await evalJS("(() => { const el = document.getElementById('mtStDay'); return !el || el.hidden; })()");
     check('统计：再点一次收起明细', closed);
+
+    /* 首页「本周收听」：颜色曾经跟「是不是今天」走，于是今天 0 秒也是一根红柱、
+       真正听了的那天反而灰着（真机截图整排看着像骨架线）。现在颜色只认「有没有听」，
+       没听的那天收成 6px 小圆点。 */
+    await evalJS(hashForce('#/home'));
+    await sleep(700);
+    const week = await evalJS(`(() => {
+      const els = [...document.querySelectorAll('.mp-week-bars > div')];
+      return els.map(d => {
+        const i = d.querySelector('i'), sp = d.querySelector('span');
+        const r = i.getBoundingClientRect();
+        const cs = getComputedStyle(i);
+        return {
+          on: i.classList.contains('on'), zero: i.hasAttribute('data-zero'),
+          h: Math.round(r.height), w: Math.round(r.width),
+          bgSize: cs.backgroundSize, bg: cs.backgroundImage === 'none' ? '' : cs.backgroundImage.slice(0, 18),
+          bold: sp ? getComputedStyle(sp).fontWeight : '',
+        };
+      });
+    })()`);
+    check('首页·本周收听：7 根柱都在', Array.isArray(week) && week.length === 7, JSON.stringify(week));
+    check('首页·本周收听：有数据的那天才是强调色（今天 0 秒不再是一根红柱）',
+      Array.isArray(week) && week.every(d => (d.h > 5) === d.on), JSON.stringify(week.map(d => [d.on, d.h])));
+    check('首页·本周收听：没听的那天画成 6×4 小圆点（不是一条 30 宽横杠）',
+      Array.isArray(week) && week.filter(d => d.zero && (d.bgSize !== '6px 4px' || !d.bg)).length === 0,
+      JSON.stringify(week.map(d => [d.zero, d.bgSize])));
+    check('首页·本周收听：今天的标签加粗标注',
+      Array.isArray(week) && week.length === 7 && week[6].bold === '700',
+      JSON.stringify(week.map(d => d.bold)));
+
+    /* 「我的」页的本月收听卡是同一套柱状，口径也必须一致（同一条 .on=今天 的老 bug） */
+    await evalJS(hashForce('#/me'));
+    await sleep(700);
+    const meBars = await evalJS(`(() => {
+      const els = [...document.querySelectorAll('.mm-bars i')];
+      return els.map(i => {
+        const r = i.getBoundingClientRect();
+        const cs = getComputedStyle(i);
+        return { on: i.classList.contains('on'), zero: i.hasAttribute('data-zero'), h: Math.round(r.height),
+          bgSize: cs.backgroundSize, bg: cs.backgroundImage === 'none' ? '' : cs.backgroundImage.slice(0, 18) };
+      });
+    })()`);
+    check('我的·本月收听：柱色跟「有没有听」走、没听的是 6×4 小圆点',
+      Array.isArray(meBars) && meBars.length === 7 &&
+        meBars.every(b => (b.h > 5) === b.on && (!b.zero || (b.bgSize === '6px 4px' && !!b.bg))),
+      JSON.stringify(meBars.map(b => [b.on, b.zero, b.h, b.bgSize])));
   }
 
   /* ---------- 动效层（移植自 prototypes/android-redesign-2026/motion-check.mjs） ----------
@@ -974,6 +1539,41 @@ try {
         mv.flips <= 1 && mv.keys.every(k => k === 'navpill' || /^cover:/.test(k)), `flips=${mv.flips} keys=${JSON.stringify(mv.keys)}`);
       check('动效·push：没有残留退场层', mv.layers === 0, `layers=${mv.layers}`);
     }
+
+    /* 转场的两个真空档（「打开设置先闪一下」的真因）：
+       ① 旧页在 data-mt-dir 写成 push 之后仍然是 .page.active，会命中 .page.active 的进场关键帧，
+          实测当前页先淡到 0、再带 0.65 透明度反向滑回来，然后才切页；
+       ② 新页的进场延迟 120ms 在真机上没有「旧页截图层」兜底，切页后是整屏空白
+          （实测 13→380ms 没有任何可见页面）。 */
+    await load('#/library');
+    const trans = await evalJS(`(async () => {
+      const raf = () => new Promise(r => requestAnimationFrame(() => r()));
+      const btn = document.querySelector('[data-open-podcast]');
+      if (!btn) return { error: 'no podcast card' };
+      const frames = [];
+      let leaveAnim = '(no leave)';
+      btn.click();
+      const t0 = performance.now();
+      while (performance.now() - t0 < 760) {
+        await raf();
+        const leave = document.querySelector('.page.anim-page-leave');
+        if (leave && leaveAnim === '(no leave)') leaveAnim = getComputedStyle(leave).animationName;
+        const vis = [...document.querySelectorAll('.page')]
+          .filter(n => getComputedStyle(n).display !== 'none')
+          .map(n => +getComputedStyle(n).opacity);
+        frames.push(vis.length ? Math.max(...vis) : 0);
+      }
+      let worst = 0, run = 0;
+      for (const op of frames) { if (op < 0.06) { run += 1; worst = Math.max(worst, run); } else run = 0; }
+      return {
+        leaveAnim, frames: frames.length, worstBlankRun: worst,
+        blankMs: Math.round(worst * 1000 / 60),
+      };
+    })()`);
+    check('动效·转场：退场页不播进场关键帧（当前页不会先闪一下再切页）',
+      !!trans && trans.leaveAnim === 'none', JSON.stringify(trans));
+    check('动效·转场：切页过程中每一帧都有可见页面（不再有整屏空白）',
+      !!trans && trans.frames > 10 && trans.worstBlankRun === 0, JSON.stringify(trans));
 
     /* 2. pop：节目页 → 返回（1 → 0 层） */
     mv = await sampleAfter('#mtBack', '.page.active', [0, 80, 220, 340, 620, 920]);
@@ -1143,6 +1743,133 @@ try {
     }
   }
 
+  /* ---------- 皮肤与返回：底栏底色、两处白字、收起播放器回来源页 ---------- */
+  if (!ONLY || 'skin'.includes(ONLY)) {
+    await load('#/library');
+    // 底栏底色：现代内核是 --bg 82% + blur；WebView<111 走 46 节兜底必须是实底。
+    // 两种都行，但 alpha 不能掉到 0（那是 color-mix 失效被算成 initial 的形态，字会叠在一起）。
+    const navBg = await evalJS(`(() => {
+      const el = document.querySelector('.mobile-bottom');
+      if (!el) return null;
+      const raw = getComputedStyle(el).backgroundColor;
+      // 现代内核算出来是 oklab(… / 0.82)，旧内核才是 rgba()；两种都取结尾的 alpha
+      let a = 1;
+      const slash = raw.match(/\\/\\s*([\\d.]+%?)\\s*\\)/);
+      const rgba = raw.match(/rgba\\(([^)]+)\\)/);
+      if (slash) a = parseFloat(slash[1]) / (slash[1].endsWith('%') ? 100 : 1);
+      else if (rgba) { const p = rgba[1].split(',').map(Number); if (p.length > 3) a = p[3]; }
+      return { raw, a };
+    })()`);
+    check('皮肤·底栏有底色（color-mix 失效时也不能全透明）', !!navBg && navBg.a >= 0.78,
+      navBg ? `${navBg.raw} alpha=${navBg.a}` : '找不到 .mobile-bottom');
+
+    // 设置子页「‹ 返回设置列表」：曾经 --accent-ink=#fff，米色底上白字看不见
+    await load('#/settings');
+    await tap('#mtSettingsBody .mp-setrow');
+    await sleep(600);
+    const back = await evalJS(`(() => {
+      const btn = document.querySelector('.settings-backbar button');
+      if (!btn) return null;
+      const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+      const parse = s => (s.match(/rgba?\\(([^)]+)\\)/) || [])[1]?.split(',').map(Number).slice(0, 3) || [251, 250, 247];
+      const fg = parse(getComputedStyle(btn).color);
+      const bg = [251, 250, 247];  // 返回条坐在页面底上（sticky 渐变到 --bg）
+      const l1 = lum(fg), l2 = lum(bg);
+      const ratio = (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
+      return { text: btn.textContent.trim(), color: getComputedStyle(btn).color, ratio: Math.round(ratio * 100) / 100 };
+    })()`);
+    check('皮肤·设置子页返回条读得出来', !!back && back.ratio >= 4.5,
+      back ? `${back.text} color=${back.color} ratio=${back.ratio}` : '找不到 .settings-backbar button');
+    await load('#/library');
+
+    // .chip.active：强调容器底（#fbe7e2）上的字，曾在同一处踩过白字
+    const chip = await evalJS(`(() => {
+      const el = document.querySelector('.chip.active');
+      if (!el) return null;
+      const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+      const parse = s => (s.match(/rgba?\\(([^)]+)\\)/) || [])[1]?.split(',').map(Number).slice(0, 3);
+      const fg = parse(getComputedStyle(el).color);
+      const bg = parse(getComputedStyle(el).backgroundColor) || [251, 250, 247];
+      const l1 = lum(fg), l2 = lum(bg);
+      return { text: el.textContent.trim().slice(0, 8), ratio: Math.round(((Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05)) * 100) / 100 };
+    })()`);
+    check('皮肤·.chip.active 文字对比度 ≥4.5', !chip || chip.ratio >= 4.5,
+      chip ? `${chip.text} ratio=${chip.ratio}` : '当前页没有 .chip.active');
+
+    // 排行榜序号：原型是封面左下角 26×26 的深色小方块；原来是整条居中裸白字，
+    // 压到 The Daily 那种亮封面上读不出来。
+    await load('#/discover');
+    const rank = await evalJS(`(() => {
+      const el = document.querySelector('.mp-chart .mp-rank');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const a = Number((cs.backgroundColor.match(/rgba\\([^)]+,\\s*([\\d.]+)\\)/) || [])[1] || 1);
+      return { w: Math.round(r.width), h: Math.round(r.height), bg: cs.backgroundColor, a, left: Math.round(r.left - el.parentElement.getBoundingClientRect().left) };
+    })()`);
+    check('皮肤·排行榜序号是深色底小方块（对比度）',
+      !!rank && rank.h >= 22 && rank.h <= 30 && rank.a >= 0.4 && rank.left <= 12,
+      rank ? `${rank.w}x${rank.h} bg=${rank.bg} left=${rank.left}` : '找不到 .mp-rank');
+    await load('#/library');
+
+    // 收起播放器：必须回到它盖住的那一页，而不是盲退历史（曾落到 #/home）
+    await load('#/podcast/local-files');
+    // 从节目页进播放器（行里的播放键只是起播，全屏播放器是 #/player/... 这条路）
+    await sleep(400);
+    await evalJS(hashForce(playerHash));
+    await sleep(1400);
+    check('皮肤·从节目页进播放器', await evalJS(`document.body.classList.contains('player-open')`));
+    // 播放器封面字母：原来 span 没写颜色（继承 --on-surface 深字压深色渐变，对比 <1.5）也没居中
+    const coverArt = await evalJS(`(() => {
+      const span = document.querySelector('.mt-pc-art span');
+      if (!span) return null;
+      const sr = span.getBoundingClientRect();
+      const ar = span.parentElement.getBoundingClientRect();
+      return {
+        color: getComputedStyle(span).color,
+        dx: Math.round(Math.abs((sr.left + sr.width / 2) - (ar.left + ar.width / 2))),
+        dy: Math.round(Math.abs((sr.top + sr.height / 2) - (ar.top + ar.height / 2))),
+      };
+    })()`);
+    check('皮肤·播放器封面字母是白字且居中', !!coverArt && coverArt.color === 'rgb(255, 255, 255)' && coverArt.dx <= 4 && coverArt.dy <= 4,
+      JSON.stringify(coverArt));
+    const podInk = await evalJS(`(() => {
+      const el = document.querySelector('.mp-podart span');
+      if (!el) return null;
+      return { color: getComputedStyle(el).color, ring: !!el.parentElement.querySelector('.cover-ring') };
+    })()`);
+    check('皮肤·节目页头图字母是白字且带同心圆', !!podInk && podInk.color === 'rgb(255, 255, 255)' && podInk.ring, JSON.stringify(podInk));
+    await tapOk('皮肤·播放器「收起」可命中', '[data-mtpc-close]');
+    await sleep(1200);
+    const simpleClose = await evalJS(`({ hash: location.hash, open: document.body.classList.contains('player-open') })`);
+    check('皮肤·收起播放器回到节目页（不是首页）',
+      !!simpleClose && !simpleClose.open && simpleClose.hash === '#/podcast/local-files',
+      JSON.stringify(simpleClose));
+
+    // 再走一遍带单集页的绕路：节目页 → 播放器 →「…」进单集 → 系统返回回播放 → 收起。
+    // 这条路上 pageTrail 已经被消耗掉，旧的 goBack() 会退到 #/home。
+    await evalJS(hashForce(playerHash));
+    await sleep(1300);
+    await tapOk('皮肤·播放器「…」进单集页', '[data-mtpc-more]');
+    await sleep(1300);
+    const episodeHash = await evalJS('location.hash');
+    const epInk = await evalJS(`(() => {
+      const el = document.querySelector('.mp-epart span');
+      return el ? getComputedStyle(el).color : '';
+    })()`);
+    check('皮肤·单集页封面字母也是白字', epInk === 'rgb(255, 255, 255)', `color=${epInk}`);
+    await evalJS('history.back()');
+    await sleep(1400);
+    await tapOk('皮肤·返回后「收起」可命中', '[data-mtpc-close]');
+    await sleep(1300);
+    const afterClose = await evalJS(`({ hash: location.hash, open: document.body.classList.contains('player-open') })`);
+    check('皮肤·绕经单集页后收起也不落首页',
+      !!afterClose && !afterClose.open
+        && afterClose.hash.startsWith('#/episode/local-files/'),
+      JSON.stringify(afterClose) + ' episode=' + episodeHash);
+    await load('#/library');
+  }
+
   /* ---------- 整轮运行期异常 ---------- */
   const rejects = await evalJS('window.__mtRejects || []');
   const pageErrs = await evalJS('window.__mtPageErrs || []');
@@ -1174,3 +1901,4 @@ if (failed.length) {
   process.exit(1);
 }
 process.exit(0);
+

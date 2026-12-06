@@ -721,6 +721,8 @@ function radioStop() {
     const total = $('total'); if (total) total.textContent = '00:00';
   }
   radioRender();
+  // 手机壳的电台页要跟着把「正在听 / 暂停」、行高亮改回去（没有事件就只能等下次进页面）
+  try { document.dispatchEvent(new CustomEvent('myt:radio-stop')); } catch (e) {}
 }
 
 function radioSleep(minutes) {
@@ -1196,6 +1198,6 @@ function initRadio() {
   document.addEventListener('myt:skeleton-applied', () => { radioStore.bound = true; radioBind(); });
 }
 
-registerLayer('20-radio', { initRadio, radioOpen, radioPlay, radioStop });
+registerLayer('20-radio', { initRadio, radioFavs, radioById, radioIsFav, radioOpen, radioPlay, radioStop, radioStore });
 
-export { initRadio, radioOpen, radioPlay, radioStop };
+export { initRadio, radioFavs, radioById, radioIsFav, radioOpen, radioPlay, radioStop, radioStore };

@@ -24,6 +24,10 @@ const opt = {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
+// 门禁会临时把主题钉到 folia 海报墙，跑完必须还原（见 restoreTheme）：
+// 失败路径也要还，所以 cdp 和备份放在模块级，由 main 的两个收尾分支统一调用。
+let PAGE = null;
+let THEME_BACKUP = null;
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
   console.log(`${ok ? '[ok]  ' : '[FAIL]'} ${name}${detail ? '  — ' + detail : ''}`);
@@ -120,9 +124,18 @@ async function waitForPort(timeoutMs = 25000) {
   return null;
 }
 
+// 端口上已经有人在应答：可能是上次没关干净的实例，也可能是 `adb forward tcp:9333`
+// 把安卓 WebView 转出来了。两种情况下新起的 exe 都绑不上端口，而下面的断言会
+// 悄悄跑在别人的页面上——2026-12-06 就是这么把手机界面当桌面壳测了一轮。
+async function debuggerBusy() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${opt.port}/json/version`, { signal: AbortSignal.timeout(800) });
+    return r.ok;
+  } catch (e) { return false; }
+}
 
-async function connectPage() {
-  for (let i = 0; i < 4; i++) {
+
+async function connectPage() {  for (let i = 0; i < 4; i++) {
     const page = await waitForPort(i === 0 ? 25000 : 5000);
     if (!page) throw new Error('等不到 tauri 页面 target');
     const cdp = new Cdp(page.webSocketDebuggerUrl);
@@ -161,7 +174,8 @@ class Cdp {
       }
       if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params?.exceptionDetails || {};
-        this.exceptions.push((d.exception?.description || d.text || 'exception').split('\n')[0].slice(0, 240));
+        this.exceptions.push(String(d.exception?.description || d.text || 'exception')
+          .replace(/\s+/g, ' ').slice(0, 300));
       }
       if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
         this.consoleErrors.push((msg.params.args || []).map(a => a.value ?? a.description ?? a.type).join(' ').slice(0, 240));
@@ -188,19 +202,74 @@ class Cdp {
 async function main() {
   mkdirSync(SHOT_DIR, { recursive: true });
   if (opt.launch) {
+    if (await debuggerBusy()) {
+      throw new Error(
+        `调试端口 ${opt.port} 上已经有人在应答，新起的 exe 绑不上它。` +
+        `先关掉残留实例，或执行 adb forward --remove tcp:${opt.port}（安卓模拟器的转发会占这个端口，` +
+        `否则断言会跑在手机界面上）。`);
+    }
     info('先关掉在跑的实例，带调试端口重启');
     killApp();
     await sleep(1200);
     startApp(true);
   }
   const cdp = await connectPage();
+  PAGE = cdp;
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
+
+  // 连上先认人：这一整套断言只对桌面壳成立（1180×880、>=720 宽、非手机 UI）。
+  // 认错人比断言失败更贵——会把「手机端正常」误读成「桌面端回归」。
+  const target = await cdp.eval(`({
+    ui: document.documentElement.dataset.ui || '',
+    w: innerWidth, h: innerHeight, dpr: devicePixelRatio,
+    ua: navigator.userAgent, origin: location.origin,
+  })`);
+  if (target.w < 720 || /Android/i.test(target.ua) || target.ui === 'mobile') {
+    throw new Error(`连到的不像桌面壳：${target.w}×${target.h}@${target.dpr} data-ui=${target.ui || '(空)'} origin=${target.origin} UA=${String(target.ua).slice(0, 70)}`);
+  }
+  info(`测的是桌面壳：${target.w}×${target.h}@${target.dpr} ${target.origin}`);
+
+  // 「Uncaught (in promise)」本身不带 reason，CDP 那条只剩一句空话。挂个页面级钩子，
+  // 把 reason 的 message/stack 留下来——否则这类失败无法定位，只能一直红着。
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      if (window.__uiRejections) return;
+      window.__uiRejections = [];
+      window.addEventListener('unhandledrejection', e => {
+        const r = e.reason;
+        window.__uiRejections.push(String((r && (r.stack || r.message)) || r || 'undefined'));
+      });
+    })();`,
+  });
+
+  // 这个门禁断言的是「folia 海报墙 + 首页」这一种桌面形态：底栏几何、主题卡注入、
+  // 结构骨架编辑器都只在它下面存在。跟着用户上次停留的主题和页面跑，红不红取决于
+  // 用户点过什么——「把红当噪声」就是这么来的。所以显式钉住，跑完还原。
+  const PIN_THEME = 'ct-pack-folia-poster';
+  const themeBackup = (THEME_BACKUP = await cdp.eval(`(() => ({
+    theme: localStorage.getItem('myt-theme'),
+    dark: localStorage.getItem('myt-theme-dark'),
+    light: localStorage.getItem('myt-theme-light'),
+    base: localStorage.getItem('myt-theme-base'),
+    nav: localStorage.getItem('myt-nav-collapsed'),
+  }))()`));
+  if (themeBackup && themeBackup.theme !== PIN_THEME) {
+    await cdp.eval(`localStorage.setItem('myt-theme', ${JSON.stringify(PIN_THEME)})`);
+    info(`门禁钉主题：${themeBackup.theme} → ${PIN_THEME}`);
+  }
 
   info('reload 一次，把加载期异常也收进这次检查');
   await cdp.send('Page.reload', { ignoreCache: false });
   await sleep(2600);
-  
+
+  // 首页基准：路由也可能停在别处，先归位再断言
+  await cdp.eval(`(() => {
+    if (location.hash !== '#home') { location.hash = '#home'; window.dispatchEvent(new HashChangeEvent('hashchange')); }
+    return location.hash;
+  })()`);
+  await sleep(600);
+
   await cdp.eval(`new Promise(res => {
     const t0 = performance.now();
     const tick = () => {
@@ -224,7 +293,9 @@ async function main() {
   })()`);
 
   
-  check('加载期无未捕获异常', cdp.exceptions.length === 0, cdp.exceptions.slice(0, 3).join(' | '));
+  const rejections = await cdp.eval('window.__uiRejections || []');
+  check('加载期无未捕获异常', cdp.exceptions.length === 0 && rejections.length === 0,
+    [...cdp.exceptions, ...rejections].slice(0, 3).map(s => String(s).replace(/\s+/g, ' ').slice(0, 200)).join(' | '));
   check('加载期无 console.error', cdp.consoleErrors.length === 0, cdp.consoleErrors.slice(0, 3).join(' | '));
 
   const base = await cdp.eval(`(() => {
@@ -704,15 +775,32 @@ async function main() {
     }
   }
 
-  cdp.close();
   const failed = results.filter(r => !r.ok);
   info(`汇总：${results.length - failed.length} 通过 / ${failed.length} 失败`);
   return failed.length ? 1 : 0;
 }
 
+// 把门禁改过的主题键原样写回去。失败中断时也要走到，所以两个收尾分支都调。
+async function restoreTheme() {
+  if (!PAGE || !THEME_BACKUP) return;
+  const b = THEME_BACKUP;
+  try {
+    await PAGE.eval(`(() => {
+      const b = ${JSON.stringify(b)};
+      const put = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
+      put('myt-theme', b.theme); put('myt-theme-dark', b.dark);
+      put('myt-theme-light', b.light); put('myt-theme-base', b.base);
+      put('myt-nav-collapsed', b.nav);
+      return true;
+    })()`);
+    info(`已还原主题：${b.theme}`);
+  } catch (e) {
+    info('还原主题失败：' + (e && e.message));
+  }
+}
 
-async function collectLayout(cdp) {
-  return cdp.eval(`(() => {
+
+async function collectLayout(cdp) {  return cdp.eval(`(() => {
     const px = v => Math.round(v * 100) / 100;
     const box = el => { if (!el) return null; const r = el.getBoundingClientRect();
       return { w: px(r.width), h: px(r.height) }; };
@@ -749,7 +837,9 @@ function diffValues(a, b, path, out) {
 function floats(v) { return Array.isArray(v) ? '[' + v.join(', ') + ']' : String(v); }
 
 main()
-  .then(code => {
+  .then(async code => {
+    await restoreTheme();
+    try { PAGE && PAGE.close(); } catch (e) {}
     if (opt.launch) {
       info('还原：关掉调试实例，按平常方式重启');
       killApp();
@@ -758,8 +848,10 @@ main()
     }
     process.exit(code);
   })
-  .catch(err => {
+  .catch(async err => {
     console.error('[FAIL] 检查流程中断：' + (err && err.message ? err.message : err));
+    await restoreTheme();
+    try { PAGE && PAGE.close(); } catch (e) {}
     if (opt.launch) { killApp(); setTimeout(() => startApp(false), 900); }
     process.exit(1);
   });

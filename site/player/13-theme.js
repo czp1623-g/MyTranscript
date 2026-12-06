@@ -1,6 +1,7 @@
 
 import { lazyFn, registerLayer } from './00-layers.js';
 import { $ } from './00-runtime.js';
+import { cap, loadPlatformCaps, platformReady } from './18-platform.js';
 
 const esc = lazyFn('01-theme-reader-shell', 'esc');
 const showToast = lazyFn('01-theme-reader-shell', 'showToast');
@@ -12,6 +13,20 @@ const readJSON = lazyFn('15-store', 'readJSON');
 const writeJSON = lazyFn('15-store', 'writeJSON');
 
 const CUSTOM_THEME_KEY = 'myt-theme-custom';
+// 不支持主题切换的端（安卓壳）固定用这一套随包主题：版式、配色都按手机版调过。
+const LOCKED_THEME = 'news';
+
+function themeSwitchOff() {
+  return platformReady() && !cap('themeSwitch');
+}
+
+// 锁定端只限制「内置主题」：固定用随包那一套，但用户自建主题（ct-xxxx）仍然可用。
+// 随包主题包（ct-pack-xxxx）也算内置，不能在这类端切换。
+function lockedThemeAllows(id) {
+  if (!themeSwitchOff()) return true;
+  if (id === LOCKED_THEME) return true;
+  return id.indexOf('ct-') === 0 && id.indexOf('ct-pack-') !== 0;
+}
 
 
 function packScopeMatches(scope, theme) {
@@ -306,6 +321,11 @@ function themePacks() {
 
 function setTheme(id, persist = true) {
   id = String(id || '');
+  // 安卓只保留一套内置主题：其它内置主题/主题包一律丢弃；自定义主题放行。
+  if (!lockedThemeAllows(id)) {
+    if (persist) return;
+    id = LOCKED_THEME;
+  }
   if (isMobileOnlyPack(id) && !isMobileUI()) return;
   const cfg = readCustomTheme();
   const pack = activePackForTheme(cfg, id) || (id.indexOf('ct-pack-') === 0 ? rawPackById(id) : null);
@@ -748,7 +768,7 @@ function applyCustomTheme(cfg = readCustomTheme()) {
       ? '未启用'
       : live
         ? '已切换到「' + (picked.name || '未命名主题') + '」' + (mobileUI ? ' · 手机端' : '') + (cfg.updatedAt ? ' · ' + new Date(cfg.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '')
-        : mobileUI ? '这套主题没有手机样式' : '当前是内置主题';
+        : mobileUI ? '已启用 · 当前主题没有手机样式，可在下方补手机 CSS' : '已启用 · 当前是内置主题，桌面样式照常生效';
   }
 }
 function syncCustomThemeEditor() {
@@ -960,6 +980,7 @@ function bindCustomThemeEditor() {
         setTheme(preset.id);
         showToast('已更新「' + preset.name + '」。');
       } else {
+        try { writeCustomTheme({ ...cfg, enabled: false, activeId: '' }); } catch (e) {}
         setTheme(lastBuiltin);
         showToast('已回到' + packScopeLabel(lastBuiltin) + '。');
       }
@@ -967,7 +988,8 @@ function bindCustomThemeEditor() {
       return;
     }
     if (!enable) {
-      
+      // 停用要连开关一起关掉，否则会停在「已启用但没有样式」的半启用态。
+      try { writeCustomTheme({ ...cfg, enabled: false, activeId: '' }); } catch (e) {}
       if ($('ctCss')) $('ctCss').value = '';
       if ($('ctHtml')) $('ctHtml').value = '';
       if ($('ctCssMobile')) $('ctCssMobile').value = '';
@@ -1056,8 +1078,32 @@ function bindCustomThemeEditor() {
   };
 }
 
-function bootCustomTheme() {
-  
+function lockTheme() {
+  const el = document.documentElement;
+  el.dataset.themeLocked = '1';
+  const note = $('themeNote');
+  if (note) note.textContent = '内置主题固定为「报纸」；自定义主题只保存在本机，不会同步到桌面。';
+  const cfg = readCustomTheme();
+  const current = themeId();
+  // 旧版本可能选过别的内置主题/随包主题：回到随包主题；自定义主题保持不动。
+  if (!lockedThemeAllows(current)) {
+    if (current.indexOf('ct-pack-') === 0 && cfg.activeId === current) {
+      // 清掉指向内置包的 activeId，避免 applyCustomTheme 继续把它注入回来。
+      try { writeCustomTheme({ ...cfg, activeId: '' }); } catch (e) {}
+    }
+    setTheme(LOCKED_THEME, false);
+    // 把旧的内置主题选择归一，避免每次冷启动先闪一下旧配色。
+    if (current) { try { localStorage.setItem('myt-theme', LOCKED_THEME); } catch (e) {} }
+  } else {
+    try { applyCustomTheme(); } catch (e) {}
+  }
+  try { closeThemePop(); } catch (e) {}
+}
+
+async function bootCustomTheme() {
+  // 能力表决定这套端有没有主题切换；没水合完就按「有」走，避免桌面被误锁。
+  try { await loadPlatformCaps(); } catch (e) {}
+  if (themeSwitchOff()) { lockTheme(); return; }
   try { seedDefaultThemePacks(); } catch (e) { console.warn('seed theme packs failed', e); }
   try { renderThemePopPacks(); } catch (e) { console.warn('render theme packs failed', e); }
   
@@ -1245,6 +1291,79 @@ sync();
   new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   syncTheme();
 })();
+
+/* ---------- color-mix 回退（Android WebView ≤ 110） ----------
+   color-mix() 从 Chromium 111 才有；模拟器（MuMu Android 12）跑的是 110，
+   CSS 里 28 处半透明/混色会整条失效——收听模式的选中卡因此掉回纯黑描边、
+   当前句高亮变全透明。这里在主题变化后把派生色算进 CSS 变量，样式统一取 var()，
+   老 WebView 也能拿到正确的颜色；新 WebView 得到同样的值，不改变效果。 */
+let mixProbe = null;
+let mixCtx;
+function mixCanvas() {
+  if (mixCtx !== undefined) return mixCtx;
+  try { mixCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); }
+  catch (err) { mixCtx = null; }
+  return mixCtx;
+}
+function cssRgb(value, fallback) {
+  const ctx = mixCanvas();
+  const text = String(value || '').trim();
+  if (!ctx || !text) return fallback;
+  ctx.clearRect(0, 0, 1, 1);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+  ctx.fillStyle = text;
+  ctx.fillRect(0, 0, 1, 1);
+  const data = ctx.getImageData(0, 0, 1, 1).data;
+  if (!data[3]) return fallback;
+  return [data[0], data[1], data[2]];
+}
+// 自定义属性可能是 var() 链或 color(srgb …)，先落到一个探针的 color 上取计算值。
+function themeColor(name, fallback) {
+  if (!document.body) return fallback;
+  if (!mixProbe) {
+    mixProbe = document.createElement('span');
+    mixProbe.setAttribute('aria-hidden', 'true');
+    mixProbe.style.cssText = 'position:absolute;left:-9999px;top:0;width:0;height:0;pointer-events:none';
+    document.body.appendChild(mixProbe);
+  }
+  mixProbe.style.color = '';
+  mixProbe.style.color = 'var(' + name + ')';
+  return cssRgb(getComputedStyle(mixProbe).color, fallback);
+}
+function paintMixVars() {
+  const root = document.documentElement;
+  const accent = themeColor('--accent', [217, 68, 43]);
+  const onSurface = themeColor('--on-surface', [23, 23, 26]);
+  const ink = themeColor('--ink', accent);
+  const bg = themeColor('--bg', [245, 242, 234]);
+  const accentActive = themeColor('--accent-active', accent);
+  const danger = themeColor('--danger', [179, 38, 30]);
+  const surface1 = themeColor('--surface-1', [255, 255, 255]);
+  const surface2 = themeColor('--surface-2', [242, 240, 234]);
+  const line = themeColor('--line', [239, 236, 228]);
+  const mix = (a, b, weight) => a.map((v, i) => Math.round(v * weight + b[i] * (1 - weight)));
+  const put = (name, value) => root.style.setProperty(name, value);
+  put('--accent-rgb', accent.join(', '));
+  put('--on-surface-rgb', onSurface.join(', '));
+  put('--ink-rgb', ink.join(', '));
+  put('--bg-rgb', bg.join(', '));
+  put('--accent-active-rgb', accentActive.join(', '));
+  put('--danger-rgb', danger.join(', '));
+  put('--mix-accent-line-42', 'rgb(' + mix(accent, line, .42).join(', ') + ')');
+  put('--mix-accent-line-40', 'rgb(' + mix(accent, line, .4).join(', ') + ')');
+  put('--mix-accent-surface1-6', 'rgb(' + mix(accent, surface1, .06).join(', ') + ')');
+  put('--mix-on-surface-surface2-6', 'rgb(' + mix(onSurface, surface2, .06).join(', ') + ')');
+  put('--mix-danger-surface1-14', 'rgb(' + mix(danger, surface1, .14).join(', ') + ')');
+  put('--mix-danger-line-34', 'rgb(' + mix(danger, line, .34).join(', ') + ')');
+}
+if (document.body) paintMixVars();
+else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paintMixVars, { once: true });
+// 主题、主题包、深浅色都会改这些令牌，属性一变就重算一帧。
+new MutationObserver(() => requestAnimationFrame(paintMixVars))
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-theme-pack', 'data-scheme', 'data-ui'] });
+if (typeof matchMedia === 'function') {
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintMixVars); } catch (err) {}
+}
 
 export {
   CUSTOM_THEME_KEY, LIGHT_THEMES, REMOVED_THEME_FALLBACK, applyCustomTheme, applyCustomThemePreset,

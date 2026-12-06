@@ -80,7 +80,9 @@ function renderBottomNav() {
   const html = ids.map(id => {
     const dest = navDest(id);
     return '<button data-route="' + dest.id + '" aria-label="' + esc(dest.label) + '">' +
-      navIcon(dest) + '<em>' + esc(dest.label) + '</em></button>';
+      navIcon(dest) + '<em>' + esc(dest.label) + '</em>' +
+      (dest.id === 'home' ? '<span class="nav-badge" id="navHomeBadge" hidden></span>' : '') +
+      '</button>';
   }).join('');
   nav.innerHTML = html;
   syncMoreActive();
@@ -470,7 +472,9 @@ function paintSettingsMobile() {
   ensureSettingsBack(page);
   // 每次重新进入设置页都先回到一级列表；从主题入口/插件深链进来的分组由
   // switchSettingsPane 在这之后自己打开。
-  setSettingsMode(page, '');
+  // 例外：用户已经在某个分组里（data-mt-pane 有值）时重绘（改主题、改速度会触发
+  // myt:settings），不能把他弹回列表——保留当前分组。
+  setSettingsMode(page, page.dataset.mtPane || '');
   ensureActivePane(page);
   syncSettingsChips(page);
   observeSettingsPanes(page);
@@ -613,6 +617,12 @@ function goBackRoute() {
 /** 返回键总入口：返回 true 表示「页面处理了」，false 才让系统退应用。 */
 function handleAndroidBack() {
   try {
+    // 阅读层是叠在播放页之上的模态层，不进路由（hash 仍是 #/player/…）。
+    // 以前返回键只看 player-open，阅读层原样留着 → 按一下「什么都没发生」，看着像卡死。
+    if (document.body.classList.contains('reader-open')) {
+      lazySetReaderMode?.(false);
+      return true;
+    }
     // 设置二级页：先退回一级列表，再谈退页面。
     const settingsPage = $('page-settings');
     if (settingsPage && settingsPage.dataset.mtPane) { setSettingsMode(settingsPage, ''); return true; }
@@ -642,6 +652,7 @@ const lazyHideSelTools = lazyFn('05-transport-transcript-nav', 'hideSelTools');
 const lazyCloseThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
 const lazyMotionLeave = lazyFn('11-motion', 'motionLeave');
 const lazySetRailOpen = lazyFn('09-player-integration', 'setRailOpen');
+const lazySetReaderMode = lazyFn('21-mobile-shell', 'mtSetReaderMode');
 
 /* ---------- 挂载 ---------- */
 
@@ -703,11 +714,12 @@ function initMobileNav() {
 }
 
 registerLayer('17-mobile-nav', {
-  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
+  switchSettingsPane, setSettingsMode, NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
   openMoreSheet, recordBackEntry, renderBottomNav, renderNavSlots, resetBottomSlots,
 });
 export {
-  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
+  switchSettingsPane, setSettingsMode, NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
   openMoreSheet, recordBackEntry, renderBottomNav, renderNavSlots, resetBottomSlots,
 };
+
 

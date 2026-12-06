@@ -10,8 +10,8 @@ import { tauriHost } from './00-runtime.js';
 
 const BOOL_KEYS = [
   'nativeAsr', 'localTranscribe', 'clipTranscribe', 'videoAsr', 'systemAudioCapture',
-  'floatingCaptions', 'miniWindow', 'tray', 'mediaKeys', 'media', 'offline',
-  'assetProtocol', 'llm', 'localFiles',
+  'floatingCaptions', 'overlayCaptions', 'miniWindow', 'tray', 'mediaKeys', 'media', 'offline',
+  'assetProtocol', 'llm', 'localFiles', 'shareTarget', 'themeSwitch',
 ];
 
 const BASE = Object.freeze({
@@ -22,6 +22,7 @@ const BASE = Object.freeze({
   videoAsr: false,
   systemAudioCapture: false,
   floatingCaptions: false,
+  overlayCaptions: false,
   miniWindow: false,
   tray: false,
   mediaKeys: false,
@@ -30,6 +31,10 @@ const BASE = Object.freeze({
   assetProtocol: false,
   llm: false,
   localFiles: false,
+  shareTarget: false,
+  // 内置主题切换是纯前端能力：浏览器/桌面壳默认开放，安卓壳在 platform_caps 里报 false。
+  // 安卓仍可使用「自定义主题」，只是不能再挑其它内置主题/主题包。
+  themeSwitch: true,
   pluginRoot: 'none',
 });
 
@@ -46,7 +51,8 @@ function normalizeCaps(raw) {
   const next = { ...BASE };
   if (!raw || typeof raw !== 'object') return next;
   for (const key of BOOL_KEYS) {
-    if (raw[key] === true) next[key] = true;
+    // 按壳报的布尔值原样落库：themeSwitch 这类「默认开、安卓关」的键需要能收到 false。
+    if (typeof raw[key] === 'boolean') next[key] = raw[key];
   }
   if (typeof raw.platform === 'string' && raw.platform) next.platform = raw.platform;
   if (typeof raw.pluginRoot === 'string' && raw.pluginRoot) next.pluginRoot = raw.pluginRoot;

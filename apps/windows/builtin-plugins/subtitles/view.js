@@ -3,14 +3,14 @@
 const SUBTITLE_WINDOW_SIZE = 240;
 // 长按查词前系统已经选中了那个词，蓝底和手柄会浮在词义卡上。
 // 注意 Chromium 的长按识别在 ~500ms 才落地，这里触发后要再补清一次，否则手柄是后画上去的
-function subtitleOpenWord(host, word) {
+function subtitleOpenWord(host, word, at) {
   const clearSel = () => {
     const sel = typeof getSelection === 'function' ? getSelection() : null;
     if (sel && !sel.isCollapsed) sel.removeAllRanges();
   };
   clearSel();
   setTimeout(clearSel, 90);
-  host.lookupWord(word);
+  host.lookupWord(word, at);
 }
 function subtitleAlignZhLines(host) {
   const items = [];
@@ -55,12 +55,16 @@ function subtitleCueNode(host, cue, ci) {
       words.forEach((w, wi) => {
         const sp = document.createElement('span');
         sp.className = 'word pending'; sp.textContent = w.t; sp.dataset.wi = wi;
+        // 词级时间戳：每个词带自己的起播秒数，短按跳到它、长按面板里显示「本词 12:45」。
+        sp.dataset.s = String(w.s);
+        sp.dataset.t = host.fmt(w.s + state.offset);
+        sp.title = sp.dataset.t;
         sp.addEventListener('click', e => {
           e.stopPropagation();
           const sel = getSelection();
           if (sel && !sel.isCollapsed) return;
           if (sp.dataset.looked) { delete sp.dataset.looked; return; }
-          if (e.altKey) { subtitleOpenWord(host, w.t); return; }
+          if (e.altKey) { subtitleOpenWord(host, w.t, w.s + state.offset); return; }
           if (state.alignMode) { host.alignToCue(cue); return; }
           host.seekTo(w.s + state.offset);
         });
@@ -75,7 +79,7 @@ function subtitleCueNode(host, cue, ci) {
           clearTimeout(sp._press);
           sp._press = setTimeout(() => {
             sp._press = 0; sp.dataset.looked = '1';
-            subtitleOpenWord(host, w.t);
+            subtitleOpenWord(host, w.t, w.s + state.offset);
           }, 560);
         };
         const release = () => { if (sp._press) { clearTimeout(sp._press); sp._press = 0; } };
@@ -91,7 +95,7 @@ function subtitleCueNode(host, cue, ci) {
         sp.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') release(); });
         sp.addEventListener('contextmenu', e => {
           e.preventDefault(); e.stopPropagation();
-          subtitleOpenWord(host, w.t);
+          subtitleOpenWord(host, w.t, w.s + state.offset);
         });
         wrap.append(sp); wrap.append(document.createTextNode(' ')); wordEls.push(sp);
       });

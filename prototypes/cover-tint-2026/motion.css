@@ -1,0 +1,132 @@
+/* ============================================================
+   动效层 motion.css  （配合 motion.js）
+   ------------------------------------------------------------
+   为什么单独一个文件：
+   原型每次 paint() 都整体替换 #phone 的 innerHTML，元素被重建，
+   所以 **CSS transition 不会跨状态触发**（没有「变化前的同一个元素」）。
+   因此本文件的分工是：
+     · animation（关键帧）—— 新建元素也能播，负责「进场 / 退场 / 循环」；
+     · transition        —— 只用于「同一个元素被原地改值」的场景
+                            （live() 每秒推进进度、封面墙拖拽时的按压反馈）；
+     · 跨状态保持的过渡（共享元素封面、底栏选中块）
+       由 motion.js 用 FLIP 实现，不在这里。
+   ============================================================ */
+
+:root {
+  /* 时长：按「移动距离 × 视觉重量」分档，不按组件分档 */
+  --m-fast: 140ms;   /* 原地微交互：按压、勾选 */
+  --m-base: 240ms;   /* 浮层进出、内容换页 */
+  --m-slow: 360ms;   /* 列表逐项进场 */
+  --m-page: 420ms;   /* 整页推入 / 弹出 */
+  --m-step: 26ms;    /* 逐项进场的错峰间隔 */
+
+  /* 曲线：进场减速（decel）、退场加速（accel）、回弹（spring） */
+  --m-std: cubic-bezier(.2, 0, 0, 1);
+  --m-decel: cubic-bezier(.05, .7, .1, 1);
+  --m-accel: cubic-bezier(.3, 0, .8, .15);
+  --m-spring: cubic-bezier(.34, 1.4, .5, 1);
+}
+
+/* ---------- 关键帧 ---------- */
+@keyframes mFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes mFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* 页面：push = 新页从右进、旧页向左退；pop 反向 */
+@keyframes mInPush { from { opacity: 0; transform: translateX(18%); } to { opacity: 1; transform: none; } }
+@keyframes mInPop { from { opacity: 0; transform: translateX(-18%); } to { opacity: 1; transform: none; } }
+@keyframes mOutPush { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-18%); } }
+@keyframes mOutPop { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(18%); } }
+@keyframes mOutFade { from { opacity: 1; } to { opacity: 0; } }
+
+/* 底栏标签栏（收起 ↔ 展开） */
+@keyframes mTabbarIn { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes mTabbarOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(14px) scale(.97); } }
+
+/* Toast 退场 */
+@keyframes mToastOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px); } }
+
+/* 选中态落位 */
+@keyframes mPop { from { transform: scale(.88); } to { transform: none; } }
+
+/* ---------- 退场层 ----------
+   paint() 之前由 motion.js 把旧 DOM 克隆进来，播完移除。
+   必须给不透明底色，否则会透出新页面造成重影；
+   克隆的是 .body / .tabbar 这类「原本在 flex 流里」的节点，
+   插回 .screen 后会被 flex 重新分配尺寸，所以这里强制脱离文档流。 */
+.m-layer {
+  overflow: hidden;
+  background: #0b0b0d;
+  pointer-events: none;
+  position: absolute;
+  flex: none !important;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-height: 0;
+}
+.m-layer.m-tabbar, .m-layer.m-toast { background: none; overflow: visible; }
+
+/* 页面转场：错峰，而不是同时半透明。
+   同时淡入淡出会让两页文字互相透出（实测过，视觉很脏）。
+   旧页在前 40% 内加速淡出，新页等旧页基本消失（delay 120ms）再减速淡入。 */
+.m-out-push { animation: mOutPush 200ms var(--m-accel) both; }
+.m-out-pop { animation: mOutPop 200ms var(--m-accel) both; }
+.m-out-fade { animation: mOutFade 160ms linear both; }
+
+.m-in-push { animation: mInPush var(--m-page) var(--m-decel) 120ms both; }
+.m-in-pop { animation: mInPop var(--m-page) var(--m-decel) 120ms both; }
+/* 底栏 tab 切换**故意没有进场动画**：平级目的地之间没有方向感，
+   内容直接换，只留底栏选中块 200ms 的滑动（motion.js 的 FLIP）。
+   .m-in-fade 只留给「内容换页但不换路由」（顶部分段、搜索作用域）。 */
+.m-in-fade { animation: mFadeIn var(--m-base) var(--m-decel) both; }
+
+/* ---------- 底栏标签栏 ----------
+   模板带 #mobileNav 一起创建，transition 不触发，所以进场走 animation。
+   真机标签栏是 nav.mobile-bottom#mobileNav（base.html 的 dock region）。 */
+.dock #mobileNav.m-in { animation: mTabbarIn var(--m-base) var(--m-decel) both; }
+.m-tabbar.m-out { animation: mTabbarOut var(--m-base) var(--m-accel) both; }
+
+.toast.m-out { animation: mToastOut var(--m-base) var(--m-accel) both; }
+
+/* ---------- 逐项进场 ----------
+   --i 由 motion.js 写入（只写前 8 项，避免长列表拖慢）。 */
+.m-stagger > * {
+  animation: mFadeUp var(--m-slow) var(--m-decel) both;
+  animation-delay: calc(var(--i, 0) * var(--m-step));
+}
+
+/* ---------- 选中态 ----------
+   分段按钮被选中时轻微回弹，替代「颜色硬切」。 */
+.m-pop { animation: mPop var(--m-base) var(--m-spring) both; }
+
+/* ---------- 进度连续推进 ----------
+   只有 live() 原地改值的元素会命中；paint() 重建的进度条不会误播。 */
+.mp-prog i, .mt-pc-track i, .pilltrack .pfill, .mini-track .progress i { transition: width 1s linear, left 1s linear; }
+
+/* ---------- 按压反馈 ---------- */
+.wall [data-wall]:active .cover, .wall [data-wall]:active .st-logo { transform: scale(.96); }
+.wall [data-wall] .cover, .wall [data-wall] .st-logo { transition: transform .16s var(--m-std); }
+
+/* ---------- 静态总览不播动画 ----------
+   右侧各帧是同一套 render() 的静态输出，必须和左侧可交互原型区分开。 */
+.frame-box *, .frame-box *::before, .frame-box *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---------- 减弱动效 ----------
+   系统开启「减弱动态效果」或演示板手动关闭（html.m-off）时，
+   保留状态变化、去掉位移与回弹。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+html.m-off *, html.m-off *::before, html.m-off *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}

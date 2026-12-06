@@ -22,14 +22,28 @@ pub fn set_root(path: std::path::PathBuf) {
 
 include!(concat!(env!("OUT_DIR"), "/plugin_assets.rs"));
 
-/// 把编进二进制的内置插件写到可写目录（只在缺失时写，不覆盖用户改过的）。
+/// 把编进二进制的内置插件写到可写目录。
+///
+/// 只在「缺失」或「内置插件且内容不同」时写：内置插件随 App 升级应该跟着更新
+/// （否则旧安装永远跑旧 view.js，词级时间戳这类改动到不了手机），
+/// 但用户自己放进 plugins/ 的非内置插件一律不碰。
 pub fn deploy_embedded_plugins() -> Result<usize, String> {
     let root = plugins_root()?;
     let mut written = 0usize;
     for (rel, content) in EMBEDDED_PLUGINS {
         let path = root.join(rel);
+        let builtin = path
+            .parent()
+            .map(|dir| dir.join(".builtin").exists())
+            .unwrap_or(false);
         if path.exists() {
-            continue;
+            if !builtin {
+                continue;
+            }
+            match std::fs::read_to_string(&path) {
+                Ok(existing) if existing == *content => continue,
+                _ => {}
+            }
         }
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

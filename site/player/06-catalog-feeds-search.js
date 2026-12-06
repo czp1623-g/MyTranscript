@@ -495,15 +495,16 @@ function coverHTML(show, cls, px) {
   const name = show?.name || show?.slug || 'Podcast';
   const art = show?.artwork || '';
   const img = art
-    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
+    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
     : '';
-  return '<div class="' + (cls || 'pod-art') + '" style="' + coverGrad(show?.key || show?.slug || name) + '"><span>' +
-    esc(initialsOf(name)) + '</span>' + img + '</div>';
+  return '<div class="' + (cls || 'pod-art') + '" style="' + coverGrad(show?.key || show?.slug || name) + '">' +
+    (art ? '' : '<i class="cover-ring" aria-hidden="true"></i>') +
+    '<span>' + esc(initialsOf(name)) + '</span>' + img + '</div>';
 }
 function episodeCover(ep, show, px = 96) {
   const art = ep?.img || show?.artwork || '';
   const img = art
-    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
+    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
     : '';
   return '<div class="ep-art" style="' + coverGrad(show?.key || show?.slug || ep?.id) + '"><span>' +
     esc(initialsOf(show?.name || '')) + '</span>' + img + '</div>';

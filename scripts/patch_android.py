@@ -32,11 +32,23 @@ KEEP_MARK = "# myt:android-bridge"
 KEEP_BLOCK = """{mark}
 # JNI 按类名/方法名直接查这些符号，R8 不能改名或裁掉。
 -keep class com.myt.transcript.desktop.ImportBridge {{ *; }}
+-keep class com.myt.transcript.desktop.MediaBridge {{ *; }}
+-keep class com.myt.transcript.desktop.MediaActionReceiver {{ *; }}
+-keep class com.myt.transcript.desktop.CaptionOverlay {{ *; }}
+-keep class com.myt.transcript.desktop.ShareBridge {{ *; }}
 -keep class com.myt.transcript.desktop.TranscribeService {{ *; }}
 -keepclasseswithmembernames class com.myt.transcript.desktop.** {{ native <methods>; }}
 """.format(mark=KEEP_MARK)
 
-KOTLIN_FILES = ("MainActivity.kt", "ImportBridge.kt", "TranscribeService.kt")
+KOTLIN_FILES = (
+    "MainActivity.kt",
+    "ImportBridge.kt",
+    "TranscribeService.kt",
+    "MediaBridge.kt",
+    "MediaActionReceiver.kt",
+    "CaptionOverlay.kt",
+    "ShareBridge.kt",
+)
 
 PERMISSIONS = (
     "android.permission.FOREGROUND_SERVICE",
@@ -45,10 +57,19 @@ PERMISSIONS = (
     # 读 isActiveNetworkMetered（「仅 Wi‑Fi 下载」判网络类型）；没有这项会抛
     # SecurityException 直接把进程带走，所以必须在清单里声明。
     "android.permission.ACCESS_NETWORK_STATE",
+    # 系统级悬浮字幕（WindowManager 叠加层）。
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    # 从别的应用「分享音频/视频到这里」：对方给的是 MediaStore 的 content://，
+    # 没有这两项会 SecurityException（实测 android 15 直接 no access），文件拷不进来。
+    "android.permission.READ_MEDIA_AUDIO",
+    "android.permission.READ_MEDIA_VIDEO",
+    "android.permission.READ_EXTERNAL_STORAGE",
 )
 
 SERVICE_MARK = "<!-- myt:android-fg-service -->"
+MEDIA_MARK = "<!-- myt:android-media-receiver -->"
 OPEN_MARK = "<!-- myt:android-open-audio -->"
+SHARE_MARK = "<!-- myt:android-share -->"
 
 SERVICE_BLOCK = """        {mark}
         <service
@@ -66,6 +87,20 @@ OPEN_BLOCK = """            {mark}
                 <data android:mimeType="video/*" />
             </intent-filter>
 """.format(mark=OPEN_MARK)
+
+MEDIA_BLOCK = """        {mark}
+        <receiver
+            android:name=".MediaActionReceiver"
+            android:exported="false" />
+""".format(mark=MEDIA_MARK)
+
+SHARE_BLOCK = """            {mark}
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+""".format(mark=SHARE_MARK)
 
 
 def patch_manifest(text: str) -> str:
@@ -88,13 +123,49 @@ def patch_manifest(text: str) -> str:
             raise SystemExit("清单里找不到 activity 的 intent-filter 收尾，模板变了")
         text = text.replace(anchor, "            </intent-filter>\n" + OPEN_BLOCK + "        </activity>", 1)
 
+    if SHARE_MARK not in text:
+        anchor = "        </activity>"
+        if anchor not in text:
+            raise SystemExit("清单里找不到 activity 收尾，模板变了")
+        text = text.replace(anchor, SHARE_BLOCK + anchor, 1)
+
     if SERVICE_MARK not in text:
         anchor = "\n        <provider"
         if anchor not in text:
             raise SystemExit("清单里找不到 provider，模板变了")
         text = text.replace(anchor, "\n" + SERVICE_BLOCK + anchor, 1)
 
+    if MEDIA_MARK not in text:
+        anchor = "\n        <provider"
+        if anchor not in text:
+            raise SystemExit("清单里找不到 provider，模板变了")
+        text = text.replace(anchor, "\n" + MEDIA_BLOCK + anchor, 1)
+
     return text
+
+
+KEEP_END = "-keepclasseswithmembernames class com.myt.transcript.desktop.** { native <methods>; }"
+
+
+def patch_proguard(text: str) -> str:
+    """幂等替换整个 keep 块。
+
+    以前只在「没有标记」时插入，新增类（MediaBridge）后旧文件带着标记，
+    新规则永远写不进去——release 里 `update` 被 R8 改名，启动即
+    NoSuchMethodError。这里按标记到块尾整段替换。
+    """
+    if KEEP_MARK not in text:
+        return text.rstrip() + "\n\n" + KEEP_BLOCK
+    start = text.index(KEEP_MARK)
+    end = text.find(KEEP_END, start)
+    if end == -1:
+        return text.rstrip() + "\n\n" + KEEP_BLOCK
+    end += len(KEEP_END)
+    tail = text[end:].lstrip("\r\n")
+    out = text[:start] + KEEP_BLOCK.rstrip() + "\n"
+    if tail:
+        out += tail
+    return out
 
 
 def main() -> int:
@@ -120,7 +191,8 @@ def main() -> int:
         missing.append(str(MANIFEST))
 
     keep_src = PROGUARD.read_text(encoding="utf-8") if PROGUARD.exists() else ""
-    if KEEP_MARK not in keep_src:
+    patched_keep = patch_proguard(keep_src)
+    if patched_keep != keep_src:
         missing.append(str(PROGUARD))
 
     if args.check:
@@ -137,9 +209,9 @@ def main() -> int:
         print("manifest -> {}".format(MANIFEST))
     else:
         print("manifest 已是最新")
-    if KEEP_MARK not in keep_src:
+    if patched_keep != keep_src:
         PROGUARD.parent.mkdir(parents=True, exist_ok=True)
-        PROGUARD.write_text(keep_src.rstrip() + "\n\n" + KEEP_BLOCK, encoding="utf-8")
+        PROGUARD.write_text(patched_keep, encoding="utf-8")
         print("proguard -> {}".format(PROGUARD))
     else:
         print("proguard 已是最新")

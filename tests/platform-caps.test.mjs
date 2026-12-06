@@ -46,6 +46,7 @@ assert(platform.cap('nope') === false, '未知能力应返回 false');
 await platform.loadPlatformCaps(true);
 assert(platform.platformKind() === 'web', '浏览器应报 web，实际 ' + platform.platformKind());
 assert(platform.cap('nativeAsr') === false && platform.cap('offline') === false, '浏览器能力应全关');
+assert(platform.cap('themeSwitch') === true, '浏览器/桌面默认保留主题切换');
 
 // 3. Windows 壳：如实上报
 globalThis.window.__TAURI__ = {
@@ -54,9 +55,9 @@ globalThis.window.__TAURI__ = {
       assert(cmd === 'platform_caps', '应只调用 platform_caps，实际 ' + cmd);
       return {
         platform: 'windows', nativeAsr: true, localTranscribe: true, clipTranscribe: true,
-        videoAsr: true, systemAudioCapture: true, floatingCaptions: true, miniWindow: true,
-        tray: true, mediaKeys: true, media: true, offline: true, assetProtocol: true,
-        llm: true, localFiles: true, pluginRoot: 'programdata',
+        videoAsr: true, systemAudioCapture: true, floatingCaptions: true, overlayCaptions: false,
+        miniWindow: true, tray: true, mediaKeys: true, media: true, offline: true, assetProtocol: true,
+        llm: true, localFiles: true, shareTarget: false, themeSwitch: true, pluginRoot: 'programdata',
       };
     },
   },
@@ -67,18 +68,22 @@ assert(platform.cap('nativeAsr') === true && platform.cap('miniWindow') === true
 assert(platform.capsSnapshot().pluginRoot === 'programdata', '插件根目录应随能力表返回');
 assert(globalThis.document.documentElement.dataset.platform === 'windows', '应把平台写到 dataset 供排查');
 
-// 4. 安卓壳：原生能力必须为假，壳能力仍为真
+// 4. 安卓壳：桌面专属能力为假，离线/实时/视频旁路为真
 globalThis.window.__TAURI__.core.invoke = async () => ({
-  platform: 'android', nativeAsr: false, localTranscribe: false, clipTranscribe: false,
-  videoAsr: false, systemAudioCapture: false, floatingCaptions: false, miniWindow: false,
-  tray: false, mediaKeys: false, media: true, offline: true, assetProtocol: true,
-  llm: true, localFiles: false, pluginRoot: 'app_data',
+  platform: 'android', nativeAsr: true, localTranscribe: true, clipTranscribe: true,
+  videoAsr: true, systemAudioCapture: false, floatingCaptions: false, overlayCaptions: true,
+  miniWindow: false, tray: false, mediaKeys: false, media: true, offline: true, assetProtocol: true,
+  llm: true, localFiles: false, shareTarget: true, themeSwitch: true, pluginRoot: 'app_data',
 });
 await platform.loadPlatformCaps(true);
 assert(platform.platformKind() === 'android', '应报 android');
-assert(platform.cap('nativeAsr') === false, '安卓不得虚报原生识别');
+assert(platform.cap('nativeAsr') === true, '安卓实时识别已落地，应如实上报');
+assert(platform.cap('videoAsr') === true, '安卓视频旁路已实测，应如实上报');
+assert(platform.cap('overlayCaptions') === true, '安卓系统悬浮字幕应可用');
+assert(platform.cap('shareTarget') === true, '安卓已注册系统分享接收，应如实上报');
+assert(platform.cap('themeSwitch') === true, '安卓也放开主题切换，含手机专用包');
 assert(platform.cap('media') === true && platform.cap('offline') === true, '安卓仍应能读媒体与离线文件');
-assert(platform.cap('floatingCaptions') === false, '安卓没有悬浮字幕窗');
+assert(platform.cap('floatingCaptions') === false, '安卓没有桌面那种独立悬浮字幕窗');
 
 // 5. 能力表取不到：保守降级，绝不假设原生可用
 globalThis.window.__TAURI__.core.invoke = async () => { throw new Error('ipc broken'); };

@@ -41,13 +41,18 @@ function parseJson(doc) {
     const start = Number.isFinite(s.start) ? s.start / 1000 : Number(s.startTime) || 0;
     const endMs = Number.isFinite(s.end) ? s.end : Math.round((Number(s.endTime) || start + 2) * 1000);
     const end = endMs / 1000;
-    const split = splitJsonBody(s.body ?? s.text ?? '');
-    const en = split.en || (scriptOf(s.text || '') === 'cjk' ? '' : (s.text || ''));
-    if (!en && !split.zh) continue;
+    const raw = s.body ?? s.text ?? '';
+    const split = splitJsonBody(raw);
+    // 有些词级 JSON（含本机转写产出的 <audio>.transcript.json）把译文放在同段的
+    // `zh` 字段里而不是拼进 body；只认 body 会把中文整段丢掉，「仅中文」就没有句子可换。
+    const zhAlt = typeof s.zh === 'string' ? s.zh.trim() : '';
+    const zhText = split.zh || zhAlt;
+    const en = split.en || (scriptOf(raw) === 'cjk' ? '' : String(raw).trim());
+    if (!en && !zhText) continue;
     vtt.push({ start, end, speaker: s.speaker || '', text: en });
-    side.push({ start: Math.round(start * 1000), end: endMs, speaker: s.speaker || '', text: en || split.zh, words: jsonWords(s.words) });
-    
-    zh.push({ start, end, text: split.zh });
+    side.push({ start: Math.round(start * 1000), end: endMs, speaker: s.speaker || '', text: en || zhText, words: jsonWords(s.words) });
+
+    zh.push({ start, end, text: zhText });
   }
   return {
     vtt,

@@ -16,6 +16,9 @@ use jni::JavaVM;
 /// `Intent.setClassName` 要的是 Java 点号写法，不是 JNI 用的斜杠写法。
 const SERVICE_CLASS: &str = "com.myt.transcript.desktop.TranscribeService";
 const IMPORT_BRIDGE: &str = "com/myt/transcript/desktop/ImportBridge";
+const MEDIA_CLASS: &str = "com.myt.transcript.desktop.MediaBridge";
+const CAPTION_CLASS: &str = "com.myt.transcript.desktop.CaptionOverlay";
+const SHARE_CLASS: &str = "com.myt.transcript.desktop.ShareBridge";
 
 /// 与 TranscribeService.kt 里的常量逐字一致。
 const ACTION_START: &str = "com.myt.transcript.desktop.FG_START";
@@ -187,6 +190,121 @@ pub fn stop_service() {
     if let Err(e) = result {
         eprintln!("[fg] {e}");
     }
+}
+
+/// 从 Activity 的 ClassLoader 里取应用类。JNI 附加线程的 FindClass 走系统加载器，
+/// 找不到应用自己的类，所以这里必须绕 ClassLoader。
+fn app_class<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    ctx: &JObject<'a>,
+    name: &str,
+) -> Result<jni::objects::JClass<'a>, String> {
+    let loader = env
+        .call_method(ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .map_err(|e| format!("getClassLoader 失败：{e}"))?
+        .l()
+        .map_err(|e| format!("getClassLoader 返回空：{e}"))?;
+    let jname = env.new_string(name).map_err(|e| e.to_string())?;
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&jname)],
+        )
+        .map_err(|e| format!("loadClass({name}) 失败：{e}"))?
+        .l()
+        .map_err(|e| format!("loadClass({name}) 返回空：{e}"))?;
+    Ok(jni::objects::JClass::from(class))
+}
+
+/// 把播放状态推给 Kotlin 的 MediaSession。安卓 WebView 的 navigator.mediaSession
+/// 不会进系统媒体控制，只能走这条桥。失败只打印，不影响播放。
+pub fn media_update(json: &str) {
+    let result = with_env(|env| {
+        let raw = ndk_context::android_context().context();
+        // SAFETY: 同 start_service。
+        let ctx = unsafe { JObject::from_raw(raw.cast()) };
+        let class = app_class(env, &ctx, MEDIA_CLASS)?;
+        let arg = env.new_string(json).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            class,
+            "update",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        )
+        .map_err(|e| format!("MediaBridge.update 失败：{e}"))?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        eprintln!("[media] {e}");
+    }
+}
+
+/// 把实时识别的字幕推到系统叠加层。没权限时 Kotlin 侧自己忽略，前端负责提示。
+pub fn overlay_caption_update(json: &str) {
+    let result = with_env(|env| {
+        let raw = ndk_context::android_context().context();
+        // SAFETY: 同 start_service。
+        let ctx = unsafe { JObject::from_raw(raw.cast()) };
+        let class = app_class(env, &ctx, CAPTION_CLASS)?;
+        let arg = env.new_string(json).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            class,
+            "update",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        )
+        .map_err(|e| format!("CaptionOverlay.update 失败：{e}"))?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        eprintln!("[overlay] {e}");
+    }
+}
+
+/// 悬浮窗权限：request=true 时没权限就打开系统设置页。
+pub fn overlay_caption_permission(request: bool) -> Result<bool, String> {
+    with_env(|env| {
+        let raw = ndk_context::android_context().context();
+        // SAFETY: 同 start_service。
+        let ctx = unsafe { JObject::from_raw(raw.cast()) };
+        let class = app_class(env, &ctx, CAPTION_CLASS)?;
+        let granted = env
+            .call_static_method(
+                class,
+                "permission",
+                "(Z)Z",
+                &[JValue::Bool(request as u8)],
+            )
+            .map_err(|e| format!("CaptionOverlay.permission 失败：{e}"))?
+            .z()
+            .map_err(|e| format!("permission 返回非布尔：{e}"))?;
+        Ok(granted)
+    })
+}
+
+/// 取走系统分享进来的链接（取一次清空）；没有分享时返回 None。
+pub fn share_take() -> Result<Option<String>, String> {
+    with_env(|env| {
+        let raw = ndk_context::android_context().context();
+        // SAFETY: 同 start_service。
+        let ctx = unsafe { JObject::from_raw(raw.cast()) };
+        let class = app_class(env, &ctx, SHARE_CLASS)?;
+        let value = env
+            .call_static_method(class, "take", "()Ljava/lang/String;", &[])
+            .map_err(|e| format!("ShareBridge.take 失败：{e}"))?;
+        let obj = value.l().map_err(|e| format!("take 返回非对象：{e}"))?;
+        if obj.is_null() {
+            return Ok(None);
+        }
+        let jstr = jni::objects::JString::from(obj);
+        let text: String = env
+            .get_string(&jstr)
+            .map_err(|e| format!("读取分享文本失败：{e}"))?
+            .into();
+        Ok(Some(text))
+    })
 }
 
 /// 打开系统音频选择器（SAF）。选完由 Kotlin 侧拷进 files/Import，前端轮询目录变化。

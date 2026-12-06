@@ -2,27 +2,32 @@
   {
     "slug": "how-we-made-your-mother",
     "name": "How We Made Your Mother",
-    "feed": "how-we-made-your-mother/feed.xml"
+    "feed": "how-we-made-your-mother/feed.xml",
+    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/hwmym"
   },
   {
     "slug": "office-ladies",
     "name": "Office Ladies",
-    "feed": "office-ladies/feed.xml"
+    "feed": "office-ladies/feed.xml",
+    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/office-ladies"
   },
   {
     "slug": "smartless",
     "name": "SmartLess",
-    "feed": "smartless/feed.xml"
+    "feed": "smartless/feed.xml",
+    "origin": "https://feeds.simplecast.com/hNaFxXpO"
   },
   {
     "slug": "99%-invisible",
     "name": "99% Invisible",
-    "feed": "99%25-invisible/feed.xml"
+    "feed": "99%25-invisible/feed.xml",
+    "origin": "https://feeds.simplecast.com/BqbsxVfO"
   },
   {
     "slug": "the-rest-is-history",
     "name": "The Rest Is History",
-    "feed": "the-rest-is-history/feed.xml"
+    "feed": "the-rest-is-history/feed.xml",
+    "origin": "https://feeds.megaphone.fm/GLT4787413333"
   },
   {
     "slug": "the-pragmatic-engineer",
@@ -32,46 +37,55 @@
   {
     "slug": "algorithms-data-structures-programs",
     "name": "Algorithms + Data Structures = Programs",
-    "feed": "algorithms-data-structures-programs/feed.xml"
+    "feed": "algorithms-data-structures-programs/feed.xml",
+    "origin": "https://rss.buzzsprout.com/1501960.rss"
   },
   {
     "slug": "programming-throwdown",
     "name": "Programming Throwdown",
-    "feed": "programming-throwdown/feed.xml"
+    "feed": "programming-throwdown/feed.xml",
+    "origin": "https://feeds.feedburner.com/ProgrammingThrowdown"
   },
   {
     "slug": "hidden-brain",
     "name": "Hidden Brain",
-    "feed": "hidden-brain/feed.xml"
+    "feed": "hidden-brain/feed.xml",
+    "origin": "https://feeds.simplecast.com/kwWc0lhf"
   },
   {
     "slug": "speaking-of-psychology",
     "name": "Speaking of Psychology",
-    "feed": "speaking-of-psychology/feed.xml"
+    "feed": "speaking-of-psychology/feed.xml",
+    "origin": "https://feeds.megaphone.fm/AMERICANPSYCHOLOGICALASSOCIATION9933181801"
   },
   {
     "slug": "the-psychology-of-your-20s",
     "name": "The Psychology of your 20s",
-    "feed": "the-psychology-of-your-20s/feed.xml"
+    "feed": "the-psychology-of-your-20s/feed.xml",
+    "origin": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/bc44988a-a82a-4291-ab8b-afdd01187fa8/39e2f432-53df-43b8-a7b9-afdd01187fc4/podcast.rss"
   },
   {
     "slug": "the-aspiring-psychologist-podcast",
     "name": "The Aspiring Psychologist Podcast",
-    "feed": "the-aspiring-psychologist-podcast/feed.xml"
+    "feed": "the-aspiring-psychologist-podcast/feed.xml",
+    "origin": "https://the-aspiring-psychologist.captivate.fm/rssfeed"
   },
   {
     "slug": "the-taproot-podcast",
     "name": "The Taproot Podcast",
-    "feed": "the-taproot-podcast/feed.xml"
+    "feed": "the-taproot-podcast/feed.xml",
+    "origin": "https://feed.podbean.com/GetTherapyBirmingham/feed.xml"
   },
   {
     "slug": "casefile-true-crime",
     "name": "Casefile True Crime",
-    "feed": "casefile-true-crime/feed.xml"
+    "feed": "casefile-true-crime/feed.xml",
+    "origin": "https://audioboom.com/channels/4940872.rss"
   },
   {
     "slug": "the-daily",
     "name": "The Daily",
-    "feed": "the-daily/feed.xml"
+    "feed": "the-daily/feed.xml",
+    "origin": "https://feeds.simplecast.com/54nAGcIl"
   }
 ]

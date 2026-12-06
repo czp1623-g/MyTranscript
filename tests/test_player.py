@@ -452,6 +452,39 @@ for (let i = 3; i < N; i++) {
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    HARNESS_ZH_FIELD = """
+const assert = require('assert');
+__KERNEL__
+// 译文放在同段的 `zh` 字段（本机转写的 <audio>.transcript.json 就是这个形状）、
+// 而不是拼进 body 时，也必须进 zhVtt；旧版只认 body，中文被整段丢掉。
+const doc = { audio_seconds: 20, segments: [
+  { start: 1000, end: 4000, text: 'Hello there.', zh: '你好。', words: [['Hello', 0, 400]] },
+  { start: 4000, end: 8000, text: 'Second line.' },
+] };
+const parsed = parseJson(doc);
+assert.strictEqual(parsed.vtt[0].text.trim(), 'Hello there.', '英文行照常');
+assert.strictEqual(parsed.zhVtt && parsed.zhVtt[0].text, '你好。', 'zh 字段要进 zhVtt');
+const both = merge(parsed.vtt, parsed.sidecar, parsed.zhVtt, { lang: 'both', segment: false });
+assert.strictEqual(both[0].zh, '你好。', '双语时第一句挂中文');
+assert.strictEqual(both[1].zh || '', '', '没有译文的句子留空，不许串行');
+const zh = merge(parsed.vtt, parsed.sidecar, parsed.zhVtt, { lang: 'zh', segment: false });
+assert.strictEqual(zh[0].text.trim(), '你好。', '仅中文时句子正文换成中文');
+"""
+
+    def test_parse_json_reads_zh_field(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node 不在 PATH，跳过播放器逻辑测试")
+        kernel = (BUILTIN / "subtitles" / "kernel.js").read_text(encoding="utf-8")
+        source = "global.window = global;\n" + self.HARNESS_ZH_FIELD.replace("__KERNEL__", kernel)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            script = Path(temp_dir) / "player_zh_field.js"
+            script.write_text(source, encoding="utf-8")
+            proc = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, encoding="utf-8"
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
 
 class PlayerDirectAudioTests(unittest.TestCase):
     HARNESS = """

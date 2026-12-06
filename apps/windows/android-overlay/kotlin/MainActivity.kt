@@ -1,10 +1,13 @@
 package com.myt.transcript.desktop
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -49,6 +52,46 @@ class MainActivity : TauriActivity() {
             }.start()
         }
 
+    /** 分享进来的 MediaStore 音频/视频：先拿到读媒体权限再拷，权限回来补做一次。 */
+    private var pendingImport: Uri? = null
+    private val askImportPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val uri = pendingImport
+            pendingImport = null
+            if (uri == null) return@registerForActivityResult
+            if (granted) copyAsync(uri)
+            else Log.w("MyTranscript", "import permission denied: $uri")
+        }
+
+    private fun mediaPermissionFor(uri: Uri): String? {
+        if (uri.scheme != "content") return null
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val type = contentResolver.getType(uri) ?: ""
+            if (type.startsWith("video/")) Manifest.permission.READ_MEDIA_VIDEO
+            else Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) null else perm
+    }
+
+    private fun importUri(uri: Uri) {
+        val perm = mediaPermissionFor(uri)
+        if (perm != null) {
+            pendingImport = uri
+            askImportPermission.launch(perm)
+            return
+        }
+        copyAsync(uri)
+    }
+
+    private fun copyAsync(uri: Uri) {
+        val app = applicationContext
+        Thread {
+            if (copyIntoImport(app, uri)) ImportBridge.markImported(1)
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android 15/16 强制 edge-to-edge，默认 enableEdgeToEdge() 会按系统深浅决定状态栏图标明暗；
         // 系统是浅色、App 内是深色主题时，深色图标压在近黑底上等于看不见，状态栏那一条读作「全黑」。
@@ -62,6 +105,8 @@ class MainActivity : TauriActivity() {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#0A0E15")))
         ImportBridge.attach(this)
+        MediaBridge.attach(this)
+        CaptionOverlay.attach(this)
         handleIntent(intent)
         SystemBarSync.attach(this)
         bindBackKey()
@@ -143,7 +188,14 @@ class MainActivity : TauriActivity() {
             if (SystemBarSync.lastBg != hex) {
                 SystemBarSync.lastBg = hex
                 try {
-                    window.setBackgroundDrawable(ColorDrawable(Color.parseColor(hex)))
+                    val color = Color.parseColor(hex)
+                    window.setBackgroundDrawable(ColorDrawable(color))
+                    // targetSdk 37 在 Android 15+ 上强制 edge-to-edge，setStatusBarColor 会被系统忽略，
+                    // 但 API 34 以下仍有效：留着这行能让旧机器在 WebView 首帧之前也同色。
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = color
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = color
                 } catch (e: IllegalArgumentException) {
                     Log.w("MyTranscript", "bad bg color: $hex", e)
                 }
@@ -164,15 +216,29 @@ class MainActivity : TauriActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // 分享文字/链接：浏览器里「分享到 MyTranscript」走这条，交给前端去订阅；
+        // 没有链接的纯文本也推过去，由前端提示「分享里没有链接」——不推就是静默吞掉。
+        if (intent?.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val stream: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            if (!text.isNullOrBlank() && stream == null) {
+                ShareBridge.push(text)
+                return
+            }
+        }
         val uri: Uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
             else -> null
         } ?: return
-        val app = applicationContext
-        Thread {
-            if (copyIntoImport(app, uri)) ImportBridge.markImported(1)
-        }.start()
+        // http(s) 的 ACTION_VIEW 是用户点了链接落到本应用（清单里只接受分享，不抢浏览器）。
+        if (uri.scheme == "http" || uri.scheme == "https") {
+            ShareBridge.push(uri.toString())
+            return
+        }
+        importUri(uri)
     }
 
     fun launchPicker() {
@@ -262,3 +328,4 @@ internal object SystemBarSync {
         return null
     }
 }
+

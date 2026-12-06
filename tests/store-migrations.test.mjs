@@ -93,4 +93,29 @@ store.resetStore('myt-new');
 assert(ls.getItem('myt-new') === null, 'resetStore 应删除数据');
 assert(ls.getItem('myt-meta:myt-new') === null, 'resetStore 应删除版本元信息');
 
+// 8. 自定义主题：presets 里形状不对的卡剔除，缺字段补空串，版本落到 1
+ls.setItem('myt-theme-custom', JSON.stringify({
+  css: ':root{--x:1}', html: '', enabled: true, updatedAt: 123,
+  activeId: 'ct-a',
+  presets: [
+    { id: 'ct-a', name: '甲', css: 'a{}', html: '<div data-zone="reader">x</div>', skeleton: { id: 'a', regions: {} } },
+    { id: '   ', name: '空 id' },
+    null,
+    { id: 'ct-b' },
+  ],
+}));
+const themeRun = store.migrateKnownKeys();
+assert(themeRun.migrated.indexOf('myt-theme-custom') >= 0, 'myt-theme-custom 应被迁移：' + JSON.stringify(themeRun));
+const themeCfg = store.loadStore('myt-theme-custom');
+assert(Array.isArray(themeCfg.presets) && themeCfg.presets.length === 2,
+  '空 id / null 的卡应被剔除：' + JSON.stringify(themeCfg.presets));
+assert(themeCfg.presets[1].name === '自定义主题', '缺 name 应补默认名：' + themeCfg.presets[1].name);
+assert(themeCfg.presets[1].css === '', '缺 css 应补空串');
+assert(themeCfg.presets[0].skeleton && themeCfg.presets[0].skeleton.id === 'a', 'skeleton 应原样透传给 13 层归一');
+assert(themeCfg.activeId === 'ct-a', 'activeId 应保留');
+assert(store.storeVersion('myt-theme-custom') === 1, '版本应为 1');
+const writesTheme = ls.writes.get('myt-theme-custom');
+store.migrateKnownKeys();
+assert(ls.writes.get('myt-theme-custom') === writesTheme, '版本就绪后不应重复写 myt-theme-custom');
+
 console.log('store migrations OK');

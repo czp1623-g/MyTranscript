@@ -11,6 +11,9 @@ const whenIdle = lazyFn('05-transport-transcript-nav', 'whenIdle');
 
 const readJSON = lazyFn('15-store', 'readJSON');
 const writeJSON = lazyFn('15-store', 'writeJSON');
+// 自定义主题走 store 的带版本读写：坏数据进 myt-broken，结构迁移只在 15 层做一次。
+const loadStore = lazyFn('15-store', 'loadStore');
+const saveStore = lazyFn('15-store', 'saveStore');
 
 const CUSTOM_THEME_KEY = 'myt-theme-custom';
 // 不支持主题切换的端（安卓壳）固定用这一套随包主题：版式、配色都按手机版调过。
@@ -199,14 +202,22 @@ function builtinCssMobile(pack) {
 
 function readCustomTheme() {
   try {
-    const raw = JSON.parse(localStorage.getItem(CUSTOM_THEME_KEY) || 'null');
-    return normalizeCustomTheme(raw);
+    // loadStore 走 15-store 的版本表：解析失败会把原文挪到 myt-broken 再回兜底，
+    // 不再像以前那样 catch 掉就当没存过。STORES 没登记时它自动退化成 readJSON。
+    const stored = typeof loadStore === 'function' ? loadStore(CUSTOM_THEME_KEY) : readJSON(CUSTOM_THEME_KEY, null);
+    return normalizeCustomTheme(stored);
   } catch (e) { return normalizeCustomTheme(null); }
 }
 function writeCustomTheme(cfg) {
   try {
-    localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(normalizeCustomTheme(cfg)));
-    return true;
+    const next = normalizeCustomTheme(cfg);
+    // saveStore 顺带把 myt-meta:<key> 的版本号写到位，下次启动不必再跑迁移。
+    if (typeof saveStore === 'function') {
+      const ok = saveStore(CUSTOM_THEME_KEY, next);
+      // 15-store 还没注册时 lazyFn 返回 undefined（调用被排队），此时退回普通写。
+      if (ok !== undefined) return !!ok;
+    }
+    return !!writeJSON(CUSTOM_THEME_KEY, next);
   } catch (e) {
     try { return !!writeJSON(CUSTOM_THEME_KEY, normalizeCustomTheme(cfg)); } catch (err) { return false; }
   }
@@ -301,7 +312,7 @@ let lastDark = 'spotify', lastLight = 'news', lastBuiltin = 'news';
 
 function rawPackById(id) {
   try {
-    const raw = JSON.parse(localStorage.getItem(CUSTOM_THEME_KEY) || 'null');
+    const raw = readJSON(CUSTOM_THEME_KEY, null);
     const list = (raw && Array.isArray(raw.presets)) ? raw.presets : [];
     const item = list.find(preset => preset && preset.id === id);
     if (!item) return null;
@@ -480,7 +491,7 @@ try {
   
   const savedPacks = (() => {
     try {
-      const raw = JSON.parse(localStorage.getItem(CUSTOM_THEME_KEY) || 'null');
+      const raw = readJSON(CUSTOM_THEME_KEY, null);
       return (raw && Array.isArray(raw.presets)) ? raw.presets : [];
     } catch (e) { return []; }
   })();
@@ -865,6 +876,59 @@ function importCustomTheme(text, filename) {
   return preset;
 }
 
+// 导出与 importCustomTheme 对称：同样是 { name, css, html, cssMobile, skeleton }，
+// 导出的 .json 可以直接用「导入主题」吃回来（也可发给别人）。
+function exportCustomTheme(theme = themeId()) {
+  const cfg = readCustomTheme();
+  const own = cfg.presets.find(item => item.id === theme) || null;
+  const draft = {
+    name: String(($('ctName') || {}).value || '').trim(),
+    css: String(($('ctCss') || {}).value || ''),
+    html: String(($('ctHtml') || {}).value || ''),
+    cssMobile: String(($('ctCssMobile') || {}).value || ''),
+    skeleton: readSkeletonFields(),
+  };
+  // 选中了主题卡就导卡里存的那份（含手机层与结构），否则导出编辑器里的草稿。
+  const pick = own
+    ? { name: own.name, css: own.css, html: own.html, cssMobile: own.cssMobile, skeleton: own.skeleton }
+    : draft;
+  if (!String(pick.css || '').trim() && !String(pick.html || '').trim()
+    && !String(pick.cssMobile || '').trim() && !pick.skeleton) {
+    showToast('当前没有可导出的内容：先写点 CSS / HTML，或选中一张主题卡。', 'warn');
+    return null;
+  }
+  const name = String(pick.name || draft.name || '自定义主题').trim().slice(0, 24) || '自定义主题';
+  const data = {
+    name, css: pick.css || '', html: pick.html || '', cssMobile: pick.cssMobile || '',
+    skeleton: pick.skeleton || null,
+  };
+  const text = JSON.stringify(data, null, 2);
+  const slug = name.replace(/[^\w\u4e00-\u9fa5-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'theme';
+  try {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = slug + '.json';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+    showToast('已导出「' + name + '」。');
+  } catch (e) {
+    // 旧 WebView / 禁下载的壳会拦 Blob 下载：退回剪贴板，至少文本拿得到。
+    try {
+      navigator.clipboard.writeText(text);
+      showToast('下载被拦，JSON 已复制到剪贴板。');
+    } catch (err) {
+      showToast('导出失败：' + ((e && e.message) || e), 'warn');
+      return null;
+    }
+  }
+  return data;
+}
+
 function seedDefaultThemePacks() {
   const packs = Array.isArray(window.MYT_THEME_DEFAULTS) ? window.MYT_THEME_DEFAULTS : [];
   if (!packs.length) return 0;
@@ -1079,6 +1143,7 @@ function bindCustomThemeEditor() {
       .then(() => showToast('本档配置已复制，可存成 .json 或发给别人。'))
       .catch(() => showToast('复制失败。', 'warn'));
   };
+  if ($('ctExport')) $('ctExport').onclick = () => exportCustomTheme();
   if ($('ctImport')) $('ctImport').onclick = () => $('ctImportFile')?.click();
   if ($('ctImportFile')) $('ctImportFile').onchange = () => {
     const input = $('ctImportFile');
@@ -1397,7 +1462,7 @@ if (typeof matchMedia === 'function') {
 
 export {
   CUSTOM_THEME_KEY, LIGHT_THEMES, REMOVED_THEME_FALLBACK, applyCustomTheme, applyCustomThemePreset,
-  bindCustomThemeEditor, customPreviewColor, customThemeActiveName, importCustomTheme, isDegraded,
+  bindCustomThemeEditor, customPreviewColor, customThemeActiveName, exportCustomTheme, importCustomTheme, isDegraded,
   lastDark, lastLight, newCustomPresetId, normalizeCustomTheme, readCustomTheme,
   renderCustomThemeGrid, sanitizeCustomHtml, saveCustomThemePreset, seedDefaultThemePacks,
   setTheme, sync, syncCustomThemeEditor, themeBase, themeBtns, themeId, themeIsLight, themePacks,
@@ -1410,7 +1475,7 @@ registerLayer('13-theme', {
   customPreviewColor, customThemeActiveName, newCustomPresetId,
   setTheme, applyCustomTheme, applyCustomThemePreset, renderCustomThemeGrid,
   syncCustomThemeEditor, bindCustomThemeEditor, seedDefaultThemePacks,
-  importCustomTheme, saveCustomThemePreset, themeBtns,
+  importCustomTheme, exportCustomTheme, saveCustomThemePreset, themeBtns,
   themeId, themeBase, themeIsLight, themeSkeleton, themePacks,
   SKELETON_REGIONS, SKELETON_IDS, normalizePresetSkeleton, presetSkeletonSignature, currentSkeletonSignature,
 });

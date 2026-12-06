@@ -1824,6 +1824,29 @@ try {
         && readerProbe.text.indexOf('播放页块') < 0 && readerProbe.text.indexOf('首页块') < 0,
       JSON.stringify(readerProbe));
 
+    // 导出要和「导入主题」对称：真的产出 JSON 文件，字段能原样吃回去。
+    const exported = await evalJS(`(async () => {
+      const captured = {};
+      const realURL = URL.createObjectURL;
+      const realClick = HTMLAnchorElement.prototype.click;
+      URL.createObjectURL = blob => { captured.blob = blob; return 'blob:gate'; };
+      HTMLAnchorElement.prototype.click = function () { captured.name = this.download; };
+      try { document.getElementById('ctExport').click(); } finally {
+        URL.createObjectURL = realURL;
+        HTMLAnchorElement.prototype.click = realClick;
+      }
+      if (!captured.blob) return { missing: true };
+      return { file: captured.name || '', text: await captured.blob.text() };
+    })()`);
+    let exportedData = null;
+    try { exportedData = JSON.parse(exported.text); } catch (e) { exportedData = null; }
+    check('自定义主题：导出产出可导入的 JSON（name / cssMobile / 结构齐全）',
+      !!exportedData && exportedData.name === '门禁探针'
+        && typeof exportedData.cssMobile === 'string'
+        && String(exportedData.html || '').indexOf('data-zone="reader"') > -1
+        && /\.json$/.test(exported.file || ''),
+      JSON.stringify({ file: exported.file, missing: exported.missing, name: exportedData && exportedData.name }).slice(0, 240));
+
     // 收尾：撤掉主题并重载回首页，别把种子留给皮肤组（那边要量封面字母颜色与底栏底色）
     await evalJS("(() => { localStorage.removeItem('myt-theme-custom'); localStorage.removeItem('myt-theme'); return 1; })()");
     await send('Page.reload', { ignoreCache: true });

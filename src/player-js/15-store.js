@@ -235,6 +235,36 @@ function migrateKnownKeys() {
       return out;
     },
   });
+  /* 自定义主题：{ css, html, enabled, updatedAt, presets[], activeId }。
+     以前 13-theme 直接 setItem/JSON.parse，坏数据只会抛异常被 catch 吞掉；收进这里之后
+     解析失败进 myt-broken 留证据，presets 里 id 为空或形状不对的卡被剔掉。
+     注意只做「形状收敛」：skeleton 的语义归一在 13 层（normalizePresetSkeleton），
+     基础服务不反向依赖功能域，所以这里原样透传。 */
+  defineStore('myt-theme-custom', {
+    version: 1,
+    fallback: null,
+    normalize: value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const presets = Array.isArray(value.presets) ? value.presets
+        .filter(item => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim())
+        .map(item => {
+          const out = { ...item, id: String(item.id) };
+          ['css', 'html', 'cssMobile', 'name', 'scope', 'rev'].forEach(field => {
+            if (typeof out[field] !== 'string') out[field] = field === 'name' ? '自定义主题' : '';
+          });
+          return out;
+        }) : [];
+      const activeId = typeof value.activeId === 'string' ? value.activeId : '';
+      return {
+        css: typeof value.css === 'string' ? value.css : '',
+        html: typeof value.html === 'string' ? value.html : '',
+        enabled: !!value.enabled,
+        updatedAt: Number(value.updatedAt) || 0,
+        presets,
+        activeId,
+      };
+    },
+  });
   const result = { migrated: [], failed: [] };
   STORES.forEach(entry => {
     const before = versionMeta(entry.key);

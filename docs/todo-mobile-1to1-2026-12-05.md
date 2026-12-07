@@ -1374,3 +1374,32 @@ headless 长跑几十分钟会整页卡死（`Runtime.evaluate` 超时、`elemen
 **设备上跑的是打包进 APK 的 `site/`，改仓库里的 CSS 不会生效。** 我第一次在设备上量，
 颜色和命中区都没变，一度以为规则没写对；实际是 `frontendDist` 把 `site/` 嵌进了 `.so`。
 CSS 改动的验证回路是 headless 浏览器（直读仓库文件），真机只能靠重新出包。
+
+## 2026-12-07：封面染色手机主题移植（已撤销，不入库）
+
+按 `prototypes/cover-tint-2026/` 做了一版「新建可切换手机主题」的移植，跑通并在 MuMu 上验过
+（整屏封面色染色、底栏一块深色选中块 200ms FLIP、底栏长按二级菜单、播客库第三形态封面墙 +
+三形态持久化），随后按要求整体撤销，仓库里没有留下任何痕迹。
+
+**撤销原因与做法**：这批改动和上一批手机壳的对齐工作混在同一批文件里（21 / 15-store /
+check_mobile_ui / test_mobile_shell_guards / player-mobile.css 都还有未提交的在途修改），
+不能 `git checkout` 整文件，也不能「先提交再 revert」——提交会把上一批成果一起固化，
+revert 会连它一起铲掉。最终按 hunk 精确拆：新增文件删除，共用文件只回退本次插入的段落。
+
+**重做时的要点**（省得再踩一遍）：
+
+1. 主题包 = `themes/<slug>.css` + `<slug>.json`（`mobileOnly: true` + `build_theme_packs.py` 的
+   `ORDER` append-only）。手机上 `data-theme` 固定 `prototype`，卡 id 落在 `data-theme-pack`
+   （`ct-pack-<slug>`），CSS 入口必须写 `html[data-ui="mobile"][data-theme-pack="..."]`（0,4,x），
+   0,3,x 的规则压不过基线暗色令牌块。
+2. 底栏选中块不能「按图标矩形反写 transform」：基线 `.active > em { font-weight:650 }` 会在换 tab
+   时重排一次，块会被挤偏 3–14px。正确做法是块挂进「当前选中按钮」的图标胶囊、换项用 WAAPI FLIP，
+   实测 dx/dy 归零。
+3. 块要用**深色** `rgba(6,10,16,.42)`：整屏染色后底子是中明度封面色，白 16% 的浅块会被同色底吃掉。
+4. 长按二级菜单是 `fixed` 浮层，底距必须让开「正在播放」药丸（`bottom: 152px + safe-b`），
+   否则药丸被压掉；矮屏上 12 行放不下，菜单内部要能滚。
+5. `preview_mobile.mjs` 单改 `dataset.theme` 换不了肤（包 CSS 是 `13-theme.js` 的 `setTheme` 注入的），
+   必须写 `myt-theme` 再 `Page.reload`；`--eval` 里一旦 `.click()` / `dispatchEvent(pointerdown)`，
+   求值上下文会被销毁，菜单/墙的截图只能靠门禁的真触摸断言。
+6. 新形态键（如 `myt-lib-view`）必须在 `15-store` 的 `defineStore` 登记版本，否则 `check_arch` 计直连。
+7. 设置列表「外观」行只读 `data-theme` 会一直显示底座「原型」，包主题生效时要改读 `data-theme-pack`。

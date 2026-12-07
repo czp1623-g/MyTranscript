@@ -86,8 +86,16 @@ if (Test-Path $manifest) {
         [IO.File]::WriteAllText($manifest, $xml, (New-Object System.Text.UTF8Encoding($false)))
     }
 }
-python (Join-Path $Repo "scripts\patch_android.py")
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw "patch_android.py 失败：$LASTEXITCODE" }
+# 先 --check：叠加层、清单、keep 块都已一致时不必再写。patch_android.py 的写入路径
+# 无条件 shutil.copyfile，一旦这些生成文件被加上 Low 完整性标签（本机实测 MainActivity.kt
+# 就是），任何 Python 进程都会 PermissionError 13 —— 内容明明是最新的，构建却挂在复制上。
+& python (Join-Path $Repo "scripts\patch_android.py") --check | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "patch_android: 已是最新，跳过写入"
+} else {
+    python (Join-Path $Repo "scripts\patch_android.py")
+    if ($LASTEXITCODE -ne 0) { Pop-Location; throw "patch_android.py 失败：$LASTEXITCODE" }
+}
 if ($Profile -eq "release") { cargo build --release --target "$Target-linux-android" --features "tauri/custom-protocol" --lib } else { cargo build --target "$Target-linux-android" --features "tauri/custom-protocol" --lib }
 $code = $LASTEXITCODE
 Pop-Location

@@ -214,9 +214,9 @@ foreach ($id in $map.Keys) {
     return HslTo-Hex $h $s (($lo + $hi) / 2)
   }
 
-  # c1 目标相对亮度 0.11 → 对白字约 6.6:1；c2 目标 0.022 → 深色底
-  $c1 = FitLum $h $s 0.11
-  $c2 = FitLum $h ([Math]::Min(0.80, $s + 0.12)) 0.022
+  # c1 目标相对亮度 0.045 → 纯 c1 上白字约 11:1，叠 6% 卡片后仍 ≥8:1（12px 白字在 .58 alpha 上也过 4.5）；c2 目标 0.012 → 更深，压得住渐变卡
+  $c1 = FitLum $h $s 0.045
+  $c2 = FitLum $h ([Math]::Min(0.80, $s + 0.12)) 0.012
   $bmp.Dispose()
 
   $kb = [Math]::Round((Get-Item -LiteralPath $out).Length / 1KB)
@@ -226,3 +226,4 @@ foreach ($id in $map.Keys) {
 
 $colors | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $covers 'colors.json') -Encoding UTF8
 Write-Host "colors.json written: $($colors.Count) shows"
+

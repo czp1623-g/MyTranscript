@@ -493,10 +493,10 @@ function ensureSettingsBack(page) {
     const layout = page.querySelector('.settings-layout');
     if (layout && layout.parentNode) layout.parentNode.insertBefore(bar, layout);
     else page.appendChild(bar);
-    bar.onclick = event => {
-      if (!event.target.closest('[data-settings-back]')) return;
-      setSettingsMode(page, '');
-    };
+    /* 整条都能点：按钮是 inline-flex（只有文字那么宽），真机上点条带右侧空白
+       （实测 (180,111) 命中 .settings-backbar 而不是里面的 button）完全没反应，
+       用户以为「返回设置列表」是死键。 */
+    bar.onclick = () => setSettingsMode(page, '');
   }
   return bar;
 }

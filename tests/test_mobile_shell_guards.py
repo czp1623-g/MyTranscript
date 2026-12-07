@@ -232,5 +232,224 @@ class SwipeLayerGoneTests(unittest.TestCase):
         self.assertEqual(offenders, [], "这些属性没有任何渲染方，别在代码里引用：" + "; ".join(offenders))
 
 
+class EntryPointMatchesCopyTests(unittest.TestCase):
+    """空态文案 / 入口动作必须和界面上真实存在的按钮一致。
+
+    这一类 bug 全都静默：空态写「在播客或单集页点「＋ 队列」」，可单集页那颗 chip
+    叫「加入队列」、播客页行内叫「队列」，界面上根本没有「＋ 队列」；下载空态写
+    「点「⤓ 整集下载」」，实际按钮叫「下载」。电台「添加 ›」调 radioOpen()，等于
+    把本页重画一遍——没有添加界面、没有 toast，看着就是死键。只有真点一下才发现。
+    """
+
+    def test_empty_state_copy_names_real_buttons(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        for ghost in ("＋ 队列", "⤓ 整集下载", "⤓整集下载", "整集下载"):
+            self.assertNotIn(ghost, body, f"空态文案写了界面上不存在的按钮「{ghost}」")
+        self.assertIn("「加入队列」", body, "队列空态要指向单集页真实存在的「加入队列」")
+        self.assertIn("在单集页点「下载」", body, "下载空态要指向单集页真实存在的「下载」")
+
+    def test_radio_add_opens_a_real_sheet(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("function mtRadioAddSheet", body, "「添加 ›」要有自己的浮层，不能借 radioOpen 重画本页")
+        self.assertIn("mtRadioAddSheet()", body, "「添加 ›」的委托要真的打开浮层")
+        self.assertNotRegex(
+            body, r"\[data-radio-add\][^}]{0,160}radioOpen\(",
+            "「添加 ›」又调回 radioOpen() 了：那只是重开本页，点了像没反应",
+        )
+
+    def test_settings_pane_not_redirected_on_mobile(self):
+        """手机端不能把 reader / study / models 静默改落到「插件」。
+
+        桌面这么改是合理的（分组基本是空的，落过去引导开启插件），手机上 pane 里
+        字号 / 行距 / 阅读宽度 / 接口配置都能用，改道就成了「点它却去了别处」。
+        """
+        study = strip_comments((ROOT / "src" / "player-js" / "08-study-ai.js").read_text(encoding="utf-8"))
+        self.assertIn(
+            "document.documentElement.dataset.ui !== 'mobile'", study,
+            "openSettingsPane 的分组改道必须排除手机端",
+        )
+        shell = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("function mtPanePluginHint", shell, "手机端进这几个分组要给「需开插件」的说明条")
+        self.assertIn("data-mt-pane=\"plugins\"", shell, "说明条要能直达插件分组")
+
+
+    def test_settings_backbar_is_clickable_anywhere(self):
+        """「‹ 返回设置列表」整条都能点。
+
+        按钮是 inline-flex，只有文字那么宽；条带右侧是 padding 空白。设备实测点
+        (180, 111) 命中的是 .settings-backbar 本身，`closest('[data-settings-back]')`
+        为 null → 直接 return，用户以为返回键坏了。
+        """
+        nav = strip_comments((ROOT / "src" / "player-js" / "17-mobile-nav.js").read_text(encoding="utf-8"))
+        self.assertIn("bar.onclick = () => setSettingsMode(page, '')", nav,
+                      "返回条要整条可点，别再按 [data-settings-back] 判命中")
+        css = (ROOT / "site" / "player-mobile.css").read_text(encoding="utf-8")
+        rule = re.search(r"html\[data-ui=\"mobile\"\] \.settings-backbar button \{([^}]*)\}", css)
+        self.assertIsNotNone(rule, "找不到 .settings-backbar button 的手机样式")
+        self.assertRegex(rule.group(1), r"width\s*:\s*100%", "返回条按钮要撑满整条，点击范围才对得上视觉")
+
+
+    def test_bookmarks_copy_names_the_reader_entry(self):
+        """书签页在手机上唯一看得见的提示（两处空态）必须指向阅读页「⋯」。
+
+        骨架里的 `.page-head .subtitle` 写的是「播放器里点 ☆ 收藏当前句」，
+        但 `html[data-ui="mobile"]` 下整个 `.page-head` 是 display:none（设备实测
+        0×0），所以那句话手机用户看不到；真正可见的是 paintBookmarksMobile 的
+        空态，它们只能写手机上真有的入口。
+        """
+        shell = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("阅读页点右上「⋯」→「收藏当前句」", shell,
+                      "书签空态要指向阅读页真实入口")
+        self.assertIn("书签来自文字稿：阅读页点右上「⋯」", shell,
+                      "文字稿模块关着时也要说清入口来源")
+
+
+class EntryPointGoesSomewhereTests(unittest.TestCase):
+    """「点了有反应」之外还要「反应对得上」。
+
+    2026-12-06 全站扫描（近 300 次真触摸 + 命中校验）抓到的两类：
+    ① 书签页 / 历史行是 `data-resume`，桌面只把播放器换成那一集、面板在侧栏里；
+       手机没有侧栏，点完 hash 不变、屏幕上什么都没动 —— 看着就是死键。
+    ② 「我的 · 历史」读 `app.played`（听完集合），历史页列的是 progress，真实设备上
+       出现「历史 0」而历史页 4 条；书签页则在 subsOff 时一律显示「启用文字稿模块」，
+       而角标写着「书签 1」—— 点进去像数据丢了。
+    """
+
+    def test_resume_rows_open_the_player_on_mobile(self):
+        gestures = strip_comments(
+            (ROOT / "src" / "player-js" / "16-mobile-gestures.js").read_text(encoding="utf-8")
+        )
+        self.assertIn("'[data-play-episode],[data-resume]'", gestures,
+                      "手机点击层必须同时接 data-resume，否则书签卡 / 历史行点了没反应")
+
+    def test_me_history_count_uses_the_history_source(self):
+        shell = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("putCount('meHistoryCount', listened)", shell,
+                      "「我的 · 历史」要用 progress 条数（历史页的数据源），不是 app.played")
+        self.assertNotIn("Object.keys(app.played", shell,
+                         "别再把 app.played（听完集合）当成历史条数")
+
+    def test_bookmarks_list_beats_the_plugin_hint(self):
+        shell = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertRegex(
+            shell, r"host\.innerHTML\s*=\s*items\.length",
+            "书签页要先看有没有数据：有书签就必须列卡，不能先判 subsOn 去显示「启用文字稿模块」",
+        )
+
+
+class ListeningModeMobileTests(unittest.TestCase):
+    """收听模式 / 榜单空态 / 按压反馈 这一批的三类静默错。
+
+    ① `#/listening` 在手机上根本没有手机绘制：applyRoute 里没有 listening 分支，
+       页面上摆的还是桌面那五张卡（paint=0 mp=0）。
+    ② 原型 modes() 的卡片里有一半设置这个 App 根本没有（屏幕常亮 / 蓝牙键映射 /
+       播客封面动效），照抄就是「文案说的事界面做不到」；卡片高亮也不能新存一个键，
+       否则老用户升级后要先迁移一遍。
+    ③ 「简洁驾驶」的说明写着「隐藏正文、放大核心播放按钮」，可桌面那版 car-mode
+       只改 .reader / .dock，手机上播放器是 .mt-pcover 另一套结构 —— 一点变化都没有。
+    """
+
+    CSS = ROOT / "site" / "player-mobile.css"
+
+    def test_listening_has_a_mobile_paint(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("function paintListeningMobile", body, "收听模式要有手机绘制，不能直接摆桌面卡")
+        self.assertIn("page === 'listening'", body, "applyRoute 的手机分发里要有 listening 分支")
+        self.assertIn("'mtListeningBody'", body, "手机版正文要挂在 #mtListeningBody 上")
+        css = self.CSS.read_text(encoding="utf-8")
+        self.assertIn(
+            '#page-listening.mt-native > .card { display: none !important',
+            css, "桌面那几张设置卡在手机壳里要整块收起",
+        )
+
+    def test_mode_cards_only_package_real_settings(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        for ghost in ("屏幕常亮", "蓝牙键", "封面动效", "定时关闭整机"):
+            self.assertNotIn(ghost, body, f"模式卡写了 App 没有的旋钮「{ghost}」")
+        # 每张卡只打包真实存在的三项
+        self.assertRegex(body, r"set:\s*\{\s*appearance:\s*'[^']+',\s*cont:\s*'[^']+',\s*sleep:\s*'[^']+'\s*\}",
+                         "模式卡打包的必须只有界面 / 播完之后 / 睡眠定时三项")
+        self.assertEqual(len(re.findall(r"set:\s*\{", body)), 4, "四张模式卡各要有一份 set")
+
+    def test_mode_highlight_is_derived_not_stored(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("function mtListenModeNow", body, "卡片高亮要由 appearance/cont/睡眠 反推")
+        for key in ("myt-listen-mode", "myt-mode", "myt-listen"):
+            self.assertNotIn(key, body, f"不要为模式卡新存键（{key}）：新增持久化字段要登记版本、还要迁移")
+
+    def test_car_mode_reaches_the_mobile_player(self):
+        """简洁驾驶要在手机播放器上真生效，但**封面不许整块删掉**。
+
+        `display:none` 之后「正在播放」页只剩标题，用户当场反馈「怎么把封面搞没了」，
+        而且开车时也认不出是哪一集。正确做法是缩到 96 左右、芯片收起、播放键放大。
+        """
+        css = self.CSS.read_text(encoding="utf-8")
+        for cls in (".mt-pc-art", ".mt-pc-chips", ".mt-pc-play"):
+            self.assertRegex(
+                css, r'html\[data-ui="mobile"\] body\.car-mode ' + re.escape(cls) + r' \{',
+                f"简洁驾驶要在手机播放器上真的改到 {cls}，否则「界面」里说的和屏幕对不上",
+            )
+        self.assertNotRegex(
+            css, r'body\.car-mode \.mt-pc-artbox \{ display: none',
+            "简洁驾驶不能把封面整块藏掉：只剩标题像坏页，也认不出是哪一集",
+        )
+        box = re.search(r'body\.car-mode \.mt-pc-art \{\s*width:\s*(\d+)px', css)
+        self.assertIsNotNone(box, "简洁驾驶下要有一个显式的封面尺寸")
+        self.assertTrue(80 <= int(box.group(1)) <= 110, "简洁驾驶的封面要缩到 96 左右，不能又变回 236")
+
+    def test_playlist_copy_points_at_a_button_that_exists(self):
+        """「播放列表」空态写「在单集页点「＋ 列表」建一个」——手机上根本没有那颗按钮。
+
+        桌面的 `＋ 列表` 是 `#page-episode .btn.ghost`，手机壳里单集页是另一套 chips
+        （加入队列 / 加入列表 / 下载 / 收藏 / 分享），照抄桌面文案就是文案说的事界面上做不到。
+        """
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("'加入列表</button>'", body.replace('"', "'"),
+                      "单集页 chips 要有「加入列表」这颗真按钮")
+        self.assertIn('data-list-episode', body,
+                      "「加入列表」要挂 data-list-episode（10 层委托 → addToPlaylistDialog）")
+        self.assertIn("在单集页点「加入列表」", body, "空态文案要指向这颗真按钮")
+        self.assertNotIn("「＋ 列表」", body, "手机壳里没有「＋ 列表」，别再拿它当入口")
+
+    def test_note_sheet_is_its_own_panel(self):
+        """笔记页「+」要开自己画的面板，不能把桌面 #noteForm 顶上来。
+
+        原来 `mt-note-open` 只是把桌面那份表单滑到屏幕上：实测标题输入框 top=-144、
+        关联节目和正文全在视口外，只剩「保存笔记」露出来 —— 空态文案说「点右上「+」
+        记一句」，点开根本写不了字。面板还必须默认选中当前节目，空态那句「会自动关联
+        节目」才成立（原来 select 默认停在「不关联节目」，存下来的笔记 show 是空串）。
+        """
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("'mtNoteSheet'", body, "笔记面板要有自己的容器 id")
+        self.assertIn("mt-note-panel", body, "面板要有自己的字段区")
+        self.assertIn("mtNoteShow", body, "面板里要有关联节目选择")
+        self.assertIn("sub.key === curKey ? ' selected'", body, "关联节目要默认选当前这一集")
+        self.assertNotIn("classList.toggle('mt-note-open'", body,
+                         "别再靠 mt-note-open 把桌面表单顶上来：手机上标题和正文都在视口外")
+
+    def test_press_feedback_exists_and_respects_reduced_motion(self):
+        css = self.CSS.read_text(encoding="utf-8")
+        self.assertRegex(
+            css, r'html\[data-ui="mobile"\] button:active:not\(:disabled\)[^}]*transform: scale\(',
+            "可点元素按下要有缩放回应（手机没有 hover）",
+        )
+        quiet = re.search(r"@media \(prefers-reduced-motion: reduce\) \{.*?transform: none !important", css, flags=re.S)
+        self.assertIsNotNone(quiet, "按压动画必须在 prefers-reduced-motion 下关掉")
+
+    def test_chart_empty_state_shows_the_same_local_rank(self):
+        body = strip_comments(SHELL.read_text(encoding="utf-8"))
+        self.assertIn("function mtLocalChartRows", body, "浮层没有榜单数据时要列与页面同一批 8 档")
+        self.assertIn("mt-chart-subhead", body, "浮层里要有「下面是本站按集数排的…」小标题")
+        self.assertNotIn("这个榜单还没有数据", body, "空态不能只说「还没有数据」而页面明明摆着 8 张卡")
+
+    def test_playlist_play_skips_the_native_confirm(self):
+        shell = strip_comments(SHELL.read_text(encoding="utf-8"))
+        nav = strip_comments((ROOT / "src" / "player-js" / "05-transport-transcript-nav.js").read_text(encoding="utf-8"))
+        self.assertIn("function playPlaylist(id, skipConfirm)", nav, "playPlaylist 要给手机一个不弹 confirm 的入口")
+        self.assertIn("'playPlaylist')(plBtn.dataset.mtplplay, true)", shell, "手机点播放列表要走 skipConfirm")
+        self.assertNotIn("data-play-playlist", shell,
+                         "手机层别再用 data-play-playlist：那条委托会弹系统 confirm，卡住 WebView 的 JS 线程")
+
+
 if __name__ == "__main__":
     unittest.main()

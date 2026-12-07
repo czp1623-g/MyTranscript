@@ -1014,19 +1014,23 @@ function addToPlaylist(show, ep, listId) {
   showToast('已加入播放列表「' + p.name + '」。');
   renderAfterStateChange();
 }
-function playPlaylist(id) {
+/* skipConfirm：手机上不能用 window.confirm —— 那是系统的白底弹窗，跟全站样式不是一套，
+   而且会卡住 WebView 的 JS 线程（门禁里一按就整个 walk 脚本挂死）。
+   手机端调用时传 true，替换队列这件事改用 toast 事后告知。 */
+function playPlaylist(id, skipConfirm) {
   const p = findPlaylist(id);
   if (!p) { showToast('找不到这个播放列表。', 5000); return; }
   if (!p.items.length) { showToast('这个播放列表是空的。', 5000); return; }
   const playable = p.items.filter(item => playTarget(item.key, item.ep).ok);
   if (!playable.length) { showToast('播放列表里的单集都已经失效了。', 7000); return; }
-  
-  if (app.queue.length && !confirm('播放列表「' + p.name + '」会替换当前播放队列（' + app.queue.length + ' 集），继续？')) return;
+  const replaced = app.queue.length;
+  if (!skipConfirm && replaced && !confirm('播放列表「' + p.name + '」会替换当前播放队列（' + replaced + ' 集），继续？')) return;
   app.queue = playable.map(it => Object.assign({}, it, { at: Date.now() }));
   saveQueue();
   const first = playable[0];
   const skipped = p.items.length - playable.length;
   showToast('播放列表「' + p.name + '」开始播放，共 ' + playable.length + ' 集。' +
+    (replaced ? '已替换原来的 ' + replaced + ' 集队列。' : '') +
     (skipped ? '已跳过 ' + skipped + ' 个失效条目。' : ''));
   playEpisode(first.key, first.ep);
 }

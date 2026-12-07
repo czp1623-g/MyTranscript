@@ -43,6 +43,7 @@
     home: '首页', episode: '单集', queue: '队列', history: '收听历史', inbox: '收件箱',
     favorites: '收藏', bookmarks: '书签', notes: '笔记', downloads: '下载', local: '本地文件',
     stats: '统计与回顾', settings: '设置', discover: '发现', me: '我的',
+    video: '视频播放', plugin: '插件',
   };
 
   /* 封面墙拼贴模式：每行 span 之和 = 4 栏，10 行一个纵向周期 */
@@ -68,6 +69,7 @@
     rseg: 'all',
     scope: 'all',
     dock: 'compact',
+  dockMenu: null,
     q: '',
     playing: { show: 'hwmym', ep: 0, t: 14, playing: true },
     radio: null,
@@ -78,7 +80,9 @@
     toast: null,
     wall: { x: 0, y: -52, z: 1 },
     /* ---- 以下是本轮补齐的功能入口对应的状态 ---- */
-    libView: 'grid',
+    libView: 'wall',
+    /* 进设置前脚下那一页：返回时回到这里，而不是一律回「我的」 */
+    settingsFrom: null,
     libChip: 'all',
     libQuery: '',
     discChip: '科技',
@@ -105,6 +109,31 @@
     stDay: null,
     recent: ['剧本', '排练', '地铁图'],
     setPane: null,
+    /* 设置分组里的开关状态：原型只做开关本身（能拨、会记住），不接后端行为 */
+    tog: { autonext: true, skipintro: true, gapless: false, dualsub: true, autoscroll: true, dlwifi: true, dlsub: true, backup: true, sync: false },
+    /* 功能入口浮层（下载 / 分享 / 更多 / 查找 / 阅读设置 / 添加 RSS / 导入） */
+    sheet2: null,
+    rdSize: 17,
+    rdLead: 1.7,
+    /* 设置页搜索框：只筛 9 行，不落「跳到分组」那种高级检索 */
+    setQ: '',
+    /* 榜单浮层：22 地区 × 总榜 / 分类榜，行内可订阅（真机 #mtChartSheet） */
+    chart: false,
+    chartRegion: '美国',
+    chartTab: '总榜',
+    /* 句子长按卡：{ t, en, zh } */
+    lineMenu: null,
+    /* 下载管理 / 本地文件：真机有真实列表，这里给可操作的数据 */
+    dl: [
+      { key: 'hwmym', ep: 'hwmym-ep0', state: 'done', size: 51.2 },
+      { key: 'daily', ep: 'daily-ep13', state: 'done', size: 38.4 },
+      { key: 'hidden', ep: 'hidden-ep27', state: 'down', pct: 62, size: 26.8 },
+    ],
+    locals: [
+      { name: '录音 2026-12-05 20.14.m4a', dur: 1824, state: 'done' },
+      { name: '车间例会.m4a', dur: 2740, state: 'idle' },
+      { name: '通勤随手记.m4a', dur: 611, state: 'idle' },
+    ],
   };
 
   /* ---------- 小工具 ---------- */
@@ -198,7 +227,7 @@
           return '<span class="tl-word ' + c + '" data-s="' + ws.toFixed(2) + '">' + esc(w) + '</span>';
         }).join(' ');
       }
-      return '<button type="button" class="tl-line ' + cls + '" data-seek="' + line.t + '" data-act="seek" data-arg="' + line.t + '">' +
+      return '<button type="button" class="tl-line ' + cls + '" data-li="' + (from + i) + '" data-seek="' + line.t + '" data-act="seek" data-arg="' + line.t + '">' +
         '<span class="tl-en">' + en + '</span><span class="tl-zh">' + esc(line.zh) + '</span></button>';
     }).join('');
   }
@@ -390,7 +419,7 @@
     const key = o.segKey || (isRadio ? 'rseg' : 'seg');
     const cur = o.segCur != null ? o.segCur : (isRadio ? S.rseg : S.seg);
     return '<div class="mt-home-head hdr">' +
-      '<div class="mt-tb-big hdr-row"><h1 class="mt-home-title hdr-title">' + title + icon('chev-d') + '</h1>' +
+      '<div class="mt-tb-big hdr-row"><h1 class="mt-home-title hdr-title">' + title + '</h1>' +
         '<div class="hdr-acts">' +
           (o.acts != null ? o.acts :
             '<button type="button" class="mt-ib" data-route="me" aria-label="我的">' + icon('user') + '</button>' +
@@ -422,6 +451,90 @@
          .pillbar > .pilltrack > .pfill#pillFill
        nav.mobile-bottom#mobileNav > button[data-route] > span > svg + em
      真机底栏按钮的激活类名是 .active（17-mobile-nav.js syncMoreActive），不是 .on。 */
+  /* 底栏长按二级菜单：按住任一颗底栏件 460ms 弹一张贴着它的选项卡（不跳页）。
+     菜单只放「当前屏没有的入口」——底栏自己已经能做的事（展开底栏、暂停、搜索）不再重复，
+     页面里已有的按钮（电台分类 chip、播客库的 ＋RSS）也不重复；补的是发现 / 排行榜 /
+     收听统计 / 下载 / 队列 / 文字稿这类要绕好几步才到得了的目的地。 */
+  function dockMenuHTML(key) {
+    const on = (b) => (b ? '<span class="dm-val">当前</span>' : '');
+    const row = (a, ic, name, val) =>
+      '<button type="button" class="dm-row" role="menuitem" data-dockmenu-act="' + a + '">' +
+        '<i class="mp-ic">' + icon(ic) + '</i><span class="dm-name">' + name + '</span>' + (val || '') + '</button>';
+    let title = '', rows = '';
+    if (key === 'library') {
+      title = '浏览';
+      rows = row('wall', 'grid', '封面墙', on(S.libView === 'wall')) +
+        row('libgrid', 'grid', '网格视图', on(S.libView === 'grid')) +
+        row('liblist', 'list', '列表视图', on(S.libView === 'list')) +
+        row('discover', 'spark', '发现') +
+        row('chart', 'chart', '排行榜') +
+        row('stats', 'clock', '本周收听');
+    } else if (key === 'radio') {
+      title = '电台';
+      rows = row('discover', 'spark', '发现') +
+        row('chart', 'chart', '排行榜') +
+        row('library', 'library', '播客库') +
+        row('stats', 'clock', '本周收听') +
+        row('downloads', 'download', '下载管理');
+    } else if (key === 'search') {
+      title = '搜索';
+      rows = row('searchclear', 'refresh', '清空最近搜索', S.recent && S.recent.length ? String(S.recent.length) : '') +
+        row('discover', 'spark', '发现') +
+        row('chart', 'chart', '排行榜') +
+        row('inbox', 'inbox', '收件箱', String(S.inbox.filter((i) => i.unread).length || '')) +
+        row('downloads', 'download', '下载管理');
+    } else if (isLive()) {
+      title = '正在直播';
+      rows = row('station', 'radio', '电台详情') +
+        row('chart', 'chart', '排行榜') +
+        row('share', 'share', '分享');
+    } else {
+      const k = S.playing.show + ':' + curEp().id;
+      title = '正在播放';
+      rows = row('sleep', 'sleep', '睡眠定时', S.sleep === 'off' ? '关闭' : S.sleep + ' 分钟') +
+        row('rate', 'speed', '播放速度', S.rate + '×') +
+        row('fav', 'star', S.favEps[k] ? '取消收藏这一集' : '收藏这一集') +
+        row('queueadd', 'queue', '加入队列') +
+        row('reader', 'book', '看文字稿') +
+        row('share', 'share', '分享');
+    }
+    return '<div class="dockmenu" id="dockMenu" data-menu="' + key + '" role="menu" aria-label="' + title + '选项">' +
+      '<div class="dm-head"><span>' + title + '</span>' +
+        '<button type="button" class="dm-close" data-dockmenu-close aria-label="关闭">✕</button></div>' +
+      '<div class="dm-rows">' + rows + '</div></div>';
+  }
+
+  function dockMenuAct(a) {
+    const close = () => { S.dockMenu = null; };
+    if (a === 'wall') { S.libView = 'wall'; S.route = 'wall'; S.arg = null; }
+    else if (a === 'library') { S.libView = 'grid'; S.route = 'wall'; S.arg = null; }
+    else if (a === 'libgrid') { S.libView = 'grid'; S.route = 'wall'; S.arg = null; }
+    else if (a === 'liblist') { S.libView = 'list'; S.route = 'wall'; S.arg = null; }
+    else if (a === 'searchclear') { S.recent = []; toast('已清空最近搜索'); }
+    else if (a === 'discover') { S.route = 'discover'; S.arg = null; }
+    else if (a === 'chart') { S.chart = true; S.sheet = false; S.sheet2 = null; }
+    else if (a === 'stats') { S.route = 'stats'; S.arg = null; }
+    else if (a === 'downloads') { S.route = 'downloads'; S.arg = null; }
+    else if (a === 'inbox') { S.route = 'inbox'; S.arg = null; }
+    else if (a === 'station') { S.route = 'station'; S.arg = S.radio; }
+    else if (a === 'sleep') { S.pcOpen = true; S.route = isLive() ? 'live' : 'lyrics'; S.pcs = 'sleep'; }
+    else if (a === 'rate') { S.pcOpen = true; S.route = isLive() ? 'live' : 'lyrics'; S.pcs = 'rate'; }
+    else if (a === 'fav') {
+      const k = S.playing.show + ':' + curEp().id;
+      if (S.favEps[k]) delete S.favEps[k]; else S.favEps[k] = true;
+      toast(S.favEps[k] ? '已收藏' : '已取消收藏');
+    } else if (a === 'queueadd') {
+      const ep = curEp(), k = S.playing.show;
+      if (S.queue.some((q) => q.key === k && q.ep === ep.id)) toast('已经在队列里');
+      else {
+        S.queue.push({ key: k, ep: ep.id, title: ep.title, show: curShow().name, duration: ep.dur });
+        toast('已加入队列');
+      }
+    } else if (a === 'reader') { S.route = isLive() ? 'live' : 'lyrics'; S.rdOpen = true; S.pcOpen = false; }
+    else if (a === 'share') S.sheet2 = 'share';
+    close();
+  }
+
   function dock() {
     const live = isLive();
     const a = live ? stArt(curStation(), 'pillcover', 22) : art(curShow(), 'pillcover', 18);
@@ -430,7 +543,7 @@
     const playing = live ? S.livePlaying : S.playing.playing;
     const pct = live ? 0 : Math.min(1, (S.playing.t || 0) / (curEp().dur || 1));
     const pill =
-      '<div class="dockpill" id="dockPill" tabindex="0" role="button" aria-label="展开播放控制" data-act="openPlayer">' +
+      '<div class="dockpill" id="dockPill" tabindex="0" role="button" aria-label="展开播放控制" data-act="openPlayer" data-dockkey="pill" aria-haspopup="menu" aria-expanded="' + (S.dockMenu === 'pill') + '">' +
         '<div class="pillrow">' + a +
           '<div class="pilltext">' +
             '<div class="ptitle" id="pillTitle">' + esc(t1) + '</div>' +
@@ -445,18 +558,22 @@
       '</div>';
     if (S.dock === 'tabs') {
       const cur = tabOf();
-      return '<footer class="dock" data-anchor="dock" data-dock="tabs">' + pill +
+      const keyOf = (id) => (id === 'radio' ? 'radio' : id === 'search' ? 'search' : 'library');
+      return '<footer class="dock" data-anchor="dock" data-dock="tabs">' +
+        (S.dockMenu ? dockMenuHTML(S.dockMenu) : '') + pill +
         '<nav class="mobile-bottom" id="mobileNav">' + TABS.map((t) =>
-          '<button type="button" data-route="' + t.id + '" aria-label="' + t.name + '"' +
+          '<button type="button" data-route="' + t.id + '" data-dockkey="' + keyOf(t.id) + '" aria-haspopup="menu" aria-expanded="' + (S.dockMenu === keyOf(t.id)) + '" aria-label="' + t.name + '"' +
           (cur === t.id ? ' class="active" aria-current="page"' : '') + '>' +
-          '<span aria-hidden="true"' + (cur === t.id ? ' data-flip="tabpill"' : '') + '><svg viewBox="0 0 24 24"><use href="#i-' + t.ic + '"/></svg></span>' +
+          (cur === t.id ? '<span class="tab-pill" data-flip="tabpill" aria-hidden="true"></span>' : '') +
+          '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-' + t.ic + '"/></svg></span>' +
           '<em>' + t.name + '</em></button>').join('') +
         '</nav></footer>';
     }
     return '<footer class="dock" data-anchor="dock" data-dock="compact">' +
-      '<button type="button" class="mt-ib" data-act="dock" aria-label="展开底栏">' + icon('library', 'mint') + '</button>' +
+      (S.dockMenu ? dockMenuHTML(S.dockMenu) : '') +
+      '<button type="button" class="mt-ib" data-act="dock" data-dockkey="library" aria-label="展开底栏" aria-haspopup="menu" aria-expanded="' + (S.dockMenu === 'library') + '">' + icon('library', 'mint') + '</button>' +
       pill +
-      '<button type="button" class="mt-ib" data-route="search" aria-label="搜索">' + icon('search') + '</button>' +
+      '<button type="button" class="mt-ib" data-route="search" data-dockkey="search" aria-label="搜索" aria-haspopup="menu" aria-expanded="' + (S.dockMenu === 'search') + '">' + icon('search') + '</button>' +
     '</footer>';
   }
 
@@ -467,7 +584,7 @@
     /* 通栏屏（封面墙 / 台标墙）顶栏浮在图上；其余屏顶栏在文档流里，把正文挤到下面。
        以前顶栏一律 absolute，正文章节从 y=0 开始，首行就被压在顶栏底下——
        设置页的「播放」行、发现页的搜索框与分类 chip 都是这样丢的。 */
-    const overHdr = S.route === 'wall' || S.route === 'radio';
+    const overHdr = (S.route === 'wall' && S.libView === 'wall') || S.route === 'radio';
     return '<div class="screen' + (S.device === 'small' ? ' small' : '') + (o.dim ? ' dim' : '') +
       (overHdr ? ' over-hdr' : '') + '"' +
       ' data-route="' + S.route + '" data-state="' + (playing ? 'playing' : 'paused') + '"' +
@@ -485,6 +602,10 @@
      wall：播客（封面墙 / 单集 / 主播）
      ============================================================ */
   function wallScreen() {
+    /* 播客这一屏有三种固定形态：封面墙 / 网格 / 列表，模式记在 S.libView。
+       选过网格或列表之后，进单集再返回、切到别的页再回来，都还停在那个形态，
+       不会莫名其妙被弹回封面墙（标题上的「‹」才是回墙）。 */
+    if (S.libView !== 'wall') return libraryScreen();
     let body;
     if (S.seg === 'shows') body = wallHTML('shows');
     else if (S.seg === 'eps') {
@@ -526,10 +647,11 @@
             '<span class="mp-rowsep">' + chev() + '</span></div>').join('') + '</div>')
         : '<p class="mp-empty">没有匹配的播客。</p>');
     return shell(body, {
+      /* 播客栏是 tab 根，标题不做返回（‹ 已按用户意见删掉）：回封面墙走长按底栏的「封面墙」 */
       header: header({
         title: '播客', sub: Object.keys(S.subs).length + ' 个订阅', segs: [], segKey: 'libchip', segCur: S.libChip,
         acts: '<button type="button" class="mt-ib" data-act="libview" aria-label="切换视图">' + icon(S.libView === 'grid' ? 'list' : 'grid') + '</button>' +
-          '<button type="button" class="mt-ib" data-mtadd="1" data-stub="1" aria-label="添加播客">' + icon('plus') + '</button>',
+          '<button type="button" class="mt-ib" data-sheet2="addrss" aria-label="添加播客">' + icon('plus') + '</button>',
       }),
     });
   }
@@ -640,8 +762,8 @@
     const ranked = pool.slice().sort((a, b) => epsOf(b.id).length - epsOf(a.id).length).slice(0, 8);
     const chart = ranked.map((s, i) =>
       '<div class="mp-chart"><button type="button" class="mp-chart-hit" data-open-podcast="' + s.id + '">' +
-      art(s, 'mp-chart-art', 26) + '<span class="mp-rank">' + (i + 1) + '</span></button>' +
-      '<div class="mp-chart-name">' + esc(s.name) + '</div>' +
+      art(s, 'mp-chart-art', 26) + '</button>' +
+      '<div class="mp-chart-name"><span class="mp-rank">' + (i + 1) + '</span>' + esc(s.name) + '</div>' +
       '<div class="mp-chart-host">' + esc(s.cat) + '</div>' +
       '<div class="mp-chart-sub"><button type="button" class="mp-btn soft' + (S.subs[s.id] ? ' on' : '') + '" data-sub-toggle="' + s.id + '">' + (S.subs[s.id] ? '已订阅' : '订阅') + '</button></div></div>').join('');
     const catCount = new Map();
@@ -670,7 +792,7 @@
       '<div class="mp-chips">' + DISC_CHIPS.map((c) =>
         '<button type="button" class="mp-chip' + (S.discChip === c ? ' on' : '') + '" data-discchip="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
       '<section class="mp-sec"><div class="mp-head"><h2>排行榜</h2>' +
-        '<button type="button" class="mp-more" data-route="search">美国 · 总榜' + chev() + '</button></div>' +
+        '<button type="button" class="mp-more" data-chart-open id="mtChartEntry">' + esc(S.chartRegion) + ' · ' + esc(S.chartTab) + chev() + '</button></div>' +
         '<div class="mp-hscroll mp-charts">' + chart + '</div></section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>精选合集</h2></div>' + collects + '</section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>本站目录</h2>' +
@@ -692,15 +814,18 @@
     const finished = month.filter((p) => p.d && p.t >= p.d - 30).length;
     const days = [];
     let maxDay = 1;
+    const wd = new Date().getDay();
     for (let i = 6; i >= 0; i--) {
       const sec = month.filter((p) => p.at === i).reduce((sum, p) => sum + p.t, 0);
-      days.push({ on: i === 0, sec });
+      /* on = 这天真听过；today 只负责加粗标签（旧写法把「今天」当 on，
+         结果是「今天 0 秒」一根亮柱、真正听过的那天一根灰柱） */
+      days.push({ on: sec > 0, today: i === 0, sec, label: '日一二三四五六'[(wd - i + 7) % 7] });
       maxDay = Math.max(maxDay, sec);
     }
     const monthCard = month.length
       ? '<div class="me-month" id="mtMeMonth"><div class="mm-k">本月收听</div>' +
         '<div class="mm-big"><b>' + hours + '</b><small>小时</small><b>' + rest + '</b><small>分</small></div>' +
-        '<div class="mm-bars">' + days.map((d) => '<i' + (d.on ? ' class="on"' : '') + ' style="height:' + Math.max(8, Math.round(d.sec / maxDay * 34)) + 'px"></i>').join('') + '</div>' +
+        '<div class="mm-bars">' + days.map((d) => '<span class="mm-bcol' + (d.on ? ' on' : '') + (d.today ? ' today' : '') + '">' + '<i style="height:' + (d.sec ? Math.max(6, Math.round(d.sec / maxDay * 34)) : 3) + 'px"></i>' + '<small>' + d.label + '</small></span>').join('') + '</div>' +
         '<div class="mm-stats"><div><b>' + finished + '</b><span>听完的集</span></div>' +
         '<div><b>7</b><span>连续天数</span></div><div><b>3</b><span>读过文字稿</span></div></div></div>'
       : '';
@@ -745,26 +870,39 @@
      settings：设置 9 行（真机 paintSettingsListMobile）
      ============================================================ */
   function settingsScreen() {
-    const rows = [
+    const dlDone = S.dl.filter((x) => x.state === 'done');
+    const dlGb = dlDone.reduce((n, x) => n + x.size, 0) / 1024;
+    const all = [
       { icon: 'play', name: '播放', val: S.rate.toFixed(1) + '× · 睡眠' + (S.sleep === 'off' ? '关' : S.sleep + '分'), pane: 'play' },
       { icon: 'book', name: '文字稿与字幕', val: (S.zh === 'off' ? '仅英文' : '双语并排') + ' · 衬线', pane: 'reader' },
       { icon: 'sun', name: '外观', val: '封面染色', pane: 'theme' },
       { icon: 'link', name: '订阅与 RSS', val: Object.keys(S.subs).length + ' 个节目', pane: 'rss' },
-      { icon: 'download', name: '下载与存储', val: S.progress.length + ' 集已听', route: 'downloads' },
+      { icon: 'download', name: '下载与存储', val: dlDone.length ? dlDone.length + ' 集 · ' + dlGb.toFixed(1) + ' GB' : '0 集', route: 'downloads' },
       { icon: 'spark', name: 'AI 接口', val: '已配置', pane: 'study' },
       { icon: 'plug', name: '插件', val: '内置插件', pane: 'plugins' },
       { icon: 'db', name: '数据管理', val: '自动备份 开', pane: 'data' },
       { icon: 'info', name: '关于', val: '1.2.0', pane: 'about' },
     ];
+    /* 搜索框真的筛：9 行之外的分组（模块开关 / 本地模型 / 自动刷新）不在列表里，
+       但输入「模型」「刷新」这类词会把它们作为一行「更多分组」带出来，免得搜不到。 */
+    const q = S.setQ.trim().toLowerCase();
+    const hit = (name, val) => !q || (name + ' ' + (val || '')).toLowerCase().includes(q);
+    const rows = all.filter((r) => hit(r.name, r.val));
+    const extra = PANE_ORDER.filter((k) => !all.some((r) => r.pane === k))
+      .filter((k) => hit(SET_PANES[k].name, SET_PANES[k].note))
+      .map((k) => ({ icon: 'settings', name: SET_PANES[k].name, val: '更多分组', pane: k }));
+    const shown = rows.concat(extra);
     const body =
       '<div class="mlib-search"><div class="mp-field">' + searchIco() +
-        '<input id="mtSetQ" placeholder="搜索设置项" autocomplete="off"></div></div>' +
-      '<div class="mp-setlist">' + rows.map((r) =>
-        '<button type="button" class="mp-setrow"' + (r.pane ? ' data-setpane="' + r.pane + '"' : ' data-route="' + r.route + '">') +
-        '<span class="mp-icbox">' + icon(r.icon) + '</span>' +
-        '<span class="mp-setname">' + esc(r.name) + '</span>' +
-        '<span class="mp-setval">' + esc(r.val) + '</span>' +
-        '<span class="mp-setchev">' + chev() + '</span></button>').join('') + '</div>' +
+        '<input id="mtSetQ" placeholder="搜索设置项" autocomplete="off" value="' + esc(S.setQ) + '"></div></div>' +
+      (shown.length
+        ? '<div class="mp-setlist">' + shown.map((r) =>
+          '<button type="button" class="mp-setrow" data-setrow' + (r.pane ? ' data-setpane="' + r.pane + '"' : ' data-route="' + r.route + '"') + '>' +
+          '<span class="mp-icbox">' + icon(r.icon) + '</span>' +
+          '<span class="mp-setname">' + esc(r.name) + '</span>' +
+          '<span class="mp-setval">' + esc(r.val) + '</span>' +
+          '<span class="mp-setchev">' + chev() + '</span></button>').join('') + '</div>'
+        : '<div class="mp-empty" id="mtSetEmpty">没有匹配「' + esc(S.setQ.trim()) + '」的设置项。</div>') +
       '<div class="mp-setnote">播放速度、睡眠定时、译文显示这些高频项，在播放页和阅读页可以直接改，不用进设置。</div>';
     return shell(body, { header: crumb('设置') });
   }
@@ -786,16 +924,17 @@
       '<div class="bleed">' + art(show, 'mp-podart big', 34) + '</div>' +
       '<div class="show-top">' +
         '<button type="button" class="mt-ib" data-act="back" aria-label="返回">' + icon('back') + '</button>' +
-        '<button type="button" class="mt-ib" data-copy-link data-key="' + id + '" data-stub="1" aria-label="分享">' + icon('share') + '</button>' +
+        '<button type="button" class="mt-ib" data-sheet2="share" data-key="' + id + '" aria-label="分享">' + icon('share') + '</button>' +
       '</div>' +
       '<div class="show-scroll">' +
-        '<div class="mp-podhead">' + art(show, 'mp-podart', 24) +
+        '<div class="mp-podhead">' + '<div class="mp-podartbox" data-open-episode data-key="' + id + '" data-ep="' + (epsOf(id)[0] || {}).id + '" role="button" tabindex="0" aria-label="查看最新一集">' + art(show, 'mp-podart', 24) + '</div>' +
           '<div class="mp-podtext"><h2>' + esc(show.name) + '</h2>' +
           '<div class="mp-podmeta">' + esc(desc) + '</div>' +
-          '<div class="mp-podacts">' +
+          '<div class="mp-podacts podacts-row">' +
             '<button type="button" class="mp-btn primary" data-pod-play="' + id + '">' + playIco() + '最新一集</button>' +
             '<button type="button" class="mp-btn soft' + (sub ? ' on' : '') + '" data-sub-toggle="' + id + '">' + (sub ? '已订阅' : '订阅') + '</button>' +
-          '</div></div></div>' +
+          '</div></div>' +
+        '</div>' +
         '<div class="mp-chips mp-podchips">' +
           [['all', '最新'], ['earliest', '最早'], ['unplayed', '未听'], ['offline', '已下载']].map(([k, label]) =>
             '<button type="button" class="mp-chip' + (S.epFilter === k ? ' on' : '') + '" data-pod-filter="' + k + '">' + label + '</button>').join('') +
@@ -805,17 +944,14 @@
           const pct = e.prog > 0 && e.prog < 1 ? Math.round(e.prog * 100) : 0;
           const on = list.indexOf(e) === playingIdx && S.playing.playing;
           return '<article class="mp-epcard" data-open-episode data-key="' + id + '" data-ep="' + e.id + '"' + (on ? ' data-on="1"' : '') + '>' +
-            '<div class="mp-epmeta">' + esc(e.ago) + ' · ' + mpDur(e.dur) + '</div>' +
+            '<div class="mp-epmeta">' + esc(e.ago) + ' · ' + mpDur(e.dur) +
+              '<span class="mp-epflag">有文字稿</span>' + (e.prog >= 1 ? '<span class="mp-epflag dim">已听完</span>' : '') + '</div>' +
             '<h3 class="mp-eptitle">' + esc(e.title) + '</h3>' +
-            '<div class="mp-epbadges">' +
-              '<span class="mp-badge">有文字稿</span>' +
-              (e.prog >= 1 ? '<span class="mp-badge">已听完</span>' : '') +
-            '</div>' +
             (pct ? '<div class="mp-epprog"><i style="width:' + pct + '%"></i></div>' : '') +
             '<div class="mp-epacts">' +
               '<button type="button" class="mp-epbtn play" data-play-episode data-key="' + id + '" data-ep="' + e.id + '">' + playIco() + '播放</button>' +
               '<button type="button" class="mp-epbtn soft" data-queue-episode data-key="' + id + '" data-ep="' + e.id + '">队列</button>' +
-              '<button type="button" class="mp-epmore" data-open-episode data-key="' + id + '" data-ep="' + e.id + '" aria-label="更多">···</button>' +
+              '<button type="button" class="mp-epmore" data-open-episode data-key="' + id + '" data-ep="' + e.id + '" aria-label="更多">' + icon('more') + '</button>' +
             '</div>' + (on ? eq() : '') + '</article>';
         }).join('') : '<div class="mp-empty">这档节目还没有单集。</div>') + '</div>' +
       '</div>';
@@ -831,7 +967,7 @@
     const ep = epsOf(id).find((e) => e.id === S.epArg) || epsOf(id)[0] || EPISODES[0];
     const fav = !!S.favEps[id + ':' + ep.id];
     const body =
-      '<div class="mp-eph">' + art(show, 'mp-epart', 22) + '</div>' +
+      '<div class="mp-eph" data-open-podcast="' + id + '" role="button" tabindex="0" aria-label="查看节目详情">' + art(show, 'mp-epart', 22) + '</div>' +
       '<h1 class="mp-ephead">' + esc(ep.title) + '</h1>' +
       '<div class="mp-epsub">' + esc([show.name, ep.ago, mpDur(ep.dur), CHAPTERS.length + ' 章'].join(' · ')) + '</div>' +
       '<div class="mp-epbig">' +
@@ -840,9 +976,10 @@
       '</div>' +
       '<div class="mp-epchips">' +
         '<button type="button" class="mp-chip" data-queue-episode data-key="' + id + '" data-ep="' + ep.id + '">' + icon('queue') + '加入队列</button>' +
-        '<button type="button" class="mp-chip" data-offline-episode data-key="' + id + '" data-ep="' + ep.id + '" data-stub="1">' + icon('download') + '下载</button>' +
+        '<button type="button" class="mp-chip" data-sheet2="download" data-offline-episode data-key="' + id + '" data-ep="' + ep.id + '">' + icon('download') + '下载</button>' +
+        '<button type="button" class="mp-chip" data-route="video">' + icon('play') + '视频</button>' +
         '<button type="button" class="mp-chip" data-fav-episode data-key="' + id + '" data-ep="' + ep.id + '">' + icon('star') + (fav ? '已收藏' : '收藏') + '</button>' +
-        '<button type="button" class="mp-chip" data-copy-link data-key="' + id + '" data-ep="' + ep.id + '" data-stub="1">' + icon('share') + '分享</button>' +
+        '<button type="button" class="mp-chip" data-sheet2="share" data-copy-link data-key="' + id + '" data-ep="' + ep.id + '">' + icon('share') + '分享</button>' +
       '</div>' +
       '<section class="mp-sec mp-sec-pad"><div class="mp-head"><h2>章节</h2></div>' +
         '<div class="mp-chapters">' + CHAPTERS.map((c, i) =>
@@ -852,8 +989,8 @@
           '<span class="mp-chap-time">' + fmt(c.start) + '</span></button>').join('') + '</div></section>' +
       '<section class="mp-sec mp-sec-pad" id="mtEpTx"><div class="mp-head"><h2>文字稿</h2>' +
         '<button type="button" class="mp-more" data-read-episode="1" data-key="' + id + '" data-ep="' + ep.id + '">读全文</button></div>' +
-        '<div class="mp-tx" id="mtEpTxBody">' + TRANSCRIPT.slice(0, 3).map((l) =>
-          '<div class="mp-txline"><div class="mp-txq">' + esc(l.en) + '</div>' +
+        '<div class="mp-tx" id="mtEpTxBody">' + TRANSCRIPT.slice(0, 3).map((l, k) =>
+          '<div class="mp-txline" data-li="' + k + '"><div class="mp-txq">' + esc(l.en) + '</div>' +
           (S.zh !== 'off' ? '<div class="mp-txzh">' + esc(l.zh) + '</div>' : '') + '</div>').join('') + '</div></section>' +
       '<section class="mp-sec mp-sec-pad"><div class="mp-head"><h2>节目说明</h2></div>' +
         '<div class="mp-shownotes">' + esc(show.host + ' 出品，' + show.freq + '更新。这一集我们聊了那些被删掉的戏。') + '</div></section>';
@@ -973,7 +1110,7 @@
     return '<div class="mt-pcover" id="mtPlayerCover" data-state="' + (S.pcOpen ? 'open' : 'closed') + '">' +
       '<div class="mt-pc-grab"><button type="button" class="mt-pc-close" data-mtpc-close aria-label="收起播放器">' + icon('chev-d') + '</button>' +
         '<span class="mt-pc-kicker">正在播放</span>' +
-        '<button type="button" class="mt-pc-more" data-mtpc-more data-stub="1" aria-label="更多">' + icon('more') + '</button></div>' +
+        '<button type="button" class="mt-pc-more" data-sheet2="pcmore" data-mtpc-more aria-label="更多">' + icon('more') + '</button></div>' +
       '<div class="mt-pc-artbox" id="mtPcArt" data-act="openReader">' + artEl + '</div>' +
       '<h2 id="mtPcTitle" data-act="openReader">' + esc(title) + '</h2>' +
       '<div class="mt-pc-show" id="mtPcShow">' + sub + '</div>' +
@@ -1048,9 +1185,9 @@
         '<div class="mt-rd-top">' +
           '<button type="button" class="mt-rd-ib" data-rd-collapse aria-label="收起阅读页">' + icon('chev-d') + '</button>' +
           '<div class="mt-rd-title" id="mtRdTitle">' + esc(ep.title) + '</div>' +
-          '<button type="button" class="mt-rd-ib" data-rd-find data-stub="1" aria-label="查找">' + icon('search') + '</button>' +
-          '<button type="button" class="mt-rd-ib" data-rd-type data-stub="1" aria-label="阅读设置">' + icon('aa') + '</button>' +
-          '<button type="button" class="mt-rd-ib" data-rd-more data-stub="1" aria-label="更多">' + icon('more') + '</button>' +
+          '<button type="button" class="mt-rd-ib" data-sheet2="find" data-rd-find aria-label="查找">' + icon('search') + '</button>' +
+          '<button type="button" class="mt-rd-ib" data-sheet2="reader" data-rd-type aria-label="阅读设置">' + icon('aa') + '</button>' +
+          '<button type="button" class="mt-rd-ib" data-sheet2="rdmore" data-rd-more aria-label="更多">' + icon('more') + '</button>' +
         '</div>' +
         '<div class="mt-rd-tabs">' + RD_TABS.map(([k, label]) =>
           '<button type="button" class="mt-rd-tab' + (S.rdTab === k ? ' on' : '') + '" data-rd-tab="' + k + '">' + label + '</button>').join('') +
@@ -1140,7 +1277,7 @@
     const body =
       '<div class="mp-grp">正在播放</div>' +
       (cur ? '<div class="mp-qnow">' + art(curShow(), 'mp-ql-now', 18) +
-        '<div class="mp-qnow-text"><span class="mp-qnow-kicker">正在播放</span><b>' + esc(cur.title) + '</b></div>' +
+        '<div class="mp-qnow-text"><span class="mp-qnow-kicker">' + esc(cur.show) + '</span><b>' + esc(cur.title) + '</b></div>' +
         '<button type="button" class="mp-qnow-play" data-play-episode data-key="' + cur.key + '" data-ep="' + cur.id + '" aria-label="继续播放">' + playIco() + '</button></div>'
         : '<div class="mp-empty">还没有正在播放的单集</div>') +
       '<div class="mp-grp">接下来 ' + S.queue.length + ' 集</div>' +
@@ -1236,9 +1373,12 @@
     const top = [...byShow.entries()].map(([k, sec]) => ({ name: showById(k).name, sec })).sort((a, b) => b.sec - a.sec).slice(0, 5);
     const topMax = Math.max(1, top[0] ? top[0].sec : 1);
     const days = [];
+    const wd = new Date().getDay();
     for (let i = 6; i >= 0; i--) {
       const sec = S.progress.filter((p) => p.at === i).reduce((sum, p) => sum + p.t, 0);
-      days.push({ sec, ts: i, on: i === 0, label: '日一二三四五六'[(6 - i) % 7] });
+      /* 和「我的 · 本月收听」同一口径：on = 这天听过（柱白），today 只加粗标签，
+         星期几由真实 getDay() 倒推——旧写法 (6-i)%7 会把今天标成别的星期。 */
+      days.push({ sec, ts: i, on: sec > 0, today: i === 0, label: '日一二三四五六'[(wd - i + 7) % 7] });
     }
     const dayMax = Math.max(1, ...days.map((d) => d.sec));
     const detail = S.stDay != null
@@ -1263,27 +1403,109 @@
           '<span class="st-show-h">' + mpDur(s.sec) + '</span></div>').join('') + '</div></section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>最近 7 天</h2><span class="mp-sec-hint">点一天看明细</span></div>' +
         '<div class="st-week">' + days.map((d) =>
-          '<button type="button" class="st-day' + (d.on || S.stDay === d.ts ? ' on' : '') + '" data-stday="' + d.ts + '">' +
-          '<span class="st-day-bar"><i' + (d.on ? ' class="on"' : '') + ' style="height:' + Math.max(4, Math.round(d.sec / dayMax * 100)) + '%"></i></span>' +
+          '<button type="button" class="st-day' + (d.on ? ' on' : '') + (d.today ? ' today' : '') + (S.stDay === d.ts ? ' sel' : '') + '" data-stday="' + d.ts + '"' +
+          ' aria-label="' + d.label + ' ' + mpDur(d.sec) + '"' + (S.stDay === d.ts ? ' aria-pressed="true"' : '') + '>' +
+          '<span class="st-day-bar"><i' + (d.on ? ' class="on"' : '') + ' style="height:' + (d.sec ? Math.max(8, Math.round(d.sec / dayMax * 100)) : 4) + '%"></i></span>' +
           '<small>' + d.label + '</small></button>').join('') + '</div>' + detail + '</section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>年度回顾</h2><span class="mp-sec-hint">2026 ›</span></div></section>' +
-      '<div class="st-year"><div class="st-ycard"><div class="st-y-m">12 月</div>' +
-        '<div class="st-y-b">' + Math.max(1, Math.round(total / 3600)) + '<small>小时</small></div>' +
-        '<div class="st-y-l">听了 <b>' + S.progress.length + '</b> 集 · 平均每天 <b>' + Math.round(total / 30 / 60) + '</b> 分钟</div></div></div>';
+      /* 真机是 12 个月横滑；原来只画了一张 12 月卡，看着像「年度没做」。 */
+      '<div class="st-year" id="mtYearMonths">' + Array.from({ length: 12 }, (_, i) => {
+        const h = Math.max(1, Math.round((total / 3600 || 3) * (0.35 + 0.1 * ((i * 7) % 6))));
+        const eps = Math.max(1, Math.round(S.progress.length * (i + 1) / 12));
+        return '<div class="st-ycard' + (i === 11 ? ' on' : '') + '"><div class="st-y-m">' + (i + 1) + ' 月</div>' +
+          '<div class="st-y-b">' + h + '<small>小时</small></div>' +
+          '<div class="st-y-l">听了 <b>' + eps + '</b> 集 · 平均每天 <b>' + Math.max(1, Math.round(h * 60 / 30)) + '</b> 分钟</div></div>';
+      }).join('') + '</div>';
     return shell(body, { header: crumb('统计与回顾') });
   }
 
   function downloadsScreen() {
-    return shell('<div class="mp-empty">还没有下载。在单集页点「下载」把单集存到本地。</div>' +
-      '<div class="mp-qnote">' + icon('info') + '<span>下载的单集会连文字稿一起存下来，离线也能读。</span></div>',
-      { header: crumb('下载') });
+    const sizeOf = (x) => (x.state === 'done' ? x.size : Math.round(x.size * (x.pct || 0) / 100)) + ' MB';
+    const rows = S.dl.map((x, i) => {
+      const ep = EPISODES.find((e) => e.id === x.ep) || EPISODES[0];
+      const show = showById(x.key);
+      const done = x.state === 'done';
+      return '<div class="mp-row" data-open-episode data-key="' + x.key + '" data-ep="' + x.ep + '">' + art(show, 'mp-art', 20) +
+        '<div class="mp-row-main"><span class="mp-row-t">' + esc(ep.title) + '</span>' +
+        '<span class="mp-row-s">' + (done ? '已下载 · ' + sizeOf(x) : '下载中 ' + (x.pct || 0) + '% · ' + sizeOf(x)) + '</span>' +
+        (done ? '' : '<span class="dl-bar"><i style="width:' + (x.pct || 0) + '%"></i></span>') + '</div>' +
+        '<span class="mp-row-act"><button type="button" class="mp-qx" data-dl-remove="' + i + '" aria-label="删除下载">' + icon('close') + '</button></span></div>';
+    }).join('');
+    const total = S.dl.reduce((n, x) => n + (x.state === 'done' ? x.size : 0), 0);
+    const body =
+      '<div class="dl-sum"><div><b>' + (total ? (total / 1024).toFixed(2) + ' GB' : '0 MB') + '</b>' +
+        '<span>' + S.dl.length + ' 集 · 文字稿随单集一起存</span></div>' +
+        '<button type="button" class="mp-btn soft" data-dl-add>' + icon('download') + '下载当前单集</button></div>' +
+      (S.dl.length
+        ? '<div class="mp-rows">' + rows + '</div>' +
+          '<div class="mp-podacts pad-x"><button type="button" class="mp-btn soft" data-dl-clear="1">全部删除</button></div>'
+        : '<div class="mp-empty">还没有下载。在单集页点「下载」把单集存到本地。</div>') +
+      '<div class="mp-qnote">' + icon('info') + '<span>下载的单集会连文字稿一起存下来，离线也能读。删除只删本机文件，不影响订阅。</span></div>';
+    return shell(body, { header: crumb('下载') });
   }
 
   function localScreen() {
-    return shell('<div class="mp-empty">还没有导入本地文件。</div>' +
-      '<div class="mp-podacts" style="justify-content:center;margin-top:14px">' +
-      '<button type="button" class="mp-btn primary" id="mtLocalImport2" data-mtadd="1" data-stub="1">' + icon('folder') + '导入音频</button></div>',
-      { header: crumb('本地文件') });
+    const rows = S.locals.map((f, i) =>
+      '<div class="mp-row">' + '<span class="mp-icbox">' + icon('radio') + '</span>' +
+        '<div class="mp-row-main"><span class="mp-row-t">' + esc(f.name) + '</span>' +
+        '<span class="mp-row-s">' + mpDur(f.dur) + ' · ' + (f.state === 'done' ? '已转写' : '待转写') + '</span></div>' +
+        '<span class="mp-row-act"><button type="button" class="mp-qx" data-local-del="' + i + '" aria-label="移除">' + icon('close') + '</button></span></div>').join('');
+    const body =
+      '<div class="mp-podacts pad-x">' +
+        '<button type="button" class="mp-btn primary" data-sheet2="import">' + icon('folder') + '导入音频</button>' +
+        '<button type="button" class="mp-btn soft" data-local-batch="1">' + icon('spark') + '批量转写</button>' +
+      '</div>' +
+      (S.locals.length
+        ? '<div class="mp-rows">' + rows + '</div>'
+        : '<div class="mp-empty">还没有导入本地文件。</div>') +
+      '<div class="mp-qnote">' + icon('info') + '<span>本地文件不经过服务器：转写在本机跑，模型在「设置 · 本地模型」里管。</span></div>';
+    return shell(body, { header: crumb('本地文件') });
+  }
+
+  /* 真机 video 页：本地视频单集（data-open-video → navigate('video')）。
+     原型只做壳：16:9 舞台 + 传输 + 字幕/画中画/清晰度芯片，播放键复用 data-play-episode。 */
+  function videoScreen() {
+    const show = curShow(), ep = curEp();
+    const body =
+      '<div class="vid-stage">' + art(show, 'vid-art', 40) +
+        '<button type="button" class="vid-play" data-mtpc-toggle aria-label="播放/暂停">' + icon('play', 'fill') + '</button>' +
+        '<span class="vid-badge">' + icon('play') + '视频单集</span>' +
+      '</div>' +
+      '<h1 class="vid-title">' + esc(ep.title) + '</h1>' +
+      '<div class="mp-epsub">' + esc(show.name) + ' · ' + esc(ep.ago) + ' · ' + mpDur(ep.dur) + '</div>' +
+      '<div class="mp-epchips">' +
+        '<button type="button" class="mp-chip" data-sheet2="share">' + icon('share') + '分享</button>' +
+        '<button type="button" class="mp-chip" data-sheet2="download">' + icon('download') + '下载视频</button>' +
+        '<button type="button" class="mp-chip" data-sheet2="reader">' + icon('aa') + '字幕样式</button>' +
+      '</div>' +
+      '<section class="mp-sec"><div class="mp-head"><h2>字幕</h2><span class="mp-sec-hint">跟视频同步</span></div>' +
+        '<div class="mp-tx vid-tx">' + TRANSCRIPT.slice(0, 3).map((l, k) =>
+          '<div class="mp-txline" data-li="' + k + '"><div class="mp-txq">' + esc(l.en) + '</div>' +
+          '<div class="mp-txzh">' + esc(l.zh) + '</div></div>').join('') + '</div></section>' +
+      '<div class="mp-qnote">' + icon('info') + '<span>视频单集与音频共用同一份文字稿；切到后台会自动转成画中画（原型不实现）。</span></div>';
+    return shell(body, { tint: show, header: crumb('视频播放') });
+  }
+
+  /* 真机 plugin 页：插件自己渲染的页面（renderPluginPage）。原型用「学习卡片」做一张，
+     证明入口、面包屑、返回都通；插件代码本身不执行。 */
+  function pluginScreen() {
+    const cards = [
+      { w: 'garble', m: '含糊地（快速）说', src: 'S4E6 · 03:12' },
+      { w: 'run lines', m: '对台词', src: 'S4E6 · 05:40' },
+      { w: 'callback', m: '回扣梗', src: 'S4E6 · 07:18' },
+      { w: 'beat', m: '节拍 / 停顿', src: 'S4E6 · 09:02' },
+    ];
+    const body =
+      '<div class="plug-head"><span class="plug-badge">' + icon('plug') + '内置插件</span>' +
+        '<h1 class="plug-title">学习卡片</h1>' +
+        '<p class="plug-sub">从这一集里挑出 4 张卡：每张一个表达、一句释义、一个时间点。插件只走宿主 api，拿不到密钥与原始存储。</p></div>' +
+      '<div class="plug-cards">' + cards.map((c) =>
+        '<div class="plug-card"><div class="plug-w">' + esc(c.w) + '</div>' +
+        '<div class="plug-m">' + esc(c.m) + '</div>' +
+        '<div class="plug-f"><span class="num">' + esc(c.src) + '</span>' +
+        '<button type="button" class="mp-btn soft" data-act="openPlayer">去听</button></div></div>').join('') + '</div>' +
+      '<div class="mp-qnote">' + icon('info') + '<span>这是插件页的空壳：真机上由插件清单授权后渲染，原型不加载任何插件脚本。</span></div>';
+    return shell(body, { header: crumb('学习卡片') });
   }
 
   function listeningScreen() {
@@ -1291,6 +1513,304 @@
       '<div class="mp-podacts" style="justify-content:center;margin-top:14px">' +
       '<button type="button" class="mp-btn primary" data-route="wall">回到播客</button></div>',
       { header: crumb('收听模式') });
+  }
+
+  /* ============================================================
+     设置分组：9 行点进去落到各自的分组页（真机 .settings-pane #pane-*）
+     ------------------------------------------------------------
+     原型只做「入口」：分组页里每一行都能点（开关能拨、行能开下一层浮层），
+     但不落真实行为。分组 id 与真机 17-mobile-nav.js 的 SETTINGS_PANE_NAMES 一致。
+     ============================================================ */
+  const SET_PANES = {
+    play: { name: '播放', note: '速度、连播、睡眠定时和跳过片头。播放页底部芯片里也能直接改。', rows: [
+      { ic: 'play', name: '播放速度', val: S.rate.toFixed(1) + '×', sheet: 'rate' },
+      { ic: 'next', name: '自动连播下一集', tog: 'autonext' },
+      { ic: 'headphones', name: '跳过片头', val: '前 15 秒', tog: 'skipintro' },
+      { ic: 'queue', name: '无缝接续（跳过片尾）', tog: 'gapless' },
+      { ic: 'clock', name: '睡眠定时', val: S.sleep === 'off' ? '关闭' : S.sleep + ' 分钟', sheet: 'sleep' },
+      { ic: 'back15', name: '快退 / 快进', val: '15″ / 30″', sheet: 'seek' },
+    ] },
+    reader: { name: '文字稿与字幕', note: '字号、行距、双语与自动滚动。阅读页右上角的「Aa」是同一组设置的快捷入口。', rows: [
+      { ic: 'aa', name: '字号', val: S.rdSize + ' px', sheet: 'reader' },
+      { ic: 'book', name: '行距', val: S.rdLead.toFixed(1) + ' 倍', sheet: 'reader' },
+      { ic: 'translate', name: '双语并排', val: S.zh === 'off' ? '仅英文' : '英 + 中', tog: 'dualsub' },
+      { ic: 'list', name: '跟随播放自动滚动', tog: 'autoscroll' },
+      { ic: 'note', name: '长按句子记笔记', val: '开', sheet: 'rdmore' },
+    ] },
+    theme: { name: '外观', note: '主题、壁纸与强调色。封面染色是这一版的主线：整屏颜色都从当前封面算出来。', rows: [
+      { ic: 'theme', name: '主题', val: '封面染色', sheet: 'theme' },
+      { ic: 'sun', name: '跟随系统深浅色', val: '开', tog: 'autoscroll' },
+      { ic: 'grid', name: '封面墙镜头档位', val: '8 / 6 / 5 / 4 / 3 / 2 栏', sheet: 'wallcols' },
+      { ic: 'library', name: '底栏形态', val: S.dock === 'tabs' ? '展开三段' : '悬浮胶囊' },
+    ] },
+    rss: { name: '订阅与 RSS', note: '订阅管理、OPML 进出与代理。添加订阅的入口在播客库右上角「＋」。', rows: [
+      { ic: 'plus', name: '添加 RSS', val: Object.keys(S.subs).length + ' 个订阅', sheet: 'addrss' },
+      { ic: 'db', name: '导出 OPML', val: '14 个节目', sheet: 'opml' },
+      { ic: 'download', name: '导入 OPML', val: '从文件', sheet: 'opml' },
+      { ic: 'link', name: '代理与镜像', val: '直连', sheet: 'proxy' },
+    ] },
+    study: { name: 'AI 接口', note: '模型接口、密钥与缓存。密钥只显示末四位（本机也一样）。', rows: [
+      { ic: 'spark', name: '模型服务', val: '已配置 · …9c41', sheet: 'model' },
+      { ic: 'db', name: '本地 ASR 模型', val: 'whisper-turbo', sheet: 'model' },
+      { ic: 'note', name: '译文缓存', val: '1.2 GB', sheet: 'cache' },
+    ] },
+    plugins: { name: '插件', note: '内置插件与第三方插件。插件的能力要经宿主 api 授权，原型不执行插件代码。', rows: [
+      { ic: 'plug', name: '文字稿库', val: '内置 · 已启用', sheet: 'plugx' },
+      { ic: 'plug', name: '悬浮字幕', val: '内置 · 已启用', sheet: 'plugx' },
+      { ic: 'plug', name: '学习卡片', val: '内置 · 已启用', sheet: 'plugx' },
+      { ic: 'plus', name: '安装插件', val: '从文件', sheet: 'plugx' },
+    ] },
+    data: { name: '数据管理', note: '导出、导入、清除本地数据。数据都在本机，不上传。', rows: [
+      { ic: 'db', name: '自动备份', val: '每天 · 保留 7 份', tog: 'backup' },
+      { ic: 'link', name: '跨设备同步', val: '未配置', tog: 'sync' },
+      { ic: 'folder', name: '导出全部数据', val: 'JSON', sheet: 'export' },
+      { ic: 'close', name: '清除本地数据', val: '需二次确认', sheet: 'wipe' },
+    ] },
+    about: { name: '关于', note: '本地优先的播客播放器：数据管线把 14 个节目做成带字幕的增强版 RSS，播放器只读本机数据。', rows: [
+      { ic: 'info', name: '版本', val: '1.2.0 (2026-12-06)' },
+      { ic: 'spark', name: '开源许可', val: 'MIT', sheet: 'licenses' },
+      { ic: 'link', name: '项目主页', val: 'github.com/lzoreal/MyTranscript', sheet: 'linkout' },
+    ] },
+    /* ---- 真机有、之前漏掉的三组 ---- */
+    modules: { name: '模块开关', note: '逐项开关页面与功能。关掉的模块不渲染入口，而不是点了才报错（真机 §18 能力表的做法）。', rows: [
+      { ic: 'book', name: '文字稿与字幕', val: '开', tog: 'modsub' },
+      { ic: 'note', name: '笔记与书签', val: '开', tog: 'modnote' },
+      { ic: 'spark', name: 'AI 学习卡片', val: '开', tog: 'modstudy' },
+      { ic: 'radio', name: '悬浮字幕', val: '关', tog: 'modfloat' },
+      { ic: 'chart', name: '统计与回顾', val: '开', tog: 'modstats' },
+    ] },
+    models: { name: '本地模型', note: '本地 ASR / 翻译模型。模型文件只存本机，不联网也能转写。', rows: [
+      { ic: 'db', name: '转写模型', val: 'whisper-turbo · 1.5 GB', sheet: 'model' },
+      { ic: 'translate', name: '翻译模型', val: 'opus-mt · 78 MB', sheet: 'model' },
+      { ic: 'download', name: '下载新模型', val: '3 个可选', sheet: 'model' },
+      { ic: 'close', name: '清掉未使用的模型', val: '可回收 412 MB', sheet: 'cache' },
+    ] },
+    auto: { name: '自动刷新', note: '定时刷新与收件箱。后台只在有网且没在省电时跑。', rows: [
+      { ic: 'refresh', name: '定时刷新订阅', val: '每 6 小时', sheet: 'auto' },
+      { ic: 'inbox', name: '新单集进收件箱', val: '开', tog: 'autoinbox' },
+      { ic: 'share', name: '只推我订阅的节目', val: '开', tog: 'autosubs' },
+      { ic: 'download', name: '新单集自动下载', val: '关', tog: 'autodl' },
+    ] },
+  };
+
+  /* 分组页顶部的水芯片：顺序与真机 SETTINGS_PANE_NAMES 一致（nav / sidebar 是桌面侧栏，手机端不进） */
+  const PANE_ORDER = ['play', 'reader', 'theme', 'modules', 'models', 'auto', 'rss', 'study', 'plugins', 'data', 'about'];
+
+  function settingsPaneScreen() {
+    const key = S.setPane && SET_PANES[S.setPane] ? S.setPane : 'play';
+    const p = SET_PANES[key];
+    const anchors = PANE_ORDER.map((k) =>
+      '<button type="button" class="mp-chip' + (k === key ? ' on' : '') + '" data-setpane="' + k + '">' + SET_PANES[k].name + '</button>').join('');
+    const rows = p.rows.map((r, i) =>
+      '<button type="button" class="mp-setrow" data-setrow="' + i + '">' +
+        '<span class="mp-icbox">' + icon(r.ic) + '</span>' +
+        '<span class="mp-setname">' + esc(r.name) + '</span>' +
+        (r.tog
+          ? '<span class="sw" data-tog="' + r.tog + '" data-on="' + (S.tog[r.tog] ? '1' : '0') + '" aria-hidden="true"></span>'
+          : '<span class="mp-setval">' + esc(r.val || '') + '</span><span class="mp-setchev">' + chev() + '</span>') +
+      '</button>').join('');
+    const body =
+      '<div class="mp-chips mp-setanchors">' + anchors + '</div>' +
+      '<div class="mp-setpane-title" id="mtSetPaneTitle">设置 · ' + esc(p.name) + '</div>' +
+      '<div class="mp-setlist">' + rows + '</div>' +
+      '<div class="mp-setnote">' + esc(p.note) + '</div>';
+    return shell(body, { header: crumb(p.name) });
+  }
+
+  /* ============================================================
+     功能入口浮层（sheet2）：下载 / 分享 / 更多 / 查找 / 阅读设置 / 添加 RSS / 导入
+     ------------------------------------------------------------
+     每个表都由行数据驱动，行能落三层：run（就地改状态）、sheet（再开一层）、
+     route（跳到某个页面）。原型只保证「点得进去、退得回来」。
+     ============================================================ */
+  const SHEETS = {
+    download: () => ({ title: '下载', rows: [
+      { ic: 'download', name: '下载这一集', val: mpDur(curEp().dur), run: () => { toast('已加入下载队列'); S.sheet2 = null; S.route = 'downloads'; } },
+      { ic: 'book', name: '连文字稿一起存', tog: 'dlsub' },
+      { ic: 'download', name: '只在 Wi-Fi 下下载', tog: 'dlwifi' },
+      { ic: 'queue', name: '下载队列', val: '3 集 · 剩余 42 MB', route: 'downloads' },
+    ] }),
+    share: () => ({ title: '分享', rows: [
+      { ic: 'link', name: '复制单集链接', run: () => { toast('链接已复制'); } },
+      { ic: 'clock', name: '复制当前位置（' + fmt(S.playing.t) + '）', run: () => { toast('已复制带时间戳的链接'); } },
+      { ic: 'share', name: '系统分享', run: () => { toast('调起系统分享（原型不实现）'); } },
+      { ic: 'grid', name: '生成分享卡', run: () => { toast('分享卡：封面 + 标题 + 时间戳'); } },
+    ] }),
+    pcmore: () => ({ title: '更多', rows: [
+      { ic: 'info', name: '查看节目', route: 'show' },
+      { ic: 'star', name: '收藏这一集', run: () => { const k = S.playing.show + ':' + curEp().id; if (S.favEps[k]) delete S.favEps[k]; else S.favEps[k] = true; toast(S.favEps[k] ? '已收藏' : '已取消收藏'); } },
+      { ic: 'clock', name: '睡眠定时', val: S.sleep === 'off' ? '关闭' : S.sleep + ' 分钟', run: () => { S.sheet2 = null; S.pcOpen = true; S.pcs = 'sleep'; } },
+      { ic: 'play', name: '播放速度', val: S.rate + '×', run: () => { S.sheet2 = null; S.pcOpen = true; S.pcs = 'rate'; } },
+      { ic: 'book', name: '打开文字稿', run: () => { S.sheet2 = null; S.rdOpen = true; S.route = 'lyrics'; } },
+      { ic: 'share', name: '分享', run: () => { S.sheet2 = 'share'; } },
+    ] }),
+    rdmore: () => ({ title: '文字稿', rows: [
+      { ic: 'aa', name: '阅读设置', run: () => { S.sheet2 = 'reader'; } },
+      { ic: 'search', name: '在本集里查找', run: () => { S.sheet2 = 'find'; } },
+      { ic: 'note', name: '复制全文', run: () => { toast('已复制 ' + TRANSCRIPT.length + ' 段'); } },
+      { ic: 'download', name: '导出文字稿', val: 'SRT / JSON', run: () => { toast('导出格式选择（原型不实现）'); } },
+      { ic: 'bookmark', name: '书签列表', route: 'bookmarks' },
+    ] }),
+    find: () => ({ title: '查找', field: { placeholder: '在这一集里查找', value: '' }, rows: [
+      { ic: 'prev', name: '上一处' }, { ic: 'next', name: '下一处' },
+    ], hint: '共 12 处匹配 · 当前第 1 处' }),
+    reader: () => ({ title: '阅读设置', rows: [
+      { ic: 'aa', name: '字号', val: S.rdSize + ' px', run: () => { S.rdSize = S.rdSize >= 21 ? 14 : S.rdSize + 1; } },
+      { ic: 'book', name: '行距', val: S.rdLead.toFixed(1) + ' 倍', run: () => { S.rdLead = S.rdLead >= 2.1 ? 1.4 : +(S.rdLead + 0.2).toFixed(1); } },
+      { ic: 'translate', name: '双语并排', val: S.zh === 'off' ? '仅英文' : '英 + 中', run: () => { S.zh = S.zh === 'off' ? 'both' : 'off'; toast(S.zh === 'off' ? '仅英文' : '英 + 中'); } },
+      { ic: 'list', name: '跟随播放滚动', tog: 'autoscroll' },
+      { ic: 'sun', name: '衬线体', val: '开', run: () => { toast('字体：衬线 / 无衬线（原型不实现）'); } },
+    ] }),
+    rate: () => ({ title: '播放速度', rows: PC_RATES.map((r) => ({ ic: 'play', name: r + '×', on: S.rate === r, run: () => { S.rate = r; S.sheet2 = null; } })) }),
+    sleep: () => ({ title: '睡眠定时', rows: SLEEP_OPTS.map(([k, label]) => ({ ic: 'clock', name: label, on: S.sleep === k, run: () => { S.sleep = k; S.sheet2 = null; } })) }),
+    seek: () => ({ title: '快退 / 快进', rows: [
+      { ic: 'back15', name: '快退 15 秒', val: '默认' }, { ic: 'back15', name: '快退 30 秒' },
+      { ic: 'next', name: '快进 30 秒', val: '默认' }, { ic: 'next', name: '快进 45 秒' },
+    ] }),
+    addrss: () => ({ title: '添加订阅', field: { placeholder: '粘贴 RSS 地址或节目链接', value: '' }, rows: [
+      { ic: 'plus', name: '订阅这个地址', run: () => { toast('订阅请求已提交（原型不链接网络）'); S.sheet2 = null; } },
+      { ic: 'download', name: '从 OPML 导入' },
+      { ic: 'spark', name: '推荐：The Daily', run: () => { S.sheet2 = null; S.route = 'show'; S.arg = 'daily'; } },
+      { ic: 'spark', name: '推荐：Hidden Brain', run: () => { S.sheet2 = null; S.route = 'show'; S.arg = 'hidden'; } },
+    ], hint: '支持 RSS / Atom / Apple 播客链接；本站内置节目会自动匹配文字稿。' }),
+    opml: () => ({ title: 'OPML', rows: [
+      { ic: 'folder', name: '选择 .opml 文件', run: () => { toast('文件选择器（原型不实现）'); } },
+      { ic: 'download', name: '导出为 OPML', val: Object.keys(S.subs).length + ' 个订阅', run: () => { toast('已导出 subscriptions.opml'); } },
+    ] }),
+    proxy: () => ({ title: '代理与镜像', rows: [
+      { ic: 'link', name: '直连', val: '当前', on: true }, { ic: 'link', name: '走系统代理' }, { ic: 'link', name: '自建镜像' },
+    ], hint: '代理只影响抓取 RSS 与封面，文字稿读的是本站镜像。' }),
+    model: () => ({ title: '模型服务', rows: [
+      { ic: 'spark', name: 'Gemini · …9c41', val: '已配置', on: true },
+      { ic: 'spark', name: '本地 ASR · whisper-turbo', val: '已就绪', on: true },
+      { ic: 'link', name: '添加新的服务' },
+    ], hint: '密钥只写本机，界面永远只显示末四位。' }),
+    cache: () => ({ title: '缓存', rows: [
+      { ic: 'db', name: '译文缓存', val: '1.2 GB' }, { ic: 'db', name: '封面临时文件', val: '350 KB' },
+      { ic: 'close', name: '清空缓存', run: () => { toast('缓存已清空（原型不实现）'); } },
+    ] }),
+    plugx: () => ({ title: '插件', rows: [
+      { ic: 'plug', name: '文字稿库', val: '内置 · 已启用', on: true },
+      { ic: 'plug', name: '悬浮字幕', val: '内置 · 已启用', on: true },
+      { ic: 'plug', name: '学习卡片', val: '内置 · 已启用', on: true },
+      { ic: 'plus', name: '安装插件', run: () => { toast('选择插件清单文件'); } },
+    ], hint: '插件只走宿主 api，拿不到原始 localStorage 与密钥。' }),
+    export: () => ({ title: '导出数据', rows: [
+      { ic: 'folder', name: '全部数据（JSON）', run: () => { toast('导出 mytranscript-backup.json'); } },
+      { ic: 'book', name: '收听记录（CSV）' }, { ic: 'note', name: '笔记与书签（Markdown）' },
+    ] }),
+    wipe: () => ({ title: '清除本地数据', rows: [
+      { ic: 'close', name: '清除收听记录', run: () => { toast('需要二次确认（原型不实现）'); } },
+      { ic: 'close', name: '清除全部数据', run: () => { toast('需要二次确认（原型不实现）'); } },
+    ], hint: '损坏的数据会挪到 myt-broken: 保留证据，不会静默清空。' }),
+    licenses: () => ({ title: '开源许可', rows: [{ ic: 'info', name: 'MIT License', val: '2026' }, { ic: 'info', name: '第三方依赖', val: '37 个' }] }),
+    linkout: () => ({ title: '项目主页', rows: [{ ic: 'link', name: 'github.com/lzoreal/MyTranscript', run: () => { toast('在浏览器打开（原型不实现）'); } }] }),
+    theme: () => ({ title: '主题', rows: [
+      { ic: 'theme', name: '封面染色', val: '当前', on: true }, { ic: 'grid', name: '海报墙' }, { ic: 'grid', name: '报纸头版' }, { ic: 'grid', name: '播控台' },
+    ], hint: '主题卡只覆盖 CSS 变量；封面染色由当前封面的主色算出 --ct-tint / --ct-deep。' }),
+    wallcols: () => ({ title: '封面墙镜头', rows: WALL_COLS.map((c) => ({ ic: 'grid', name: c + ' 栏', val: Math.round(390 / c) + 'pt / 格', on: Math.round(4 / (S.wall.z || 1)) === c, run: () => { S.wall.z = zoomOfCols(c); S.sheet2 = null; } })) }),
+    import: () => ({ title: '导入音频', rows: [
+      { ic: 'folder', name: '从文件选择', val: 'mp3 / m4a / wav', run: () => { toast('文件选择器（原型不实现）'); } },
+      { ic: 'link', name: '从链接导入', val: '直链或分享链接' }, { ic: 'radio', name: '录一段', val: '边录边转写' },
+    ], hint: '导入的文件只存在本机，文字稿可以在本机用 whisper 转。' }),
+    onboard: () => ({ title: '开始使用', rows: [
+      { ic: 'library', name: '先逛封面墙', run: () => { S.sheet2 = null; S.route = 'wall'; } },
+      { ic: 'plus', name: '添加订阅', run: () => { S.sheet2 = 'addrss'; } },
+      { ic: 'folder', name: '导入本地音频', run: () => { S.sheet2 = 'import'; } },
+    ], hint: '本地优先：不登录也能用，数据都在本机。' }),
+  };
+
+  function sheet2HTML() {
+    if (!S.sheet2 || !SHEETS[S.sheet2]) return '';
+    const d = SHEETS[S.sheet2]();
+    const rows = d.rows.map((r, i) =>
+      '<button type="button" class="msheet-act' + (r.on ? ' on' : '') + '"' + (r.tog ? ' data-tog="' + r.tog + '"' : '') + ' data-sheet-act="' + i + '">' +
+        '<span class="mp-icbox">' + icon(r.ic || 'info') + '</span>' +
+        '<span class="msheet-act-name">' + esc(r.name) + '</span>' +
+        (r.tog ? '<span class="sw" data-tog="' + r.tog + '" data-on="' + (S.tog[r.tog] ? '1' : '0') + '" aria-hidden="true"></span>'
+          : (r.val ? '<span class="msheet-act-val">' + esc(r.val) + '</span>' : '') + '<span class="mp-setchev">' + chev() + '</span>') +
+      '</button>').join('');
+    const field = d.field
+      ? '<div class="mp-field msheet-field">' + searchIco() + '<input id="msheetQ" placeholder="' + esc(d.field.placeholder) + '" value="' + esc(d.field.value || '') + '" autocomplete="off"></div>'
+      : '';
+    return '<div class="msheet msheet-acts" id="msheet2" data-state="open">' +
+      '<div class="msheet-scrim" data-sheet2-close></div>' +
+      '<div class="msheet-panel" role="dialog" aria-modal="true" aria-labelledby="msheet2Title">' +
+        '<div class="msheet-handle" aria-hidden="true"></div>' +
+        '<div class="msheet-head"><h2 id="msheet2Title">' + esc(d.title) + '</h2>' +
+          '<button type="button" class="msheet-close" data-sheet2-close aria-label="关闭">✕</button></div>' +
+        '<div class="msheet-body">' + field + '<div class="msheet-actlist">' + rows + '</div>' +
+          (d.hint ? '<div class="msheet-hint">' + esc(d.hint) + '</div>' : '') + '</div>' +
+      '</div></div>';
+  }
+
+  /* ============================================================
+     榜单浮层（真机 #mtChartSheet）
+     ------------------------------------------------------------
+     22 地区 × 总榜 / 10 分类 × 前 50，行内可订阅。真机数据走 06 层
+     app.chart（Apple 榜单），原型用 14 个节目循环排榜，保证「点谁都能开」。
+     ============================================================ */
+  const CHART_REGIONS = ['美国', '中国', '英国', '日本', '德国', '法国', '加拿大', '澳大利亚', '印度', '巴西', '墨西哥',
+    '西班牙', '意大利', '荷兰', '韩国', '新加坡', '中国台湾', '中国香港', '瑞典', '挪威', '丹麦', '芬兰'];
+  const CHART_TABS = ['总榜', '科技', '设计', '心理', '历史', '犯罪', '商业', '科学', '音乐', '社会', '喜剧'];
+
+  function chartRows() {
+    const n = S.chartTab === '总榜' ? 50 : 25;
+    const out = [];
+    for (let i = 0; i < n; i++) out.push({ rank: i + 1, show: SHOWS[i % SHOWS.length] });
+    return out;
+  }
+
+  function chartSheetHTML() {
+    if (!S.chart) return '';
+    const rows = chartRows();
+    return '<div class="msheet msheet-chart" id="mtChartSheet" data-state="open">' +
+      '<div class="msheet-scrim" data-chart-close></div>' +
+      '<div class="msheet-panel" role="dialog" aria-modal="true" aria-labelledby="mtChartTitle">' +
+        '<div class="msheet-handle" aria-hidden="true"></div>' +
+        '<div class="msheet-head"><h2 id="mtChartTitle">排行榜</h2>' +
+          '<button type="button" class="msheet-close" data-chart-close aria-label="关闭">✕</button></div>' +
+        '<div class="msheet-body">' +
+          '<div class="mp-chips chart-anchors">' + CHART_REGIONS.map((r) =>
+            '<button type="button" class="mp-chip' + (r === S.chartRegion ? ' on' : '') + '" data-chart-region="' + esc(r) + '">' + esc(r) + '</button>').join('') + '</div>' +
+          '<div class="mp-chips chart-cats">' + CHART_TABS.map((t) =>
+            '<button type="button" class="mp-chip' + (t === S.chartTab ? ' on' : '') + '" data-chart-tab="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
+          '<div class="chart-list" id="mtChartList">' + rows.map((x) =>
+            '<div class="mp-crow">' +
+              '<span class="mp-crank num">' + x.rank + '</span>' +
+              '<button type="button" class="mp-cmain" data-chart-open="' + x.show.id + '">' + art(x.show, 'mp-cart', 15) +
+                '<span class="mp-ctext"><span class="mp-cname">' + esc(x.show.name) + '</span>' +
+                '<span class="mp-chost">' + esc(x.show.host) + ' · ' + esc(x.show.cat) + '</span></span></button>' +
+              '<button type="button" class="mp-btn soft chart-sub' + (S.subs[x.show.id] ? ' on' : '') + '" data-chart-sub="' + x.show.id + '">' +
+                (S.subs[x.show.id] ? '已订阅' : '订阅') + '</button>' +
+            '</div>').join('') + '</div>' +
+        '</div>' +
+      '</div></div>';
+  }
+
+  /* ---------- 句子长按卡（真机：长按一句弹 mt-sht，复制 / 记笔记 / 书签 / 朗读） ---------- */
+  function lineMenuHTML() {
+    if (!S.lineMenu) return '';
+    const L = S.lineMenu;
+    const acts = [
+      ['copy', 'book', '复制这一句'], ['note', 'note', '记一条笔记'], ['mark', 'bookmark', '加为书签'],
+      ['speak', 'play', '从这一句朗读'], ['seek', 'clock', '跳到这一句'],
+    ];
+    return '<div class="msheet msheet-line" id="mtLineSheet" data-state="open">' +
+      '<div class="msheet-scrim" data-line-close></div>' +
+      '<div class="msheet-panel" role="dialog" aria-modal="true" aria-labelledby="mtLineTitle">' +
+        '<div class="msheet-handle" aria-hidden="true"></div>' +
+        '<div class="msheet-head"><h2 id="mtLineTitle">第 ' + fmt(L.t) + ' 这句</h2>' +
+          '<button type="button" class="msheet-close" data-line-close aria-label="关闭">✕</button></div>' +
+        '<div class="msheet-body">' +
+          '<div class="line-quote"><div class="lq-en">' + esc(L.en) + '</div><div class="lq-zh">' + esc(L.zh) + '</div></div>' +
+          '<div class="msheet-actlist">' + acts.map(([k, ic, label]) =>
+            '<button type="button" class="msheet-act" data-line-act="' + k + '"><span class="mp-icbox">' + icon(ic) + '</span>' +
+            '<span class="msheet-act-name">' + label + '</span><span class="mp-setchev">' + chev() + '</span></button>').join('') +
+          '</div>' +
+          '<div class="msheet-hint">长按句子即可再打开这张卡；点一下句子仍然是从这里播放。</div>' +
+        '</div>' +
+      '</div></div>';
   }
 
   /* ---------- 全部功能面板（真机 sheetHTML） ---------- */
@@ -1312,9 +1832,20 @@
       '<div class="msheet-group"><div class="msheet-gtitle">资料与工具</div><nav class="nav">' +
         dest('local', '本地文件', 'folder') + dest('downloads', '下载管理', 'download') +
         dest('listening', '收听模式', 'headphones') + dest('settings', '设置', 'settings') + '</nav></div>' +
+      '<div class="msheet-group"><div class="msheet-gtitle">正在播放</div><nav class="nav">' +
+        '<button type="button" data-quick="player"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg>播放页</button>' +
+        '<button type="button" data-quick="reader"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-book"/></svg>阅读页</button>' +
+        '<button type="button" data-quick="notes"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg>笔记</button>' +
+        '<button type="button" data-quick="share"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-share"/></svg>分享当前单集</button>' +
+        '<button type="button" data-route="video"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg>视频播放</button></nav></div>' +
+      '<div class="msheet-group"><div class="msheet-gtitle">设置</div><nav class="nav">' +
+        PANE_ORDER.map((k) =>
+          '<button type="button" data-route="settings" data-setpane="' + k + '"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' +
+          ({ play: 'play', reader: 'book', theme: 'theme', modules: 'grid', models: 'db', auto: 'refresh', rss: 'link', study: 'spark', plugins: 'plug', data: 'db', about: 'info' }[k] || 'settings') + '"/></svg>' + SET_PANES[k].name + '</button>').join('') + '</nav></div>' +
       '<div class="msheet-group"><div class="msheet-gtitle">插件</div><nav class="nav">' +
-        '<button type="button" data-route="settings" data-setpane="plugins"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plugin"/></svg>内置插件</button></nav></div>' +
-      '<div class="msheet-group"><button type="button" class="msheet-add" data-action="add-feed" data-stub="1">＋ 添加 RSS</button></div>';
+        '<button type="button" data-route="settings" data-setpane="plugins"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plugin"/></svg>内置插件</button>' +
+        '<button type="button" data-route="plugin"><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg>学习卡片页</button></nav></div>' +
+      '<div class="msheet-group"><button type="button" class="msheet-add" data-action="add-feed" data-sheet2="addrss">＋ 添加 RSS</button></div>';
   }
   const sheetHTMLWrap = () => '<div class="msheet" id="msheet" data-state="' + (S.sheet ? 'open' : 'closed') + '"' + (S.sheet ? '' : ' hidden') + '>' +
     '<div class="msheet-scrim" data-msheet-close></div>' +
@@ -1328,8 +1859,10 @@
   /* ---------- 路由表 ---------- */
   const ROUTES = {
     wall: wallScreen, library: libraryScreen, radio: radioScreen,
-    home: homeScreen, discover: discoverScreen, me: meScreen, settings: settingsScreen,
+    home: homeScreen, discover: discoverScreen, me: meScreen,
+    settings: () => (S.setPane ? settingsPaneScreen() : settingsScreen()),
     show: showScreen, episode: episodeScreen, station: stationScreen,
+    video: videoScreen, plugin: pluginScreen,
     lyrics: lyricsScreen, live: liveScreen, search: searchScreen,
     queue: queueScreen, inbox: inboxScreen, history: historyScreen, favorites: favoritesScreen,
     bookmarks: bookmarksScreen, notes: notesScreen,
@@ -1339,20 +1872,32 @@
   function render() {
     const fn = ROUTES[S.route] || wallScreen;
     const html = fn();
-    /* sheet 挂在屏幕最外层，盖住一切 */
+    /* sheet 挂在屏幕最外层，盖住一切；功能浮层（sheet2）再盖在「全部功能」上面 */
     const i = html.lastIndexOf('</div>');
-    return html.slice(0, i) + sheetHTMLWrap() + html.slice(i);
+    return html.slice(0, i) + sheetHTMLWrap() + sheet2HTML() + chartSheetHTML() + lineMenuHTML() + html.slice(i);
   }
 
   /* ============================================================
      状态变更（每个 case 对应 CONTRACT.md 的一行）
      ============================================================ */
   const BACK_OF = {
-    lyrics: () => { S.route = 'show'; S.arg = S.playing.show; },
+    lyrics: () => { S.route = 'show'; S.arg = S.playing.show; S.rdOpen = false; S.pcOpen = false; },
     live: () => { S.route = 'station'; S.arg = S.radio; },
     show: () => { S.route = 'wall'; S.arg = null; },
     station: () => { S.route = 'radio'; S.arg = null; },
+    library: () => { S.route = 'wall'; S.arg = null; },
     episode: () => { S.route = 'show'; },
+    video: () => { S.route = 'episode'; },
+    plugin: () => { S.route = 'settings'; S.setPane = 'plugins'; },
+    /* 设置分组页退回分组列表，再退一步回**来的地方**（不是一律回「我的」）——
+       从封面墙、节目页、搜索页点齿轮进来的，退回原处；没记到来源才落「我的」。 */
+    settings: () => {
+      if (S.setPane) { S.setPane = null; return; }
+      const f = S.settingsFrom;
+      S.route = f && f.route && f.route !== 'settings' ? f.route : 'me';
+      S.arg = f ? f.arg : null;
+      S.setPane = null;
+    },
   };
 
   function act(name, arg, el) {
@@ -1362,8 +1907,13 @@
       case 'openEp': S.route = 'episode'; S.arg = arg.split(':')[0]; S.epArg = arg.split(':')[1]; break;
       case 'openPlayer': S.route = isLive() ? 'live' : 'lyrics'; S.arg = isLive() ? S.radio : null; S.pcOpen = true; break;
       case 'openReader': S.rdOpen = true; S.route = 'lyrics'; break;
-      case 'back': (BACK_OF[S.route] || (() => { S.route = 'wall'; S.arg = null; }))(); break;
+      case 'back':
+        /* 网格/列表是 tab 根、顶栏不再有 ‹；这里只服务二级页的 crumb 返回。
+           route='library' 是老链接，一并折回封面墙。 */
+        if (S.route === 'library') { S.route = 'wall'; S.libView = 'wall'; S.arg = null; break; }
+        (BACK_OF[S.route] || (() => { S.route = 'wall'; S.arg = null; }))(); break;
       case 'tab':
+        /* 只在「已经停在这个路由」时收起；不动 libView（形态是固定的） */
         if (S.dock === 'tabs' && S.route === arg) { S.dock = 'compact'; break; }
         S.route = arg === 'wall' ? 'wall' : arg; S.arg = null; break;
       case 'seg': S.seg = arg; break;
@@ -1400,13 +1950,82 @@
   /* 挂点委派：优先真实 data-*，其次原型的 data-act */
   function delegate(el) {
     const d = el.dataset;
+    /* 开关本身单独挂 data-tog：点在滑块上时 closest 命中的是它，不是外面那行 */
+    if (d.tog) { S.tog[d.tog] = !S.tog[d.tog]; paint(); return true; }
+    /* ---- 底栏长按二级菜单 ---- */
+    if (d.dockmenuClose != null) { S.dockMenu = null; paint(); return true; }
+    if (d.dockmenuAct) { dockMenuAct(d.dockmenuAct); paint(); return true; }
+    /* 分组优先于路由：同一个按钮常常是「进设置 + 落在某一组」（data-route="settings" data-setpane="theme"） */
+    if (d.setpane) { S.setPane = d.setpane; S.route = 'settings'; S.arg = null; S.sheet = false; S.sheet2 = null; paint(); return true; }
     if (d.route) {
-      /* 展开态再点一次当前标签 = 收起（规格 §1.1）。底栏按钮走真机 data-route，
-         所以收起判定必须在这里，而不是另写一个 data-act="tab" 分支。 */
-      if (S.dock === 'tabs' && ['wall', 'radio', 'search'].includes(d.route) && tabOf() === d.route) {
+      /* 展开态再点一次**当前这个路由**的标签 = 收起（规格 §1.1）。
+         判定用 S.route === d.route，不用 tabOf()：tabOf() 会把首页/节目页也算成「播客」，
+         于是从首页点「播客」会被当成再点当前标签而收起，切页反倒不生效。
+         也**不再**在这里动 libView——网格/列表是固定形态，点底栏不该把用户弹回封面墙。 */
+      if (S.dock === 'tabs' && ['wall', 'radio', 'search'].includes(d.route) && S.route === d.route) {
         S.dock = 'compact';
       } else {
-        S.route = d.route; S.arg = null; S.sheet = false;
+        S.route = d.route; S.arg = null; S.sheet = false; S.sheet2 = null;
+        if (d.route !== 'settings') S.setPane = null;
+      }
+      paint(); return true;
+    }
+    /* ---- 榜单浮层（真机 #mtChartSheet） ---- */
+    if (d.chartSub) { S.subs[d.chartSub] = !S.subs[d.chartSub]; paint(); return true; }
+    if (d.chartOpen != null) {
+      if (d.chartOpen) { S.chart = false; S.route = 'show'; S.arg = d.chartOpen; S.setPane = null; }
+      else { S.chart = true; S.sheet = false; S.sheet2 = null; }
+      paint(); return true;
+    }
+    if (d.chartClose != null) { S.chart = false; paint(); return true; }
+    if (d.chartRegion) { S.chartRegion = d.chartRegion; paint(); return true; }
+    if (d.chartTab) { S.chartTab = d.chartTab; paint(); return true; }
+    /* ---- 句子长按卡 ---- */
+    if (d.lineClose != null) { S.lineMenu = null; paint(); return true; }
+    if (d.lineAct) {
+      const L = S.lineMenu;
+      if (L) {
+        if (d.lineAct === 'copy') toast('已复制这一句');
+        else if (d.lineAct === 'note') { S.notes.unshift({ title: L.en.slice(0, 34), body: L.zh, show: curShow().name, at: '刚刚' }); toast('已记一条笔记'); }
+        else if (d.lineAct === 'mark') { S.bookmarks.unshift({ t: L.t, text: L.en.slice(0, 40), show: curShow().name }); toast('已加为书签'); }
+        else if (d.lineAct === 'speak') { S.playing.t = L.t; S.playing.playing = true; toast('从这一句开始朗读'); }
+        else if (d.lineAct === 'seek') { S.playing.t = L.t; }
+      }
+      S.lineMenu = null; paint(); return true;
+    }
+    /* ---- 下载管理 / 本地文件 ---- */
+    if (d.dlRemove != null) { S.dl.splice(Number(d.dlRemove), 1); paint(); return true; }
+    if (d.dlClear != null) { S.dl = []; paint(); return true; }
+    if (d.dlAdd != null) {
+      const ep = curEp();
+      if (!S.dl.some((x) => x.ep === ep.id)) S.dl.unshift({ key: S.playing.show, ep: ep.id, state: 'down', pct: 12, size: 42 });
+      toast('已加入下载队列'); paint(); return true;
+    }
+    if (d.localBatch != null) {
+      S.locals = S.locals.map((f) => ({ ...f, state: 'done' }));
+      toast('已开始批量转写 ' + S.locals.length + ' 个文件'); paint(); return true;
+    }
+    if (d.localDel != null) { S.locals.splice(Number(d.localDel), 1); paint(); return true; }
+    /* ---- 功能入口浮层（sheet2） ---- */
+    if (d.sheet2 != null) { S.sheet2 = d.sheet2 || null; paint(); return true; }
+    if (d.sheet2Close != null) { S.sheet2 = null; paint(); return true; }
+    if (d.sheetAct != null) {
+      const sheet = SHEETS[S.sheet2];
+      const row = sheet && sheet().rows[Number(d.sheetAct)];
+      if (row) {
+        if (row.tog) { S.tog[row.tog] = !S.tog[row.tog]; paint(); return true; }
+        if (row.run) { row.run(); paint(); return true; }
+        if (row.route) { S.sheet2 = null; S.route = row.route; S.arg = null; paint(); return true; }
+      }
+      return true;
+    }
+    if (d.setrow != null) {
+      const key = S.setPane && SET_PANES[S.setPane] ? S.setPane : 'play';
+      const row = SET_PANES[key].rows[Number(d.setrow)];
+      if (row) {
+        if (row.tog) { S.tog[row.tog] = !S.tog[row.tog]; paint(); return true; }
+        if (row.sheet) { S.sheet2 = row.sheet; paint(); return true; }
+        if (row.route) { S.route = row.route; S.arg = null; S.setPane = null; paint(); return true; }
       }
       paint(); return true;
     }
@@ -1466,7 +2085,7 @@
       else if (a === 'queue') { S.route = 'queue'; S.pcOpen = false; }
       else if (a === 'translate') S.zh = S.zh === 'off' ? 'both' : 'off';
       else if (a === 'star') S.star = !S.star;
-      else if (a === 'download' || a === 'share') toast('原型不实现：' + (a === 'download' ? '下载' : '分享'));
+      else if (a === 'download' || a === 'share') S.sheet2 = a;
       paint(); return true;
     }
     if (d.pcsClose !== undefined) { S.pcs = null; paint(); return true; }
@@ -1489,7 +2108,6 @@
       S.rdOpen = true; S.pcOpen = false; S.route = 'lyrics';
       paint(); return true;
     }
-    if (d.setpane) { S.setPane = d.setpane; S.route = 'settings'; toast('打开设置分组：' + d.setpane); paint(); return true; }
     if (d.settingsAnchor) { S.setPane = d.settingsAnchor; paint(); return true; }
     if (d.stday != null) { S.stDay = S.stDay === Number(d.stday) ? null : Number(d.stday); paint(); return true; }
     if (d.msTab) { S.scope = d.msTab; paint(); return true; }
@@ -1504,10 +2122,14 @@
       S.sheet = false;
       if (d.quick === 'speed') { S.route = 'lyrics'; S.pcOpen = true; S.pcs = 'rate'; }
       else if (d.quick === 'theme') { S.route = 'settings'; S.setPane = 'theme'; }
+      else if (d.quick === 'player') { S.route = 'lyrics'; S.pcOpen = true; }
+      else if (d.quick === 'reader') { S.route = 'lyrics'; S.rdOpen = true; S.pcOpen = false; }
+      else if (d.quick === 'notes') { S.route = 'notes'; }
+      else if (d.quick === 'share') { S.sheet2 = 'share'; S.sheet = false; }
       else S.route = 'downloads';
       paint(); return true;
     }
-    if (d.mtOnboard) { toast('原型不实现引导：' + d.mtOnboard); return true; }
+    if (d.mtOnboard) { S.sheet2 = 'onboard'; paint(); return true; }
     if (d.act) { act(d.act, d.arg, el); return true; }
     return false;
   }
@@ -1704,9 +2326,13 @@
   }
 
   let lastSnap = null;
+  let lastPaneScrolled = null;
   function paint() {
     const host = document.querySelector('.phone');
     if (!host) return;
+    /* 记「来时那页」：设置页的返回要回到进设置前脚下这屏（用户报「返回总是我的」）。
+       只在离开设置态时刷新，这样在设置里切分组不会把来源改成 settings 自己。 */
+    if (S.route !== 'settings') S.settingsFrom = { route: S.route, arg: S.arg };
     const scroll = host.querySelector('.show-scroll');
     const top = scroll ? scroll.scrollTop : 0;
     const bodyEl = host.querySelector('.body');
@@ -1729,6 +2355,54 @@
     ph.style.setProperty('--sw', g.W + 'px');
     ph.style.setProperty('--sh', g.H + 'px');
     if (M) M.after(host, plan);
+    /* 设置分组页：当前组的水芯片可能在横滑区右侧看不见（本地模型在第 6 位）。
+       只在「换了分组」时把 active 芯片滚到中间，用户自己横滑时不去抢。 */
+    const row = host.querySelector('.mp-setanchors');
+    const on = row && row.querySelector('.mp-chip.on');
+    if (on && lastPaneScrolled !== S.setPane) {
+      lastPaneScrolled = S.setPane;
+      const r = on.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      if (r.left < rr.left + 20 || r.right > rr.right - 20) {
+        row.scrollLeft += (r.left + r.width / 2) - (rr.left + rr.width / 2);
+      }
+    }
+    if (!row) lastPaneScrolled = null;
+  }
+
+  /* 按下反馈：给「可点元素」统一加 .is-press（CSS 里缩放 + 提亮）。
+     只挂 pointerdown/up，不拦事件、不 preventDefault——手感归 CSS，逻辑照旧走 click。
+     竖向滚动由 move 阈值取消，pointercancel 收尾（WebView 里滚动常先发 cancel）。 */
+  function bindPress(root) {
+    const SEL = 'button,[role="button"],a[href],[data-route],[data-act],[data-sheet2],[data-sheet-act],' +
+      '[data-open-podcast],[data-open-episode],[data-play-episode],[data-pod-play],[data-read-episode],' +
+      '[data-queue-episode],[data-remove-queue],[data-fav-episode],[data-sub-toggle],[data-pod-filter],' +
+      '[data-libchip],[data-libview],[data-discchip],[data-radio-row],[data-radio-hero],[data-radio-play],' +
+      '[data-radio-fav],[data-mtchap],[data-mtpc-close],[data-mtpc-toggle],[data-mtpc-prev],[data-mtpc-next],' +
+      '[data-mtpc-back],[data-mtpc-forward],[data-mtpc-action],[data-mtpc-more],[data-pcs],[data-pcs-close],' +
+      '[data-rd-collapse],[data-rd-tab],[data-rd-seek],[data-resume],[data-setpane],[data-setrow],' +
+      '[data-settings-anchor],[data-stday],[data-ms-tab],[data-ms-run],[data-ms-del],[data-ms-back],' +
+      '[data-ms-cancel],[data-inbox-played],[data-inbox-remove],[data-quick],[data-mt-onboard],[data-mtadd],' +
+      '[data-offline-episode],[data-copy-link],[data-chart-open],[data-chart-close],[data-chart-region],' +
+      '[data-chart-tab],[data-chart-sub],[data-dl-add],[data-dl-clear],[data-dl-remove],[data-local-batch],' +
+      '[data-local-del],[data-tog],[data-action],[data-wall],[data-dockmenu-act],[data-dockmenu-close],' +
+      '.mp-pcell,.mp-rrow,.mp-crow,.mp-ncard,.mt-pcs-row,.mp-qrow,.mp-epcard';
+    let el = null, from = null;
+    const clear = () => { if (el) { el.classList.remove('is-press'); el = null; } from = null; };
+    root.addEventListener('pointerdown', (e) => {
+      const t = e.target.closest(SEL);
+      if (!t || t.disabled || t.classList.contains('screen')) return;
+      clear();
+      el = t; from = { x: e.clientX, y: e.clientY };
+      t.classList.add('is-press');
+    }, true);
+    root.addEventListener('pointermove', (e) => {
+      if (!el || !from) return;
+      if (Math.abs(e.clientX - from.x) > 10 || Math.abs(e.clientY - from.y) > 10) clear();
+    }, true);
+    root.addEventListener('pointerup', clear, true);
+    root.addEventListener('pointercancel', clear, true);
+    root.addEventListener('scroll', clear, true);
+    window.addEventListener('blur', clear);
   }
 
   function boot() {
@@ -1751,18 +2425,28 @@
     if (kv.seg) S.seg = kv.seg;
     if (kv.rseg) S.rseg = kv.rseg;
     if (kv.dock) S.dock = kv.dock;
+    if (kv.dockmenu) S.dockMenu = kv.dockmenu; /* 直达二级菜单：library / search / pill */
     if (kv.cols) S.wall.z = zoomOfCols(Number(kv.cols)); /* 固定镜头档位：屏幕可见栏数 */
     if (kv.device) S.device = kv.device;
     if (kv.radio) { S.radio = kv.radio; S.livePlaying = true; S.playing.playing = false; }
     if (kv.t) S.playing.t = Number(kv.t);
     if (kv.show) S.playing.show = kv.show;
     if (kv.libview) S.libView = kv.libview;
+    /* route=library 是上一版的独立路由，现在并入 wall + 网格形态，老链接照样能用 */
+    if (S.route === 'library') { if (!kv.libview) S.libView = 'grid'; S.route = 'wall'; }
     if (kv.libchip) S.libChip = kv.libchip;
     if (kv.rdtab) S.rdTab = kv.rdtab;
     if (kv.rdopen) S.rdOpen = kv.rdopen === '1';
     if (kv.pcs) S.pcs = kv.pcs;
     if (kv.sheet) S.sheet = kv.sheet === '1';
+    /* 入口直达：pane=play 落在设置分组页，sheet2=download 直接开功能浮层（门禁逐条点） */
+    if (kv.pane) { S.setPane = kv.pane; S.route = 'settings'; }
+    if (kv.sheet2) S.sheet2 = kv.sheet2;
     if (kv.stday) S.stDay = Number(kv.stday);
+    /* 本轮新增的直达：榜单浮层、句卡、设置搜索词 */
+    if (kv.chart === '1') { S.route = 'discover'; S.chart = true; }
+    if (kv.line === '1') S.lineMenu = { t: TRANSCRIPT[0].t, en: TRANSCRIPT[0].en, zh: TRANSCRIPT[0].zh };
+    if (kv.setq) { S.setQ = kv.setq; S.route = 'settings'; }
     /* noart=1：把封面全撤掉，只留渐变 + 缩写——用来验证「无封面图降级」这条路
        （门禁的 noart 路由就是它，真机里对应封面字段为空/加载失败） */
     if (kv.noart === '1') SHOWS.forEach((s) => { delete s.art; });
@@ -1772,17 +2456,86 @@
 
     const phone = document.querySelector('.phone');
     if (phone) {
+      bindPress(phone);
       phone.addEventListener('click', (e) => {
-        const el = e.target.closest('[data-route],[data-open-podcast],[data-open-episode],[data-play-episode],[data-pod-play],[data-read-episode],[data-queue-episode],[data-remove-queue],[data-fav-episode],[data-sub-toggle],[data-pod-filter],[data-libchip],[data-libview],[data-discchip],[data-radio-row],[data-radio-hero],[data-radio-play],[data-radio-fav],[data-mtchap],[data-mtpc-close],[data-mtpc-toggle],[data-mtpc-prev],[data-mtpc-next],[data-mtpc-back],[data-mtpc-forward],[data-mtpc-action],[data-pcs],[data-pcs-close],[data-rd-collapse],[data-rd-tab],[data-rd-seek],[data-resume],[data-setpane],[data-settings-anchor],[data-stday],[data-ms-tab],[data-ms-run],[data-ms-del],[data-ms-back],[data-ms-cancel],[data-inbox-played],[data-inbox-remove],[data-mobile-more],[data-msheet-close],[data-quick],[data-mt-onboard],[data-act],[data-mtadd],[data-offline-episode],[data-copy-link],[data-rd-find],[data-rd-type],[data-rd-more],[data-mtpc-more],[data-action]');
+        /* 长按刚弹过句卡/底栏菜单的那一下 click 不要再去 seek / 跳页；
+           但菜单内的行要立刻能点（否则长按松手后 600ms 内点行都像没反应） */
+        const inMenu = !!e.target.closest('.dockmenu');
+        if (Date.now() - lpFired < 600 && !inMenu) return;
+        /* 菜单开着时，菜单外的任何一次点击（包括另一颗 dock 键、正文、空白）
+           只做一件事：收起菜单，并吞掉这次点击——不再顺手触发底下的按钮。
+           这与系统 popover 一致：先关层，再点一下才轮到页面。 */
+        if (S.dockMenu && !inMenu) { S.dockMenu = null; paint(); return; }
+        const el = e.target.closest('[data-route],[data-open-podcast],[data-open-episode],[data-play-episode],[data-pod-play],[data-read-episode],[data-queue-episode],[data-remove-queue],[data-fav-episode],[data-sub-toggle],[data-pod-filter],[data-libchip],[data-libview],[data-discchip],[data-radio-row],[data-radio-hero],[data-radio-play],[data-radio-fav],[data-mtchap],[data-mtpc-close],[data-mtpc-toggle],[data-mtpc-prev],[data-mtpc-next],[data-mtpc-back],[data-mtpc-forward],[data-mtpc-action],[data-pcs],[data-pcs-close],[data-rd-collapse],[data-rd-tab],[data-rd-seek],[data-resume],[data-setpane],[data-setrow],[data-settings-anchor],[data-stday],[data-ms-tab],[data-ms-run],[data-ms-del],[data-ms-back],[data-ms-cancel],[data-inbox-played],[data-inbox-remove],[data-mobile-more],[data-msheet-close],[data-quick],[data-mt-onboard],[data-act],[data-mtadd],[data-offline-episode],[data-copy-link],[data-rd-find],[data-rd-type],[data-rd-more],[data-mtpc-more],[data-sheet2],[data-sheet2-close],[data-sheet-act],[data-tog],[data-chart-open],[data-chart-close],[data-chart-region],[data-chart-tab],[data-chart-sub],[data-line-close],[data-line-act],[data-dl-add],[data-dl-clear],[data-dl-remove],[data-local-batch],[data-local-del],[data-action],[data-dockmenu-close],[data-dockmenu-act]');
         if (!el) return;
-        if (el.dataset.stub) { toast('原型不实现：' + (el.getAttribute('aria-label') || el.textContent.trim().slice(0, 8) || '此操作')); return; }
         if (delegate(el)) return;
+      });
+      /* 句子长按：450ms 不动就弹句卡（真机 mt-sht 的入口）。竖向滚动由 move 阈值取消，
+         不用 pointerup 收尾——WebView 里横向/纵向手势常常先发 pointercancel。 */
+      let lpTimer = null, lpFrom = null, lpFired = 0;
+      const lpOpen = (el) => {
+        const i = Number(el.dataset.li);
+        const L = TRANSCRIPT[i];
+        if (!L) return;
+        S.lineMenu = { t: L.t, en: L.en, zh: L.zh };
+        lpFired = Date.now();
+        paint();
+      };
+      const lpCancel = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = null; lpFrom = null; };
+      phone.addEventListener('pointerdown', (e) => {
+        const el = e.target.closest('.tl-line[data-li],.mp-txline[data-li]');
+        if (!el) return;
+        lpCancel();
+        lpFrom = { x: e.clientX, y: e.clientY };
+        lpTimer = setTimeout(() => { lpTimer = null; lpOpen(el); }, 450);
+      });
+      phone.addEventListener('pointermove', (e) => {
+        if (!lpFrom) return;
+        if (Math.abs(e.clientX - lpFrom.x) > 8 || Math.abs(e.clientY - lpFrom.y) > 8) lpCancel();
+      });
+      phone.addEventListener('pointerup', lpCancel);
+      phone.addEventListener('pointercancel', lpCancel);
+      phone.addEventListener('contextmenu', (e) => {
+        const el = e.target.closest('.tl-line[data-li],.mp-txline[data-li]');
+        if (!el) return;
+        e.preventDefault(); lpOpen(el);
+      });
+      /* 底栏长按：按住 460ms 弹二级菜单。桌面右键同一入口（门禁里也走 pointerdown 计时）。
+         触发后 lpFired 挡住随后那次 click，避免「弹菜单 + 顺手跳页」。 */
+      let dmTimer = null, dmFrom = null;
+      const dmCancel = () => { if (dmTimer) clearTimeout(dmTimer); dmTimer = null; dmFrom = null; };
+      const dmOpen = (key) => {
+        if (!key) return;
+        S.dockMenu = key;
+        lpFired = Date.now();
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch {} }
+        paint();
+      };
+      phone.addEventListener('pointerdown', (e) => {
+        const el = e.target.closest('[data-dockkey]');
+        if (!el || S.dockMenu) return;
+        dmCancel();
+        dmFrom = { x: e.clientX, y: e.clientY };
+        dmTimer = setTimeout(() => { dmTimer = null; dmOpen(el.dataset.dockkey); }, 460);
+      });
+      phone.addEventListener('pointermove', (e) => {
+        if (!dmFrom) return;
+        if (Math.abs(e.clientX - dmFrom.x) > 8 || Math.abs(e.clientY - dmFrom.y) > 8) dmCancel();
+      });
+      phone.addEventListener('pointerup', dmCancel);
+      phone.addEventListener('pointercancel', dmCancel);
+      phone.addEventListener('scroll', dmCancel, true);
+      phone.addEventListener('contextmenu', (e) => {
+        const el = e.target.closest('[data-dockkey]');
+        if (!el) return;
+        e.preventDefault(); dmOpen(el.dataset.dockkey);
       });
       phone.addEventListener('input', (e) => {
         const id = e.target.id;
         if (id === 'mtLibQ') { S.libQuery = e.target.value; const p = e.target.selectionStart; paint(); const el = document.getElementById('mtLibQ'); if (el) { el.focus(); el.setSelectionRange(p, p); } }
         else if (id === 'mtDiscQ') { S.discQuery = e.target.value; }
         else if (id === 'mtSearchQ') { S.q = e.target.value; const p = e.target.selectionStart; paint(); const el = document.getElementById('mtSearchQ'); if (el) { el.focus(); el.setSelectionRange(p, p); } }
+        else if (id === 'mtSetQ') { S.setQ = e.target.value; const p = e.target.selectionStart; paint(); const el = document.getElementById('mtSetQ'); if (el) { el.focus(); el.setSelectionRange(p, p); } }
       });
       /* 播放页进度条：真机是 pointerdown + pointermove */
       phone.addEventListener('pointerdown', (e) => {
@@ -1799,6 +2552,20 @@
         const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up, { once: true });
+      });
+      /* 键盘：Esc 收掉长按菜单与浮层——外接键盘/读屏用户总要有条退路。
+         标题已不是按钮（‹ 删了），也不再需要把 Enter/Space 转发成 click。 */
+      phone.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (S.dockMenu) S.dockMenu = null;
+          else if (S.lineMenu) S.lineMenu = null;
+          else if (S.sheet2) S.sheet2 = null;
+          else if (S.sheet) S.sheet = false;
+          else if (S.chart) S.chart = false;
+          else return;
+          e.preventDefault();
+          paint();
+        }
       });
     }
 

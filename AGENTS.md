@@ -286,7 +286,9 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 
 | `#/listening`（收听模式）在手机上根本没画：`applyRoute` 的手机分发里没有 `listening` 分支，页面上摆的是桌面四张 `.card`（门禁量全是 0×0 却仍占着文档流，用户看到的是缩在角落的桌面卡） | 手机版自己画：`paintListeningMobile` 出四张 `.mp-mode`，`applyRoute` 在 `page === 'stats'` 之后补 `listening` 分支；收桌面卡靠 `#page-listening.mt-native > .card{display:none}` |
 | 照原型 `modes()` 抄模式卡，一半 knob 这版 App 没有（屏幕常亮 / 蓝牙键映射 / 封面动效）；再给「当前模式」新存一个键，老用户升级就要迁移一遍 | 卡片只打包真实存在的三项（`app.appearance` / `app.cont` / 睡眠），高亮由 `mtListenModeNow()` **反推**，三项对不上任何一张就全灭并说明「现在这组设置不对应任何一种模式」；`ListeningModeMobileTests` 钉住「不许出现那三个 knob」「不许新增 `myt-listen*` 键」 |
-| `body.car-mode`（简洁驾驶）在桌面只改 `.reader` / `.dock`，手机播放器是 `.mt-pc-*` 另一套结构：界面里写着「封面和芯片收起、播放键加大」，手机上一点变化都没有 | `player-mobile.css` 单独一段 `html[data-ui="mobile"] body.car-mode`：隐藏 `.mt-pc-artbox/.mt-pc-chips`、标题 24、播放键 84、按钮 56、轨 6px，并用 `seek{margin-top:auto}` + `ctl{margin-bottom:auto}` 把进度条+控件组居中（少了这两条下半屏全空） |
+| `body.car-mode`（简洁驾驶）在桌面只改 `.reader` / `.dock`，手机播放器是 `.mt-pc-*` 另一套结构：界面里写着「封面和芯片收起、播放键加大」，手机上一点变化都没有 | `player-mobile.css` 单独一段 `html[data-ui="mobile"] body.car-mode`：封面缩到 96（236 → 96，圆角 14，阴影收掉）**不能 `display:none`**、芯片 `display:none`、标题 24、播放键 84、按钮 56、轨 6px；`seek{margin-top:auto}` + `ctl{margin-top:30px;margin-bottom:auto}` 让进度条+控件组在剩余空间里居中 |
+| 简洁驾驶把封面整块 `display:none`：用户打开播放器只看到标题，当场问「怎么把正在播放的封面搞没了」——像坏页，开车时也认不出是哪一集 | 封面只缩不删（96×96，圆角 14，`span` 字号 32）；门禁断言 `84 ≤ art ≤ 110` 且 `chips === 0` 且 `play ≥ 80`，守卫 `test_car_mode_reaches_the_mobile_player` 禁止 `body.car-mode .mt-pc-artbox { display: none` |
+| 验收脚本直接 `localStorage.setItem('myt-appearance','car')` 验证「通勤」后没收尾，用户下次打开每一集都是简洁驾驶、封面像被删了（真实发生） | 一次性的探针脚本也要**先备份再还原** `myt-appearance` / `myt-continue` / `myt-sleep`（门禁 listen 组已有 seededKeys）；收尾断言回落到 `default` 且 `art === 236`，别把用户状态当测试废料 |
 | 手机没有 hover：全站按钮/卡片按下去毫无回应，点完才知道点没点上 | 第 48 节统一 `:active`：普通按钮 `scale(.96)` + 透明度 .84；铺满整行的行（`.mp-lrow/.settings-row/…`）只压底色不缩放（整列缩放会跳）；大圆钮（播放键/主按钮）只压暗不缩；div 承载点击的卡用 `:active` + `scale(.975)`；`prefers-reduced-motion` 全部退化；**别给按钮加 `will-change: transform`**（每个按钮一层合成层） |
 | 播放列表空态写着「在单集页点「＋ 列表」」——那是桌面单集页的 `.btn.ghost`，手机单集页 chips 只有 加入队列/下载/收藏/分享 | 手机单集页补一颗「加入列表」（`data-list-episode` → 10 层 `addToPlaylistDialog`，手机上就是底部浮层），空态文案改成真按钮名；守卫禁止「＋ 列表」再出现 |
 | 笔记页右上「+」把桌面 `#noteForm` 顶上来（`mt-note-open`）：实测标题输入框 `top=-144`、关联节目和正文全在视口外，只剩一块空字段和「保存笔记」——「记一句」根本写不了 | 手机自己画 `#mtNoteSheet`（`.mt-note-panel`：标题/内容/关联节目/取消/保存，挂在 body 上），并把关联节目**默认选成当前这一集**，否则「会自动关联节目」这句是假的（原来 select 停在「不关联节目」，存下来的 `show` 是空串） |
@@ -311,3 +313,6 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 6. 涉及 Data 格式（JSON / sidecar / state / progress）的改动，必须同时更新 `docs/handover.md`；
 7. 新增平台能力或改动存储结构，同步更新 `docs/handover.md`；
 8. 不自行 push；等用户确认。
+| 目录被打 `(NW)` 完整性标签（本机 `D:\tmp`、`~\.cargo\registry\src\<mirror>\tauri-plugin-*` 都中过）后，**任何**进程写它都是 `Access denied / os error 5`：cargo 写指纹、python `shutil.copyfile`、PowerShell `WriteAllText`、连 `Remove-Item` 一起被拒；`icacls /reset` 不管用（那清的是 DACL），`icacls <dir>` 里能看到 `Mandatory Label\Medium Mandatory Level:(OI)(CI)(NW)` | 用 `icacls <dir> /setintegritylevel (OI)(CI)Medium /T /C` 逐目录解（实测解完立刻可写）；解之前别怀疑代码 |
+| 用户名带中文时，把 `CARGO_TARGET_DIR` 指到 `C:\Users\游梦\...`（哪怕只是 `%TEMP%`）会让 `ld.lld` 拿到乱码路径：`cannot find version script C:\\Users\\\xd3\xce\xc3\xce\\...`、`cannot open ...rcgu.o: unspecified system_category error`，整条编译全绿、只差链接，看着像代码错 | target 一律放**纯 ASCII**路径（`D:\tmp\...`）；已出这个错就把 target 挪走重编 |
+| `build_android.ps1` 无条件调 `patch_android.py`，后者无条件 `shutil.copyfile` 到 `gen/android`：内容早就一致（`--check` 退出 0）也照样写，碰上低完整性标签就 `PermissionError 13`，构建挂在复制上 | 脚本已改成先 `patch_android.py --check`，0 就跳过写入；手动出包同理 |

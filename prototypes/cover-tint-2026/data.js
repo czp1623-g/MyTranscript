@@ -10,20 +10,20 @@
    ============================================================ */
 
 const SHOWS = [
-  { id: 'hwmym', name: 'How We Made Your Mother', host: 'Audacy', freq: '每周四', cat: '科技', c1: '#2F618B', c2: '#0F2B41', art: 'covers/hwmym.jpg', mono: 'HW', unread: 2 },
-  { id: 'office', name: 'Office Ladies', host: 'Audacy', freq: '每周三', cat: '喜剧', c1: '#7E5433', c2: '#3B2411', art: 'covers/office.jpg', mono: 'OL', unread: 1 },
-  { id: 'smartless', name: 'SmartLess', host: 'Simplecast', freq: '每周一', cat: '喜剧', c1: '#884F17', c2: '#3E2207', art: 'covers/smartless.jpg', mono: 'SL', unread: 0 },
-  { id: '99pi', name: '99% Invisible', host: 'Roman Mars', freq: '每周二', cat: '设计', c1: '#685E11', c2: '#2E2905', art: 'covers/99pi.jpg', mono: '99', unread: 3 },
-  { id: 'rest', name: 'The Rest Is History', host: 'Goalhanger', freq: '每周两次', cat: '历史', c1: '#A03856', c2: '#4E1324', art: 'covers/rest.jpg', mono: 'RH', unread: 1 },
+  { id: 'hwmym', name: 'How We Made Your Mother', host: 'Audacy', freq: '每周四', cat: '科技', c1: '#1E3E59', c2: '#0B1F2E', art: 'covers/hwmym.jpg', mono: 'HW', unread: 2 },
+  { id: 'office', name: 'Office Ladies', host: 'Audacy', freq: '每周三', cat: '喜剧', c1: '#523621', c2: '#29190C', art: 'covers/office.jpg', mono: 'OL', unread: 1 },
+  { id: 'smartless', name: 'SmartLess', host: 'Simplecast', freq: '每周一', cat: '喜剧', c1: '#58340F', c2: '#2C1905', art: 'covers/smartless.jpg', mono: 'SL', unread: 0 },
+  { id: '99pi', name: '99% Invisible', host: 'Roman Mars', freq: '每周二', cat: '设计', c1: '#433D0B', c2: '#201D04', art: 'covers/99pi.jpg', mono: '99', unread: 3 },
+  { id: 'rest', name: 'The Rest Is History', host: 'Goalhanger', freq: '每周两次', cat: '历史', c1: '#682438', c2: '#370E19', art: 'covers/rest.jpg', mono: 'RH', unread: 1 },
   { id: 'prag', name: 'The Pragmatic Engineer', host: 'Gergely Orosz', freq: '每周四', cat: '科技', c1: '#B61E20', c2: '#55090A', art: 'covers/prag.jpg', mono: 'PE', unread: 0 },
-  { id: 'algo', name: 'Algorithms + Data Structures = Programs', host: 'Buzzsprout', freq: '每周五', cat: '科技', c1: '#AB303D', c2: '#521017', art: 'covers/algo.jpg', mono: 'AD', unread: 0 },
-  { id: 'throw', name: 'Programming Throwdown', host: 'Patrick Wheeler', freq: '每两周', cat: '科技', c1: '#126C12', c2: '#063005', art: 'covers/throw.jpg', mono: 'PT', unread: 0 },
-  { id: 'hidden', name: 'Hidden Brain', host: 'Shankar Vedantam', freq: '每周一', cat: '心理', c1: '#3859AD', c2: '#132756', art: 'covers/hidden.jpg', mono: 'HB', unread: 2 },
-  { id: 'speak', name: 'Speaking of Psychology', host: 'APA', freq: '每月两期', cat: '心理', c1: '#675F11', c2: '#2E2905', art: 'covers/speak.jpg', mono: 'SP', unread: 0 },
-  { id: 'daily', name: 'The Daily', host: 'The New York Times', freq: '每个工作日', cat: '新闻', c1: '#176390', c2: '#072B41', art: 'covers/daily.jpg', mono: 'TD', unread: 5 },
-  { id: 'case', name: 'Casefile True Crime', host: 'Casefile', freq: '每周三', cat: '犯罪', c1: '#386089', c2: '#142B42', art: 'covers/case.jpg', mono: 'CF', unread: 0 },
-  { id: 'twenties', name: 'The Psychology of Your 20s', host: 'Jemma Sbeg', freq: '每周一', cat: '心理', c1: '#825235', c2: '#3D2212', art: 'covers/twenties.jpg', mono: 'P2', unread: 1 },
-  { id: 'taproot', name: 'The Taproot Podcast', host: 'Eric Kort', freq: '每周二', cat: '科学', c1: '#9B3F4D', c2: '#4B171E', art: 'covers/taproot.jpg', mono: 'TR', unread: 0 },
+  { id: 'algo', name: 'Algorithms + Data Structures = Programs', host: 'Buzzsprout', freq: '每周五', cat: '科技', c1: '#6E1F28', c2: '#3B0B10', art: 'covers/algo.jpg', mono: 'AD', unread: 0 },
+  { id: 'throw', name: 'Programming Throwdown', host: 'Patrick Wheeler', freq: '每两周', cat: '科技', c1: '#0C460B', c2: '#042204', art: 'covers/throw.jpg', mono: 'PT', unread: 0 },
+  { id: 'hidden', name: 'Hidden Brain', host: 'Shankar Vedantam', freq: '每周一', cat: '心理', c1: '#24396F', c2: '#0E1B3C', art: 'covers/hidden.jpg', mono: 'HB', unread: 2 },
+  { id: 'speak', name: 'Speaking of Psychology', host: 'APA', freq: '每月两期', cat: '心理', c1: '#423D0B', c2: '#201E04', art: 'covers/speak.jpg', mono: 'SP', unread: 0 },
+  { id: 'daily', name: 'The Daily', host: 'The New York Times', freq: '每个工作日', cat: '新闻', c1: '#0F3F5D', c2: '#051F2E', art: 'covers/daily.jpg', mono: 'TD', unread: 5 },
+  { id: 'case', name: 'Casefile True Crime', host: 'Casefile', freq: '每周三', cat: '犯罪', c1: '#243E58', c2: '#0E1E2E', art: 'covers/case.jpg', mono: 'CF', unread: 0 },
+  { id: 'twenties', name: 'The Psychology of Your 20s', host: 'Jemma Sbeg', freq: '每周一', cat: '心理', c1: '#533522', c2: '#2B190D', art: 'covers/twenties.jpg', mono: 'P2', unread: 1 },
+  { id: 'taproot', name: 'The Taproot Podcast', host: 'Eric Kort', freq: '每周二', cat: '科学', c1: '#632931', c2: '#351016', art: 'covers/taproot.jpg', mono: 'TR', unread: 0 },
 ];
 
 /* [show, title, 时长(秒), 发布, 进度 0..1] */
@@ -102,22 +102,22 @@ const EPISODES = EP_ROWS.map(([show, title, dur, ago, prog], i) => ({ show, titl
 
 /* 电台：与播客同级的另一个内容源（直播）。sched = 今天节目单 [开始, 节目名] */
 const STATIONS = [
-  { id: 'bbc', name: 'BBC World Service', city: '伦敦', country: '英国', freq: 'DAB · 网络', cat: 'news', tags: ['news'], c1: '#B91C1C', c2: '#5A0B0B', mark: 'marks/bbc.svg', mono: 'BBC',
+  { id: 'bbc', name: 'BBC World Service', city: '伦敦', country: '英国', freq: 'DAB · 网络', cat: 'news', tags: ['news'], c1: '#781212', c2: '#3D0808', mark: 'marks/bbc.svg', mono: 'BBC',
     desc: '英国广播公司国际频道，24 小时全球新闻与纪实节目。',
     sched: [['05:00', 'The Newsroom'], ['06:00', 'Global News'], ['07:00', 'World Business Report'], ['08:00', 'The Documentary'], ['09:00', 'Newshour'], ['10:00', 'The Big Debate'], ['11:00', 'Global News']] },
-  { id: 'npr', name: 'NPR News', city: '华盛顿', country: '美国', freq: '90.5 FM · 网络', cat: 'news', tags: ['news', 'talk'], c1: '#1D4ED8', c2: '#0C2464', mark: 'marks/npr.svg', mono: 'NPR',
+  { id: 'npr', name: 'NPR News', city: '华盛顿', country: '美国', freq: '90.5 FM · 网络', cat: 'news', tags: ['news', 'talk'], c1: '#13348C', c2: '#081947', mark: 'marks/npr.svg', mono: 'NPR',
     desc: '美国国家公共电台的新闻与访谈，全天滚动播出。',
     sched: [['05:00', 'Morning Edition'], ['06:00', 'Morning Edition'], ['07:00', 'All Things Considered'], ['08:00', 'All Things Considered'], ['09:00', 'Here & Now'], ['10:00', 'On Point'], ['11:00', 'Fresh Air']] },
-  { id: 'kexp', name: 'KEXP 90.3', city: '西雅图', country: '美国', freq: '90.3 FM', cat: 'music', tags: ['music', 'rock'], c1: '#0F766E', c2: '#063B36', mark: 'marks/kexp.svg', mono: 'KEX',
+  { id: 'kexp', name: 'KEXP 90.3', city: '西雅图', country: '美国', freq: '90.3 FM', cat: 'music', tags: ['music', 'rock'], c1: '#09443F', c2: '#03211E', mark: 'marks/kexp.svg', mono: 'KEX',
     desc: '西雅图独立音乐电台，DJ 手工选曲，不播广告。',
     sched: [['05:00', 'Early Birds'], ['06:00', 'Drive Time'], ['07:00', 'Drive Time'], ['08:00', 'Drive Time'], ['09:00', 'Sound Opinions'], ['10:00', 'Late Night'], ['11:00', 'Electronic Highway']] },
-  { id: 'm24', name: 'Monocle 24', city: '伦敦', country: '英国', freq: 'DAB · 网络', cat: 'talk', tags: ['talk', 'culture'], c1: '#334155', c2: '#0B1220', mono: 'M24',
+  { id: 'm24', name: 'Monocle 24', city: '伦敦', country: '英国', freq: 'DAB · 网络', cat: 'talk', tags: ['talk', 'culture'], c1: '#2F3D50', c2: '#111D32', mono: 'M24',
     desc: '《Monocle》杂志的电台：设计、城市、全球事务的深度访谈。',
     sched: [['05:00', 'The Briefing'], ['06:00', 'The Globalist'], ['07:00', 'The Globalist'], ['08:00', 'Midori House'], ['09:00', 'The Entrepreneurs'], ['10:00', 'Monocle on Design'], ['11:00', 'The Stack']] },
-  { id: 'abc', name: 'ABC Radio National', city: '悉尼', country: '澳大利亚', freq: '576 AM · 网络', cat: 'talk', tags: ['talk'], c1: '#B45309', c2: '#5C2B04', mono: 'ABC',
+  { id: 'abc', name: 'ABC Radio National', city: '悉尼', country: '澳大利亚', freq: '576 AM · 网络', cat: 'talk', tags: ['talk'], c1: '#622D05', c2: '#301602', mono: 'ABC',
     desc: '澳大利亚广播公司国家电台，谈话、纪实与长篇访谈。',
     sched: [['05:00', 'AM'], ['06:00', 'AM'], ['07:00', 'Late Night Live'], ['08:00', 'Late Night Live'], ['09:00', 'The World Today'], ['10:00', 'RN Drive'], ['11:00', 'Big Ideas']] },
-  { id: 'fip', name: 'FIP', city: '巴黎', country: '法国', freq: '105.1 FM · 网络', cat: 'music', tags: ['music', 'jazz'], c1: '#7C3AED', c2: '#2E1065', mono: 'FIP',
+  { id: 'fip', name: 'FIP', city: '巴黎', country: '法国', freq: '105.1 FM · 网络', cat: 'music', tags: ['music', 'jazz'], c1: '#470FA7', c2: '#240C4E', mono: 'FIP',
     desc: '法国电台的音乐频道，跨风格混播，几乎不重复。',
     sched: [['05:00', 'Fip autour du monde'], ['06:00', 'Fip autour du monde'], ['07:00', 'Fip après-midi'], ['08:00', 'Fip après-midi'], ['09:00', 'Fip jazz'], ['10:00', 'Fip groove'], ['11:00', 'Fip rock']] },
 ];
@@ -129,7 +129,7 @@ const LIB_CHIPS = [['all', '全部'], ['recent', '最近更新'], ['unread', '�
 /* 发现页分类 chip：真机写死这 8 个（paintDiscoverMobile） */
 const DISC_CHIPS = ['科技', '设计', '心理', '历史', '犯罪', '商业', '科学', '音乐'];
 /* 搜索作用域：真机是 ['all','podcasts','episodes','transcripts','library']（data-ms-tab） */
-const SEARCH_TABS = [['all', '全部'], ['podcasts', '节目'], ['episodes', '单集'], ['transcripts', '文字稿'], ['library', '生词']];
+const SEARCH_TABS = [['all', '全部'], ['podcasts', '节目'], ['episodes', '单集'], ['transcripts', '文字稿'], ['library', '文字稿库']];
 /* 阅读页 5 标签：真机 MT_RD_TABS */
 const RD_TABS = [['text', '文字稿'], ['notes', '笔记'], ['marks', '书签'], ['vocab', '生词'], ['series', '章节']];
 /* 播放页 8 芯片：真机 mtEnsurePlayerCover 里的 data-mtpc-action */

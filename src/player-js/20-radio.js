@@ -1198,6 +1198,6 @@ function initRadio() {
   document.addEventListener('myt:skeleton-applied', () => { radioStore.bound = true; radioBind(); });
 }
 
-registerLayer('20-radio', { initRadio, radioFavs, radioById, radioIsFav, radioOpen, radioPlay, radioStop, radioStore });
+registerLayer('20-radio', { initRadio, radioAddMine, radioById, radioFavs, radioImportMine, radioIsFav, radioLoad, radioMine, radioOpen, radioPlay, radioSavePrefs, radioStop, radioStore });
 
-export { initRadio, radioFavs, radioById, radioIsFav, radioOpen, radioPlay, radioStop, radioStore };
+export { initRadio, radioAddMine, radioById, radioFavs, radioImportMine, radioIsFav, radioLoad, radioMine, radioOpen, radioPlay, radioSavePrefs, radioStop, radioStore };

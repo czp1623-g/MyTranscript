@@ -59,6 +59,42 @@
 > 底栏形态是**刻意保留的原型决策**（见 §5 白名单）。要落到真机需要改
 > `17-mobile-nav.js` 的 `BOTTOM_DEFAULT`，属于改应用而不是改主题。
 
+长按（460ms，移动 >8px 取消）任一颗带 `data-dockkey` 的底栏件，在底栏上沿弹 `#dockMenu`：
+
+| 按住 | 菜单 | 挂点 / 落点 |
+|---|---|---|
+| `data-dockkey="library"` | 封面墙 / 网格视图 / 列表视图 / 发现 / 排行榜 / 本周收听 | `wall\|libgrid\|liblist\|discover\|chart\|stats` → `S.libView`（前三个都在 `wall` 路由里）+ `S.route` |
+| `data-dockkey="pill"` | 睡眠定时 / 播放速度 / 收藏 / 加入队列 / 看文字稿 / 分享 | `sleep\|rate\|fav\|queueadd\|reader\|share` → `S.pcs` / `S.favEps` / `S.queue` / `S.rdOpen` / `S.sheet2` |
+| `data-dockkey="search"` | 清空最近搜索 / 发现 / 排行榜 / 收件箱 / 下载管理 | `searchclear\|discover\|chart\|inbox\|downloads` → `S.recent` / `S.route` / `S.chart` |
+| `data-dockkey="radio"`（仅 tabs 形态的「电台」标签） | 发现 / 排行榜 / 播客库 / 本周收听 / 下载管理 | `discover\|chart\|library\|stats\|downloads` |
+
+两条硬规则（门禁兜）：
+
+1. **当前屏已有的入口不进菜单**：电台分类 chip（`rseg:*`）、播客库的 ＋RSS（`addrss`）、
+   底栏形态切换（`dockform`，那是左钮自己的 click）、胶囊上的播放键（`toggle`）、
+   搜索钮本身（`searchgo`）都在 `shot.mjs` 的 `dockMenuBad()` 里列为禁止项；
+2. **播客栏要能从网格/列表回封面墙，且形态不被「返回/点底栏」重置**：网格/列表是 tab 根，
+   顶栏标题是纯文本——**不放 ‹ 假返回、不放点了没反应的 ▾ 装饰箭头**；回封面墙走长按左钮菜单的
+   「封面墙」一行（`S.libView` 固定，底栏任何一次点击都不改它）。`--all` 断言
+   `libView`（切换钮在）+ `hdrChev`（标题里没有装饰箭头）。
+
+tabs 形态的三个标签带 `data-dockkey`（播客→`library`、电台→`radio`、搜索→`search`），按住照样弹；
+菜单按 `data-menu` 对齐：`library` 靠左、`search` 靠右、`pill` / `radio` 居中。
+
+菜单不是页面：`position:absolute; bottom: calc(100% + 12px)` 挂在 `footer.dock` 上，按被按住的那颗
+左/右/居中对齐；出现是 260ms `dmIn`（26px 上浮 + 0.9→1 + 渐入，`cubic-bezier(.16,1,.3,1)`）
++ 行级 `dmRow` 240ms / 22ms 步进。**观感必须能看出来**：`motion-check` 的 `menu-enter` 三条读的是
+真实时间线（`0.26s`、存在 0<opacity<0.9 的中间帧、首帧比末帧低），不是读代码。
+**菜单外的任何一次点击只收起菜单并吞掉那一下**（不顺手触发底下的按钮，同系统 popover；长按后 600ms
+内的 click 同样被吞，菜单内的行例外），点 ✕ 收起（`data-dockmenu-close`）。
+真机若照搬，挂在 `#mobileNav` 上即可，但要先确认五项底栏的 `data-dockkey` 映射。
+
+**视图形态是固定状态，不是一次性跳转**：`S.libView = 'wall' | 'grid' | 'list'`（默认 `wall`），
+三者共用 `wall` 路由（`wallScreen()` 在 `libView !== 'wall'` 时直接调 `libraryScreen()`）；
+进单集/节目页再返回、切标签再回来都保持原形态。`route=library` 是旧链接，boot 时折成 `wall` + 网格。
+`data-act="libview"` 只在网格 ↔ 列表之间切；顶栏标题是纯文本（无 ‹、无 ▾），**回墙只走长按左钮菜单的
+「封面墙」一行**。
+
 ### 2.2 播客库 / 封面墙 / 电台墙
 
 播客与电台是同一面二维墙（`wallHTML('shows'|'radio')`），格子分别用
@@ -133,7 +169,7 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 
 | 挂点 | 点了发生什么 | 真机 |
 |---|---|---|
-| `button[data-act="back"]` | 按 `S.route` 逐级回退 | 真机 `#mtBack` / `goBack()` |
+| `button[data-act="back"]` | 按 `S.route` 逐级回退（只出现在二级页 crumb）。一条特例：设置页退回**进设置前那一页**（`S.settingsFrom`，不再一律回「我的」）。网格/列表没有 ‹，`S.wallFrom` 已删 | 真机 `#mtBack` / `goBack()`；来源要各自记账 |
 | `button[data-act="playEp"][data-arg="show:idx"]` | `S.playing = {show, ep:idx, t:0, playing:true}` | 真机 `data-play-episode` + `data-key`/`data-ep` |
 | `button[data-act="openEp"][data-arg="show:idx"]` | `S.route='episode'` | 真机 `data-open-episode` |
 | `button[data-act="subToggle"][data-arg]` | `S.subs[id]` 翻转 | 真机 `data-sub-toggle` |
@@ -145,6 +181,15 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 | `button[data-fav-episode]` | `S.fav[show:ep]` 翻转 | 真机同名 |
 | `button[data-copy-link]` | `data-stub`：toast | 真机同名 |
 | `button[data-read-episode]` | 进阅读页 | 真机同名 → `mtSetReaderMode(true)` |
+
+节目页版式（换尺寸时按这三条量，别再回到「400pt 空底纹」）：
+
+- 底纹 `.bleed` **210pt**（窄屏 170pt），`mask-image` 58% 起渐隐；`.show-scroll` 顶部 padding **128pt**（窄屏 112pt），
+  封面 84pt 正好压在底纹里，第一张单集卡在 390×844 上从约 290pt 开始；
+- 两枚主按钮在 `.mp-podtext` 的 `.podacts-row` 里（真机排法），等宽 32pt，把垂直空间让给列表；
+- 单集是 `.mp-epcard` 卡（12pt 圆角、`var(--card)` 底、8pt 间距、9/12pt 内边距），
+  元信息一行：时间 · 时长 + `有文字稿` / `已听完` 两枚小旗（10.5pt，不再单独占一行 badge）；
+  `data-on="1"` 用内描边 + 音柱标出正在播的那一集。密度基线：一屏 ≥ 4 张整卡（390×844）。
 
 ### 2.4 播放页（`#mtPlayerCover`）
 
@@ -184,24 +229,37 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 
 | 挂点 | 点了发生什么 | 真机 |
 |---|---|---|
-| `button[data-route]` | `S.route = 值` | 真机同名，10 的全局委派 |
-| `button[data-mt-onboard]` | `data-stub`：toast | 真机同名（builtin/rss/discover 三步） |
+| `button[data-route]` | `S.route = 值`；只有「已经停在这个路由」再点一次当前底栏标签才收起底栏（判定是 `S.route === 目标`，不是 `tabOf()`——否则从首页点「播客」会被当成再点当前标签）。**进任何页面都不改 `S.libView`** | 真机同名，10 的全局委派 |
+| 任意可点元素（`button` / `[role=button]` / 上表所有 `data-*` 挂点 / `.mp-pcell` 等行与卡） | 按下：`.is-press` + `scale .96` + `brightness(1.14)`；抬起即还原。`bindPress(phone)` 在 `pointerdown` 打类，`pointermove`>10px / `pointerup` / `pointercancel` / `scroll` 摘掉。只做视觉，不拦事件 | 真机靠 `:active` 与 MD3 state layer，同语义 |
+| `div[data-open-podcast]` / `.mp-podartbox[data-open-episode]` | **封面即入口**：单集页封面 → 节目页；节目页封面 → 最新一集 | 真机 `.mp-epart` 现在没有挂点（同位置点击无响应），搬到应用时同批补 |
+| `button[data-mt-onboard]` | 打开 `sheet2=onboard` 三步引导 | 真机同名（builtin/rss/discover 三步） |
 | `button[data-discchip]` | `S.discChip = 值` | 真机同名 |
 | `button[data-stday]` | 展开当天明细到 `#mtStDay` | 真机同名 → `mtStatsDay()` |
-| `button[data-setpane]` | 打开对应设置分组 | 真机同名 → `switchSettingsPane()` |
+| `button[data-setpane]` | `S.setPane = 值` + `S.route='settings'`（分组优先于路由，同一个按钮可以既进设置又落组） | 真机同名 → `switchSettingsPane()` |
+| `button[data-setrow]` | 分组页里的一行：开关拨 `S.tog`，其余开 `sheet2` | 真机同位置是各 pane 里的真实控件 |
 | `button[data-settings-anchor]` | 切设置分组 | 真机同名 |
 | `button[data-qidx]` / `[data-remove-queue]` | 队列重排 / 移除 | 真机同名 |
 | `button[data-ms-run]` / `[data-ms-del]` / `[data-ms-tab]` / `[data-ms-back]` / `[data-ms-cancel]` | 搜索：跑词 / 删记录 / 切作用域 / 返回 / 取消 | 真机同名 |
 | `button[data-inbox-played]` / `[data-inbox-remove]` | 收件箱标已读 / 移除 | 真机同名 |
 | `div[data-resume][data-key][data-ep][data-t]` | 书签 / 笔记引用卡：回到那一集的原文位置（`S.route='lyrics'` + `S.playing.t`） | 真机同名（`07-routes-pages.js` 的 `[data-resume]`） |
 | `button[data-radio-fav]` / `[data-radio-play]` / `[data-radio-hero]` | 电台详情里收藏 / 收听 / 直播 hero 的收听键 | 真机同名 |
-| `button[data-quick]` | 全部功能面板里的快捷项 | 真机同名（speed/theme/downloads） |
-| `button[data-action="add-feed"]` | `data-stub`：toast | 真机同名 |
+| `button[data-quick]` | 全部功能面板里的快捷项（speed/theme/downloads/player/reader/notes/share） | 真机同名（前三项） |
+| `button[data-action="add-feed"]` | 开 `sheet2=addrss` | 真机同名 |
+| `[data-sheet2="<id>"]` | 开功能浮层 `#msheet2`（id 见 §5.2 表） | 真机没有这张通用浮层，是各功能自己的页面/面板 |
+| `[data-sheet2-close]` | 关浮层（scrim 与 ✕ 都能关） | — |
+| `button[data-sheet-act]` | 浮层里的一行：`run` 就地改状态 / 再开一层 / 跳路由 | — |
+| `span[data-tog]` | 开关本体（`data-on="1|0"`），点滑块直接拨 | 真机 `.switch` |
 | `button[data-msheet-close]` / `div[data-msheet-close]` | 关面板 | 真机同名 |
 | `button[data-mobile-more]` | 打开全部功能面板 | 真机同名 |
 | `button[data-mtchip]` | 我的页快捷瓦片 | 真机同名 |
 | `button#meThemeBtn` / `#meAllBtn` | 主题外观 / 全部功能 | 真机同名 |
 | `#mtSetQ` / `#mtLibQ` / `#mtDiscQ` / `#mtSearchQ` | 输入框，边输入边筛 | 真机同名 |
+| `button[data-chart-open]` / `[data-chart-close]` | 发现页「排行榜」开/关 `#mtChartSheet`（带值时先开节目页再关浮层） | 真机同名 → `mtChartSheet` |
+| `button[data-chart-region]` / `[data-chart-tab]` / `[data-chart-sub]` | 榜单地区 / 总榜·分类 / 行内订阅 | 真机同位置 |
+| `button[data-line-close]` / `[data-line-act]` | 长按句卡关闭 / 复制·笔记·书签·朗读·跳句 | 真机 `.mt-sht` |
+| `.tl-line[data-li]` / `.mp-txline[data-li]` | 长按 450ms 弹 `#mtLineSheet`（移动 >8px 或 pointercancel 取消） | 真机同名长按 |
+| `button[data-dl-add]` / `[data-dl-remove]` / `[data-dl-clear]` | 下载当前单集 / 删一集 / 清空 | 真机下载队列 |
+| `button[data-local-batch]` / `[data-local-del]` | 批量转写 / 移除本地文件 | 真机本地转写 |
 
 ## 3. 状态契约
 
@@ -222,6 +280,13 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 | `S.libView` / `S.libChip` / `S.discChip` / `S.rseg` | `21-mobile-shell.js` 里的模块级 `let`（`radioChip` / `libChip` / `discChip`） | 运行时 |
 | `S.wall.{x,y}` | **原型专属**（无限封面墙偏移） | 无 |
 | `S.wall.z` | **原型专属**（镜头档位，`4 / 屏幕可见栏数`；2/3/4/5/6/8 栏固定六档） | 无 |
+| `S.setPane` | `#pane-<key>` 的 `.active` | 运行时 |
+| `S.tog` | 各 pane 里开关的真实取值 | `myt-prefs` / `myt-reader` 等 |
+| `S.sheet2` | **原型专属**（通用功能浮层；真机是各功能自己的页面） | 无 |
+| `S.chart` / `S.chartRegion` / `S.chartTab` | `#mtChartSheet` 开着与选中项 | 运行时 |
+| `S.lineMenu` | 长按句卡（`t/en/zh`） | 运行时 |
+| `S.setQ` | 设置页搜索词（筛 9 行 + 更多分组） | 运行时 |
+| `S.dl` / `S.locals` | 下载队列 / 本地文件列表 | `myt-offline` / `myt-local`（原型只做种子数据） |
 
 DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 
@@ -229,6 +294,10 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 |---|---|
 | `data-state="playing\|paused"` 在 `.screen` 上 | 播放态 |
 | `data-state="open\|closed"` 在 `#msheet` 上 | 全部功能面板 |
+| `#mtSetPaneTitle` 的文本 | 当前设置分组（不存在＝在分组列表） |
+| `span[data-tog][data-on="1\|0"]` | 开关状态 |
+| `#msheet2` + `#msheet2Title` | 功能浮层开着没有、是哪一张 |
+| `[data-stub]` 计数 | 必须为 0：不许留「点了只弹提示」的假按钮 |
 | `data-state="open\|closed"` 在 `#mtPlayerCover` 上 | 播放封面页 |
 | `data-state="open\|closed"` 在 `.mt-rd` 上 | 阅读页 |
 | `data-route` 在 `.screen` 上 | 当前路由 |
@@ -252,9 +321,38 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 `.wall-cells[data-center]`）、吸附后无空洞，以及**信息密度档与格子边长一致**
 （`data-density` ↔ `cellW`，`tiny` 档下真实可见的台名条数必须为 0）。
 
-封面另有独立断言：每条路由（`--all` 40 条 × 两个尺寸）都要过 `img.cover-img` 的
+封面另有独立断言：每条路由（`--all` 75 条 × 两个尺寸）都要过 `img.cover-img` 的
 `complete && naturalWidth > 0` 与「有没有被 `onerror` 摘掉」，`ok/total` 打在每行末尾。
 纯文字渐变兜底不算通过——门禁就是防「接上真图之后其实全是空方块」。
+
+入口另有独立断言：每条路由都要 `[data-stub]` 为 0；带 `pane=` 的路由必须真的渲染出
+`#mtSetPaneTitle` 且分组里至少 3 行；带 `sheet2=` 的路由必须真的开着 `#msheet2`、
+有标题、至少一行、面板高度 > 40。11 个设置分组 + 12 张功能浮层各有自己的一行。
+
+本轮新增断言：`chart=1` 要 `#mtChartSheet` 有 `.mp-crow` 行且面板 > 200 高；`line=1` 要
+`#mtLineSheet` 在；`setq=字幕` 要筛到 1–6 行（不筛就 9 行）、`setq=zzzz` 要出 `#mtSetEmpty`；
+`route=downloads` 要有 `[data-dl-remove]` 行；`route=local` 要有 `[data-local-del]` 行；
+`route=stats` 要有 12 张 `.st-ycard`；`route=video` 要有 `.vid-stage`；`route=plugin` 要有 `.plug-head`。
+
+底栏长按单独一条：`--hold "39,797"` 用真实触摸按住 620ms，必须弹出 `.dockmenu`
+（`rows ≥ 3` 且 `top < dockTop`），并打印 `HOLD PASS <key> … 贴底栏 Npx`；
+三个渲染态 `dockmenu=library|search|pill` 加 tabs 形态的 `dockmenu=radio` 已进 `--all`（75 条）。
+`--all` 对菜单另有两类断言：贴底栏 + 行数 + 宽（`dockMenuBad`），以及「不许重复当前屏已有入口」
+与「`route=library` 必须有视图切换钮（`libView`）」、全站「标题里不许有装饰箭头（`hdrChev`）」
+（键盘 Enter/Space 也只挂在真按钮上，不再有「标题当按钮」的隐藏返回）。
+`--tap` / `--hold` 都走 `Input.dispatchTouchEvent`，程序化 `.click()` 测不出手势层。
+
+`motion-check` 另有三组行为断言（50 项）：`menu-enter` 面板 260ms + 半透明中间帧 + 首帧更低；
+`flow-settings` 从首页进设置、返回回首页；`flow-grid` 节目页返回仍是网格、点底栏不重置回封面墙。
+
+**封面可点**也进了门禁：`wall` / `library` / `episode` / `show` 四条路由在跑完断言后用
+`Input.dispatchTouchEvent` 真手指点一次封面（不是 `element.click()`，那会绕过 pointer capture
+和手势层），分别要求落进节目页 / 单集页；行长末尾打 `tap=节目页|单集页`。
+
+**按下反馈**每条路由都测：从当前屏挑 3–6 个可见的可点元素，派发 `pointerdown` 后要求
+`.is-press` 在、计算样式真变、`offset*` 布局盒零位移，`pointerup` 后类必须摘掉；
+行长末尾打 `press=测到/候选`。`.screen` 容器（也带 `data-route`）被显式排除——
+按空白处不该整屏缩放。
 
 `?seed=demo`（原型用 `?q=` 参数）：无网络可跑，数据全在 `data.js`。
 
@@ -270,11 +368,31 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 | **整屏染色**（`--ct-tint` 铺满） | 主题主张。真机靠 `paintPlayerAccent()` 写 `--accent-runtime`，只在播放页染色 |
 | **没有浅色模式** | 浅色会破坏「颜色只来自封面」 |
 
-### 5.2 尚未实现（`data-stub`，点了只弹 toast）
+### 5.2 只做到「入口」的功能（点得进去，不落真实行为）
 
-`data-mtadd`（添加播客/电台）、`data-offline-episode`（下载）、`data-copy-link`（分享）、
-`data-rd-find`（查找）、`data-rd-type`（阅读设置）、`data-rd-more`、`data-mtpc-more`、
-`data-action="add-feed"`、`data-mt-onboard`（三步引导）、直播页的「下一台」。
+原型把每个功能的入口都接上了：从「我的 → 全部功能」或对应页面上的按钮点进去，
+都能落到一屏（分组页或动作浮层），退得回来。**动作本身仍不落真实行为**：
+
+| 入口 | 落点 |
+|---|---|
+| 设置 9 行 / 全部功能·设置组 / 我的·主题外观 | `settings` + `S.setPane` → 分组页（11 组，`#mtSetPaneTitle`），组内开关可拨（`S.tog`）、行可再开一层；搜索框按词筛，零命中出空态 |
+| 播客库「＋」/ 全部功能「＋ 添加 RSS」/ 设置·订阅行 | `sheet2=addrss`（地址输入 + OPML + 推荐两档） |
+| 单集「下载」/ 播放页芯片「下载」 | `sheet2=download`（下载本集 / 连文字稿 / 仅 Wi-Fi / 下载队列） |
+| 单集、节目页「分享」/ 播放页「更多 → 分享」 | `sheet2=share`（链接 / 带时间戳 / 系统分享 / 分享卡） |
+| 播放页右上「⋯」 | `sheet2=pcmore`（查看节目 / 收藏 / 睡眠 / 速度 / 文字稿 / 分享） |
+| 阅读页「查找 / Aa / 更多」 | `sheet2=find` / `reader` / `rdmore` |
+| 本地文件「导入音频」 | `sheet2=import`（文件 / 链接 / 录一段） |
+| 引导 `data-mt-onboard` | `sheet2=onboard` |
+| 设置·外观「镜头档位」 | `sheet2=wallcols`（六档，选中会真的改 `S.wall.z`） |
+| 发现·排行榜胶囊 | `#mtChartSheet`（22 地区 × 总榜 + 10 分类，前 50 / 25 行，行内订阅会真的写 `S.subs`） |
+| 句子长按（阅读页 / 视频页） | `#mtLineSheet`（复制 / 笔记 / 书签 / 朗读 / 跳句，后三项写 `S.notes` / `S.bookmarks` / `S.playing.t`） |
+| 下载管理 | `downloads` 真实列表（删单集 / 清空会改 `S.dl`） |
+| 本地文件 | `local` 真实列表（批量转写会改 `S.locals` 状态） |
+| 单集「视频」芯片 / 全部功能·正在播放「视频播放」 | `video` 页（空壳：舞台 + 字幕，不播视频） |
+| 全部功能·插件「学习卡片页」 | `plugin` 页（空壳：不加载插件脚本） |
+
+真实下载、上传、调系统分享、调模型接口、清数据这些**都不执行**，行内 toast 会说明。
+`data-stub` 这个「点了只弹一句原型不实现」的标记已全部清除，门禁断言它必须为 0。
 
 ### 5.3 简化
 
@@ -288,3 +406,24 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 - 文字稿 13 句、词级时间按均分，真机读 `data/<slug>/` 的词级 JSON
 - 电台节目单是演示数据，真机 `20-radio.js` 的 `rows`
 - 原型的「主播」分段真机没有（真机是「按分类」chip）
+
+## 6. 视觉不变量（移植时必须一起搬）
+
+这几条不是「样式偏好」，是审计后定下的硬约束；只搬颜色不搬它们，对比度会立刻回到 394/812 不达标。
+
+| 不变量 | 规则 | 为什么 |
+|---|---|---|
+| 染色亮度上限 | `c1` 相对亮度 ≤ **0.045**，`c2` ≤ **0.012**（固定色相/饱和度，二分 HSL 的 `l`） | 纯 `c1` 上白字约 11:1；叠 6% 卡片、10% 玻璃、14% 选中白之后仍 ≥5:1。旧值 0.11 在叠层后只剩 3–4:1 |
+| 四档白字 | `1 / .78 / .66 / .28`；`.28` 只做非文本 | `.62` 落在 0.15–0.23 的叠层上只有 3.6:1；`.66` 是 12px 次要信息的下限 |
+| 表面叠层 | 卡片 6%、二级卡 4%、玻璃 10%、描边 14%、选中 22%、把手 28% | 六个数走 `--ct-a-*`，不许再出现 `.1` 与 `.10` 两种写法 |
+| 封面底纹压纱 | `.bleed:not(.st)::after` 顶段 `rgba(4,8,12,.5)` → 52% 处 `.16` → 78% 透明 | 黄底海报铺顶会把状态栏与白钮冲掉；遮罩渐隐处正好接整屏染色 |
+| 浮层压纱 | `.msheet-panel` 上叠 `rgba(4,8,12,.5→.66)` | 10% 白玻璃压不住长列表，底下封面透成亮斑把行文字冲掉 |
+| 名次压纱 | `.mp-chart-hit::after` 底部 72px 渐变 | 白字号名次压亮封面只有 1.5–2:1 |
+| 色块内文字 | 品牌色实色头带（电台节目单等）必须同时压亮度；白字不得低于 `--ct-t3` | 2.9:1 是「今天节目单」踩出来的 |
+| 可见焦点 | 所有 `<button>` 与 `data-*` 挂点补 `:focus-visible`：2px 白 outline + offset 2 | 143 个 button 原先 0 条焦点样式，键盘/读屏用户找不到焦点 |
+| 减少动效 | `prefers-reduced-motion: reduce` 下过渡/动画归零，按压只提亮不缩放 | 前庭敏感用户不该被整屏缩放与 FLIP 推着走 |
+| 柱状图语义 | 「听过」= `sec > 0`，「今天」只加粗标签 | `.on` 曾按 `i === 0` 判今天：今天 0 秒一根亮柱、真正听过的那天一根灰柱 |
+
+
+
+

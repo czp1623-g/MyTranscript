@@ -184,6 +184,22 @@ try {
     check('tabpill: 选中块位置真的变了', r.samples[0].left !== last.left, JSON.stringify(r.samples.map(s => [s.t, s.left, s.top])));
     check('tabpill: FLIP 计数增加', r.stats.flips > r.flipsBefore && r.keys[0] === 'tabpill', 'keys=' + JSON.stringify(r.keys));
   }
+  /* 动的是「深色选中块」，不是图标：三个图标的 left 在整段滑动里必须原地不动。
+     这条是 2026-12-07 的 G1 回归——那之前 data-flip 挂在图标上，切标签时图标整颗滑过去。 */
+  const iconXs = await evaluate(`(async () => {
+    const P = document.querySelector('.phone');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const xs = () => Array.from(P.querySelectorAll('#mobileNav button[data-route] svg')).map(s => Math.round(s.getBoundingClientRect().left));
+    const before = xs();
+    const btn = P.querySelector('#mobileNav button[data-route="radio"]');
+    if (!btn) return { error: 'radio tab missing' };
+    btn.click();
+    const track = [];
+    for (let i = 0; i < 5; i++) { track.push(xs()); await wait(40); }
+    return { before, track };
+  })()`);
+  check('tabpill: 三个图标原地不动', !!iconXs && !iconXs.error && iconXs.track.every(t => t.join() === iconXs.before.join()),
+    JSON.stringify(iconXs));
   /* 选中块滑动必须短：200ms 减速。读的是 Web Animations 的真实 timing，不是看代码。 */
   const pill = await evaluate(`(() => {
     const P = document.querySelector('.phone');
@@ -211,6 +227,101 @@ try {
     check('dock-close: 退场层已清理', r.layersAfter === 0, 'layers=' + r.layersAfter);
     check('dock-close: 零 FLIP', r.stats.flips - r.flipsBefore === 0 && r.keys.length === 0, 'keys=' + JSON.stringify(r.keys));
   }
+
+  /* ---------- 6.5 底栏二级菜单必须「看得出来在进场」（G5） ----------
+     用户两次说「还是没有出现动画」，所以这里不读代码、读时间线：
+     面板必须是 0.26s、期间出现 0<opacity<0.9 的中间帧、首帧比末帧低（从底栏抬起）。 */
+  await goto('only=phone&route=home');
+  const dm = await evaluate(`(async () => {
+    const P = document.querySelector('.phone');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const key = P.querySelector('[data-dockkey="library"]');
+    if (!key) return { error: 'dock key missing' };
+    key.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 39, clientY: 797 }));
+    await wait(505);
+    const el = () => P.querySelector('.dockmenu');
+    const frames = [];
+    for (let i = 0; i < 9; i++) {
+      const m = el();
+      if (!m) { frames.push(null); }
+      else {
+        const cs = getComputedStyle(m);
+        frames.push([i * 30, +(+cs.opacity).toFixed(2), Math.round(m.getBoundingClientRect().top), m.getAnimations().map(a => Math.round(a.currentTime || 0))[0] || 0]);
+      }
+      await wait(30);
+    }
+    return { frames, dur: el() ? getComputedStyle(el()).animationDuration : null };
+  })()`);
+  check('menu-enter: 面板动画 260ms', !!dm && dm.dur === '0.26s', dm && dm.dur);
+  check('menu-enter: 有半透明中间帧', !!dm && dm.frames.some(f => f && f[1] > 0 && f[1] < 0.9), JSON.stringify(dm && dm.frames));
+  check('menu-enter: 从底栏抬起（首帧更低）', !!dm && dm.frames[1] && dm.frames[dm.frames.length - 1] && dm.frames[1][2] > dm.frames[dm.frames.length - 1][2],
+    JSON.stringify(dm && dm.frames.map(f => f && f[2])));
+
+  /* ---------- 6.6 返回要回到「来的地方」，形态不许被重置（G6/G7） ---------- */
+  await goto('only=phone&route=home&dock=tabs');
+  const setFlow = await evaluate(`(() => {
+    const P = document.querySelector('.phone');
+    const sc = () => P.querySelector('.screen');
+    const click = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    click(sc().querySelector('[data-route="settings"]'));
+    const went = sc().dataset.route;
+    click(sc().querySelector('[data-act="back"]'));
+    return { went, back: sc().dataset.route };
+  })()`);
+  check('flow-settings: 从首页进设置，返回回首页', !!setFlow && setFlow.went === 'settings' && setFlow.back === 'home', JSON.stringify(setFlow));
+
+  await goto('only=phone&route=home&dock=tabs&dockmenu=library');
+  const gridFlow = await evaluate(`(() => {
+    const P = document.querySelector('.phone');
+    const sc = () => P.querySelector('.screen');
+    const first = () => { const b = sc().querySelector('.body').firstElementChild; return b ? b.className : null; };
+    const click = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const out = {};
+    click(P.querySelector('[data-dockmenu-act="libgrid"]'));
+    out.grid = first();
+    click(sc().querySelector('.mp-pcell'));
+    out.show = sc().dataset.route;
+    click(sc().querySelector('[data-act="back"]'));
+    out.gridBack = first();
+    click(P.querySelector('#mobileNav button[data-route="wall"]'));
+    out.tabAgain = first();
+    return out;
+  })()`);
+  check('flow-grid: 节目页返回仍是网格', !!gridFlow && gridFlow.show === 'show' && /mlib-search/.test(gridFlow.gridBack || ''), JSON.stringify(gridFlow));
+  check('flow-grid: 点底栏不重置回封面墙', !!gridFlow && /mlib-search/.test(gridFlow.tabAgain || ''), JSON.stringify(gridFlow));
+
+  /* G8/G9：播客栏是 tab 根 —— 标题是纯文本（没有 ‹ 假返回、没有 ▾ 装饰箭头），
+     回封面墙只走长按左钮菜单的「封面墙」一行，这条路必须真能走通。 */
+  await goto('only=phone&route=home&dock=tabs&dockmenu=library');
+  const gridTitle = await evaluate(`(() => {
+    const P = document.querySelector('.phone');
+    const sc = () => P.querySelector('.screen');
+    const t = () => sc().querySelector('.hdr-title');
+    P.querySelector('[data-dockmenu-act="libgrid"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const inGrid = !!sc().querySelector('.mp-pcell');
+    t() && t().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return { inGrid, tag: t() ? t().tagName : null, act: !!(t() && t().getAttribute('data-act')),
+      svg: !!(t() && t().querySelector('svg')), stillGrid: !!sc().querySelector('.mp-pcell') };
+  })()`);
+  check('flow-grid: 标题没有 ‹ 也没有装饰箭头', !!gridTitle && gridTitle.inGrid && gridTitle.stillGrid &&
+    !gridTitle.act && !gridTitle.svg && gridTitle.tag === 'H1', JSON.stringify(gridTitle));
+
+  const wallBack = await evaluate(`(async () => {
+    const P = document.querySelector('.phone');
+    const sc = () => P.querySelector('.screen');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const click = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    click(P.querySelector('[data-dockmenu-act="libgrid"]'));
+    const grid = !!sc().querySelector('.mp-pcell');
+    const key = P.querySelector('[data-dockkey="library"]');
+    key.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 39, clientY: 797 }));
+    await wait(505);
+    const menu = !!P.querySelector('.dockmenu');
+    click(P.querySelector('[data-dockmenu-act="wall"]'));
+    await wait(60);
+    return { grid, menu, wall: !!sc().querySelector('.wall'), menuLeft: !!P.querySelector('.dockmenu') };
+  })()`);
+  check('flow-grid: 长按菜单「封面墙」能从网格回墙', !!wallBack && wallBack.grid && wallBack.menu && wallBack.wall && !wallBack.menuLeft, JSON.stringify(wallBack));
 
   /* ---------- 7. 顶部分段切换（内容换页，不换路由） ---------- */
   await goto('only=phone&route=wall&seg=shows');
@@ -270,6 +381,27 @@ try {
     return bad.length;
   })()`);
   check('frames: 静态总览零动画', frameAnim === 0, 'animated=' + frameAnim);
+
+  /* ---------- 12. 系统「减少动效」下，菜单出现仍必须是渐变而不是瞬现 ---------- */
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await goto('only=phone&route=home');
+  const dmReduce = await evaluate(`(async () => {
+    const P = document.querySelector('.phone');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const key = P.querySelector('[data-dockkey="library"]');
+    if (!key) return { error: 'dock key missing' };
+    key.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 39, clientY: 797 }));
+    await wait(505);
+    const m = P.querySelector('.dockmenu');
+    if (!m) return { error: 'menu missing' };
+    const dur = getComputedStyle(m).animationDuration;
+    const track = [];
+    for (let i = 0; i < 5; i++) { track.push(+(+getComputedStyle(m).opacity).toFixed(2)); await wait(30); }
+    return { dur, track };
+  })()`);
+  check('menu-enter: 减少动效下仍有 120ms 淡入', !!dmReduce && dmReduce.dur === '0.12s' && dmReduce.track.some(o => o > 0 && o < 1),
+    JSON.stringify(dmReduce));
+  await send('Emulation.setEmulatedMedia', { features: [] });
 
   check('console: 无报错', errors.length === 0, errors.join(' | '));
 

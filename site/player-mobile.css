@@ -53,7 +53,10 @@
   --surface-3: #f2f0ea;
   --on-surface: #17171a;
   --on-surface-variant: #5e5c58;
-  --variant: #918e88;
+  /* 三级文字：原 #918e88 压在 --bg 上只有 3.13:1，13px 的「说明行 / 单集副标题」
+     在户外读不出来（ui-ux review 实测）。降到 #6f6c67 = 4.98:1，仍明显浅于
+     --on-surface-variant（6.67:1），层级不塌。 */
+  --variant: #6f6c67;
   --line: #e7e3da;
   --line-strong: #d8d3c7;
   --primary: #d9442b;
@@ -4060,9 +4063,11 @@ html[data-ui="mobile"] .settings-backbar {
 }
 html[data-ui="mobile"] .settings-backbar[hidden] { display: none; }
 html[data-ui="mobile"] .settings-backbar button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 4px;
+  width: 100%;
   min-height: 40px;
   padding: 0 10px 0 4px;
   border: 0;
@@ -4981,6 +4986,11 @@ html[data-ui="mobile"] .mt-chart-list {
   padding: 6px 20px 10px;
   -webkit-overflow-scrolling: touch;
 }
+/* 浮层里的回落小标题 + 竖排行：行自己已经带 20，这里不能再缩一遍 */
+html[data-ui="mobile"] .mt-chart-subhead {
+  padding: 4px 0 8px; font-size: 13px; line-height: 1.5; color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] .mt-chart-list .mp-lrow { padding-left: 0; padding-right: 0; }
 
 html[data-ui="mobile"] .mp-collect {
   /* 卡片跟着段落缩进 20（原型 .collect 在 .sec 的 padding 里），别再 -20 全出血：
@@ -5470,7 +5480,9 @@ html[data-ui="mobile"] .mp-podacts .mp-btn { padding: 0 12px; font-size: 13px; }
 
 .mp-epacts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .mp-epbtn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px; border: 0; border-radius: 999px; font: 600 13px/1 inherit; }
-.mp-epbtn.play { background: #D9442B; color: #fff; }
+/* 白字 13px/600 压 #d9442b 只有 4.36:1，差一口气；压深一档到 #cf3c24 = 4.82:1，
+   肉眼几乎看不出色差，但正文级文字达标。 */
+.mp-epbtn.play { background: #cf3c24; color: #fff; }
 .mp-epbtn.play svg { width: 14px; height: 14px; }
 .mp-epbtn.play svg * { fill: currentColor; stroke: currentColor; }
 .mp-epbtn.soft { background: var(--surface-3); color: var(--on-surface); }
@@ -6047,6 +6059,8 @@ html[data-ui="mobile"] .mt-rd-panel {
 }
 html[data-ui="mobile"] .mt-rd-panel::-webkit-scrollbar { display: none; }
 html[data-ui="mobile"] .mt-rd-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 18px 0; }
+/* 面板空态：跟列表同左缘（18px），别再贴着 tab 条只有 6px 上间距 */
+html[data-ui="mobile"] .mt-rd-panel > .mp-note { padding: 14px 18px 0; line-height: 1.7; color: var(--on-surface-variant); }
 html[data-ui="mobile"] .mt-rd-item {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
@@ -6971,6 +6985,114 @@ html[data-ui="mobile"] .mt-pcs-scrim { animation: mtScrimIn var(--motion-normal)
 html[data-ui="mobile"] .mt-pcs.mt-pcs-out .mt-pcs-panel { animation: mtSheetOut var(--motion-normal) var(--motion-ease-accel) both; }
 html[data-ui="mobile"] .mt-pcs.mt-pcs-out .mt-pcs-scrim { animation: mtScrimOut var(--motion-normal) linear both; }
 /* ==========================================================================
+   45.9 入口审计：设置分组的插件说明条 + 添加电台浮层
+   两处都是「点它却去了别处 / 点了没反应」的出口：手机端不再把「文字稿与字幕」
+   静默改落到「插件」，改在分组顶部说明 + 直达；电台「添加 ›」补回原型的浮层。
+   ========================================================================== */
+html[data-ui="mobile"] .mt-pane-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html[data-ui="mobile"] .mt-pane-hint > span { flex: 1 1 180px; min-width: 0; }
+html[data-ui="mobile"] .mt-pane-hint-go {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+html[data-ui="mobile"] .mt-ras { position: fixed; inset: 0; z-index: 96; display: flex; align-items: flex-end; }
+html[data-ui="mobile"] .mt-ras-scrim { position: absolute; inset: 0; background: rgba(12, 10, 6, .42); }
+html[data-ui="mobile"] .mt-ras-panel {
+  position: relative;
+  width: 100%;
+  max-height: 86%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-1);
+  border-radius: 22px 22px 0 0;
+  padding: 6px 20px calc(16px + var(--safe-b));
+  box-shadow: 0 -8px 30px rgba(24, 20, 10, .16);
+}
+html[data-ui="mobile"] .mt-ras-grab {
+  width: 38px; height: 4px; margin: 6px auto 2px;
+  border-radius: 2px; background: var(--outline-variant, rgba(0, 0, 0, .16));
+}
+html[data-ui="mobile"] .mt-ras-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 0 2px; }
+html[data-ui="mobile"] .mt-ras-head h3 { margin: 0; font-size: 20px; font-weight: 700; color: var(--on-surface); }
+html[data-ui="mobile"] .mt-ras-x {
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border: 0; border-radius: 999px; background: var(--surface-2); color: var(--on-surface);
+}
+html[data-ui="mobile"] .mt-ras-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+html[data-ui="mobile"] .mt-ras-q { margin: 12px 0 4px; }
+html[data-ui="mobile"] .mt-ras-results { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; }
+html[data-ui="mobile"] .mt-ras-hit {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: 100%; min-height: 52px; padding: 8px 12px;
+  border: 0; border-radius: 14px; background: none; text-align: left; font: inherit;
+}
+html[data-ui="mobile"] .mt-ras-hit:active { background: var(--surface-2); }
+html[data-ui="mobile"] .mt-ras-hitn { font-size: 16px; font-weight: 600; color: var(--on-surface); }
+html[data-ui="mobile"] .mt-ras-hitm { font-size: 12px; color: var(--variant); }
+html[data-ui="mobile"] .mt-ras-empty { padding: 10px 12px; font-size: 13px; color: var(--variant); }
+html[data-ui="mobile"] .mt-ras-acts { display: flex; flex-direction: column; margin: 4px 0 6px; }
+html[data-ui="mobile"] .mt-ras-act {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; min-height: 64px; padding: 8px 4px;
+  border: 0; border-bottom: 1px solid var(--outline-variant, rgba(0, 0, 0, .06));
+  background: none; text-align: left; font: inherit;
+}
+html[data-ui="mobile"] .mt-ras-act:active { background: var(--surface-2); }
+html[data-ui="mobile"] .mt-ras-ic {
+  flex: 0 0 auto; width: 42px; height: 42px; display: grid; place-items: center;
+  border-radius: 14px; background: var(--surface-2); color: var(--on-surface);
+}
+html[data-ui="mobile"] .mt-ras-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+html[data-ui="mobile"] .mt-ras-act .mp-step-t { flex: 1 1 auto; min-width: 0; }
+html[data-ui="mobile"] .mt-ras-form { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 6px; }
+html[data-ui="mobile"] .mt-ras-form input {
+  width: 100%; min-height: 48px; padding: 0 14px;
+  border: 1px solid var(--outline-variant, rgba(0, 0, 0, .12)); border-radius: 14px;
+  background: var(--surface-2); color: var(--on-surface); font: inherit; font-size: 15px;
+}
+html[data-ui="mobile"] .mt-ras-add {
+  min-height: 48px; border: 0; border-radius: 999px;
+  background: var(--accent); color: var(--on-primary);
+  font: inherit; font-size: 15px; font-weight: 700;
+}
+html[data-ui="mobile"] .mt-ras-cities { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+html[data-ui="mobile"] .mt-ras-cityhint { flex: 1 1 100%; font-size: 13px; color: var(--variant); margin-bottom: 2px; }
+html[data-ui="mobile"] .mt-ras-city {
+  min-height: 38px; padding: 0 16px; border: 1px solid var(--outline-variant, rgba(0, 0, 0, .12));
+  border-radius: 999px; background: transparent; color: var(--on-surface);
+  font: inherit; font-size: 14px;
+}
+html[data-ui="mobile"] .mt-ras-city:active { background: var(--surface-2); }
+html[data-ui="mobile"] .mt-ras-panel { animation: mtSheetIn var(--motion-sheet) var(--motion-ease-decel) both; }
+html[data-ui="mobile"] .mt-ras-scrim { animation: mtScrimIn var(--motion-normal) linear both; }
+html[data-ui="mobile"] .mt-ras.mt-ras-out .mt-ras-panel { animation: mtSheetOut var(--motion-normal) var(--motion-ease-accel) both; }
+html[data-ui="mobile"] .mt-ras.mt-ras-out .mt-ras-scrim { animation: mtScrimOut var(--motion-normal) linear both; }
+@supports not (background: color-mix(in oklab, #000 50%, #fff)) {
+  /* 旧内核：--surface-2 若来自 color-mix 会整条作废，输入框会变透明白底 */
+  html[data-ui="mobile"] .mt-ras-form input { background: var(--bg); }
+}
+/* ==========================================================================
    46. 旧内核兜底（WebView < 111 不认 color-mix）
    color-mix() 里带 var() 时，值在「计算值阶段」才失效：解析时合法，落计算值时整条
    声明作废并回到 initial，于是 background 变 transparent —— 底栏直接透出页面内容
@@ -6991,3 +7113,292 @@ html[data-ui="mobile"] .mt-pcs.mt-pcs-out .mt-pcs-scrim { animation: mtScrimOut 
   /* 搜索框聚焦环 */
   html[data-ui="mobile"] .ms-field:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
 }
+
+/* ==========================================================================
+   47. 收听模式（#/listening）手机版 —— 对齐原型 modes()
+   页头 + 五张桌面卡（界面 / 播完之后 / 睡眠 / 播放列表 / 离线单集）全部由
+   #mtListeningBody 重画成手机版：原型 .mode 是「46×46 图标块 + 名称/说明/tag 组
+   + 右侧单选圈」，下面的单项设置用小一号的 .mp-opt 同构。
+   ========================================================================== */
+html[data-ui="mobile"] #page-listening.mt-native > .page-head,
+html[data-ui="mobile"] #page-listening.mt-native > .card { display: none !important; }
+
+html[data-ui="mobile"] #mtListeningBody .mp-mode {
+  display: flex; align-items: flex-start; gap: 14px; width: 100%;
+  margin: 0 0 12px; padding: 16px; border: 0; border-radius: 20px;
+  background: var(--surface-1); color: inherit; font: inherit; text-align: left;
+  box-shadow: 0 1px 2px rgba(24, 20, 10, .05), 0 4px 14px rgba(24, 20, 10, .05);
+}
+html[data-ui="mobile"] #mtListeningBody .mm-ic {
+  flex: none; width: 46px; height: 46px; border-radius: 15px;
+  display: grid; place-items: center; background: var(--surface-3); color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] #mtListeningBody .mm-ic svg { width: 22px; height: 22px; }
+html[data-ui="mobile"] #mtListeningBody .mm-ic svg * { fill: none; stroke: currentColor; stroke-width: 1.7; }
+html[data-ui="mobile"] #mtListeningBody .mp-mode.on .mm-ic {
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface-1));
+  color: var(--accent);
+}
+html[data-ui="mobile"] #mtListeningBody .mm-b { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+html[data-ui="mobile"] #mtListeningBody .mm-n { font-size: 16px; font-weight: 650; color: var(--on-surface); }
+html[data-ui="mobile"] #mtListeningBody .mm-d { margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--on-surface-variant); }
+html[data-ui="mobile"] #mtListeningBody .mm-p { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+html[data-ui="mobile"] #mtListeningBody .mm-p span {
+  padding: 3px 8px; border-radius: 999px; background: var(--surface-3);
+  font-size: 11px; color: var(--on-surface-variant);
+}
+/* 右侧单选圈（原型 .radio / .radio.on：2px 内描边 + 11px 实心点） */
+html[data-ui="mobile"] #mtListeningBody .mm-r {
+  flex: none; width: 22px; height: 22px; margin-top: 2px; border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--line); display: grid; place-items: center;
+}
+html[data-ui="mobile"] #mtListeningBody .mp-mode.on .mm-r,
+html[data-ui="mobile"] #mtListeningBody .mp-opt.on .mm-r { box-shadow: inset 0 0 0 2px var(--accent); }
+html[data-ui="mobile"] #mtListeningBody .mp-mode.on .mm-r::after,
+html[data-ui="mobile"] #mtListeningBody .mp-opt.on .mm-r::after {
+  content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--accent);
+}
+
+/* 单项设置（界面 / 播完之后）：比模式卡轻一档的实底小卡 */
+html[data-ui="mobile"] #mtListeningBody .mp-opts { display: flex; flex-direction: column; gap: 8px; }
+html[data-ui="mobile"] #mtListeningBody .mp-opt {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
+  padding: 13px 14px; border: 0; border-radius: 16px; text-align: left;
+  background: var(--surface-1); color: inherit; font: inherit;
+  box-shadow: 0 1px 2px rgba(24, 20, 10, .04), 0 2px 8px rgba(24, 20, 10, .04);
+}
+html[data-ui="mobile"] #mtListeningBody .mp-opt .mm-n { font-size: 15px; font-weight: 600; }
+html[data-ui="mobile"] #mtListeningBody .mp-opt .mm-d { margin-top: 2px; font-size: 13px; line-height: 1.4; }
+html[data-ui="mobile"] #mtListeningBody .mp-opt .mm-r { width: 20px; height: 20px; }
+html[data-ui="mobile"] #mtListeningBody .mp-opt .mm-r::after { width: 10px; height: 10px; }
+
+/* 睡眠六档：桌面是 flex-wrap，手机上不能被横滑藏掉两档 */
+html[data-ui="mobile"] #mtListeningBody .mp-chips { flex-wrap: wrap; margin: 0 -20px; }
+
+/* 播放列表行：整行点播（走 10 层的 data-play-playlist），右侧一颗删除 */
+html[data-ui="mobile"] #mtListeningBody .mp-plrow { display: flex; align-items: center; gap: 4px; }
+html[data-ui="mobile"] #mtListeningBody .mp-plrow .mp-lrow { flex: 1 1 auto; min-width: 0; }
+html[data-ui="mobile"] #mtListeningBody .mp-plrow-del {
+  flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--on-surface-variant); display: grid; place-items: center;
+}
+html[data-ui="mobile"] #mtListeningBody .mp-plrow-del svg { width: 18px; height: 18px; }
+html[data-ui="mobile"] #mtListeningBody .mp-plrow-del svg * { fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+/* 本页的行都写在 .mp-sec 里（.mp-sec 已经给了左右 20），行自己再来 20 会变 40 */
+html[data-ui="mobile"] #mtListeningBody .mp-lrow { padding-left: 0; padding-right: 0; }
+html[data-ui="mobile"] #mtListeningBody .mp-note { padding-left: 0; padding-right: 0; }
+html[data-ui="mobile"] #mtListeningBody .mp-listen-note {
+  font-size: 13px; line-height: 1.6; color: var(--on-surface-variant);
+}
+
+/* 旧内核兜底：color-mix 整条作废会让强调底变透明，模式卡选中态就只剩字变色 */
+@supports not (background: color-mix(in oklab, #000 50%, #fff)) {
+  html[data-ui="mobile"] #mtListeningBody .mp-mode.on .mm-ic { background: var(--surface-2); }
+}
+
+/* ---- 47.1 「简洁驾驶」在手机播放器上真生效
+   桌面那版 car-mode 只改 .reader / .dock，手机播放器是完全另一套结构（.mt-pcover），
+   不改就等于「界面」里写着「收起正文、放大播放键」而屏幕上一点变化都没有。 */
+/* 封面不能整块删：删掉之后「正在播放」页只剩标题，看着像坏页，也没法一眼认出是哪一集
+   （用户当场问「怎么把正在播放的封面搞没了」）。改成小一号的封面：236 → 96，
+   阴影收掉，留圆角，位置靠上，给大标题和大播放键让出空间。 */
+html[data-ui="mobile"] body.car-mode .mt-pc-artbox { margin: 6px 0 2px; }
+html[data-ui="mobile"] body.car-mode .mt-pc-art {
+  width: 96px; height: 96px; border-radius: 14px;
+  box-shadow: 0 10px 20px -14px rgba(23, 23, 26, .38);
+}
+html[data-ui="mobile"] body.car-mode .mt-pc-art span { font-size: 32px; }
+html[data-ui="mobile"] body.car-mode .mt-pc-chips { display: none; }
+html[data-ui="mobile"] body.car-mode #mtPcTitle { margin-top: 12px; font-size: 24px; line-height: 1.25; }
+html[data-ui="mobile"] body.car-mode .mt-pc-play { width: 84px; height: 84px; }
+html[data-ui="mobile"] body.car-mode .mt-pc-play svg { width: 36px; height: 36px; }
+html[data-ui="mobile"] body.car-mode .mt-pc-btn { width: 56px; height: 56px; }
+html[data-ui="mobile"] body.car-mode .mt-pc-track { height: 6px; border-radius: 3px; }
+/* 芯片收起后中段会松：进度条与控件组在「标题以下、屏底以上」的剩余空间里整体居中，
+   两个 auto 平分留白（只给 seek 加 auto 会把它顶到底，控件贴着屏幕底沿） */
+html[data-ui="mobile"] body.car-mode .mt-pc-seek { margin-top: auto; }
+html[data-ui="mobile"] body.car-mode .mt-pc-ctl { margin-top: 30px; margin-bottom: auto; }
+
+/* ==========================================================================
+   48. 按压反馈（全站可点元素）
+   手机上永远没有 hover：按下那一刻必须有回应，否则「点了」和「没点」在屏幕上
+   一样。默认缩到 96% + 压暗；铺满整行的列表项不缩（整列会跟着跳一下）改成压暗；
+   实心强调底的圆钮（播放键、主按钮）不缩，只压暗。
+   :active 会冒泡到祖先，所以 div 承载点击的卡片（书签卡、合集卡、直播卡）也能拿到。
+   ========================================================================== */
+html[data-ui="mobile"] button,
+html[data-ui="mobile"] [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--press-dur, 120ms) ease-out, opacity var(--press-dur, 120ms) linear;
+}
+html[data-ui="mobile"] button:active:not(:disabled),
+html[data-ui="mobile"] [role="button"]:active {
+  transform: scale(var(--press-scale, .96));
+  opacity: .84;
+}
+/* 整行铺宽的列表 / 设置项：只压暗，不缩 */
+html[data-ui="mobile"] :is(.mp-lrow, .mp-qrow, .settings-row, .me-row, .mp-setrow, .mp-plrow .mp-lrow):active,
+html[data-ui="mobile"] .mobile-bottom > button:active {
+  transform: none;
+  opacity: 1;
+  background: var(--surface-2);
+}
+/* 实心强调底：缩会看出圆钮在抖，只压暗 */
+html[data-ui="mobile"] :is(.mt-pc-play, .mp-btn.primary, .mp-empty-act .btn):active {
+  transform: none;
+  opacity: .88;
+}
+/* div 承载点击的卡片 */
+html[data-ui="mobile"] :is(.mp-ncard, .mp-chart, .mp-collect, .mp-live) { transition: transform var(--press-dur, 120ms) ease-out, opacity var(--press-dur, 120ms) linear; }
+html[data-ui="mobile"] :is(.mp-ncard, .mp-chart, .mp-collect, .mp-live):active {
+  transform: scale(.975);
+  opacity: .92;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="mobile"] button,
+  html[data-ui="mobile"] [role="button"],
+  html[data-ui="mobile"] :is(.mp-ncard, .mp-chart, .mp-collect, .mp-live) { transition: none !important; }
+  html[data-ui="mobile"] button:active:not(:disabled),
+  html[data-ui="mobile"] [role="button"]:active,
+  html[data-ui="mobile"] :is(.mp-ncard, .mp-chart, .mp-collect, .mp-live):active {
+    transform: none !important;
+    opacity: 1 !important;
+    background: var(--surface-2);
+  }
+}
+
+
+
+
+
+/* ============ 49. 新建笔记面板（mtNoteSheet） ============
+   桌面的 #noteForm 在手机上是「滑上来」的：实测标题 top=-144、关联节目和正文全在视口外，
+   只剩「保存笔记」露出来。这里自己画一层，字段排成三行、底部双按钮。 */
+html[data-ui="mobile"] .mt-note-panel {
+  height: auto;
+  max-height: calc(100% - var(--safe-t, 0px) - 16px);
+}
+html[data-ui="mobile"] .mt-note-fields {
+  display: grid;
+  gap: 14px;
+  padding: 6px 20px 2px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html[data-ui="mobile"] .mt-note-field { display: grid; gap: 7px; }
+html[data-ui="mobile"] .mt-note-field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface-variant, var(--muted));
+}
+html[data-ui="mobile"] .mt-note-field :is(input, textarea, select) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 15px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+html[data-ui="mobile"] .mt-note-field textarea {
+  min-height: 108px;
+  line-height: 1.55;
+  resize: none;
+}
+html[data-ui="mobile"] .mt-note-field select {
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% + 1px), calc(100% - 13px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 34px;
+}
+html[data-ui="mobile"] .mt-note-field :is(input, textarea):focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+html[data-ui="mobile"] .mt-note-actions {
+  display: flex;
+  gap: 10px;
+  padding: 14px 20px calc(12px + var(--safe-b, 0px));
+}
+html[data-ui="mobile"] .mt-note-actions .btn {
+  flex: 1;
+  height: 46px;
+  border-radius: 12px;
+}
+html[data-ui="mobile"] .mt-note-panel .mt-chart-x { margin-left: auto; }
+
+/* ============================================================
+   50. 触控命中区补到 44（ui-ux review 实证，视觉尺寸不变）
+   Android 48dp / WCAG 2.5.8 的 44px 是硬下限。真机实测偏小的：
+     chip 36（单集页 12px 字第 36）/ 订阅·已订阅 34 / 单集行按钮 34 /
+     顶栏返回与新建 40 / 队列移除 40 / 播放列表删除 40 / 迷你条按键 40 /
+     「展开」23 / 队列标题 23 / 拖动把手 12×18
+   视觉尺寸是 1:1 原型的一部分，不动；用透明 ::after 把命中区撑到 44，
+   只吃指针不参与绘制，横向不撑（左右 0），相邻按钮不会互相抢点击。
+   注意：横滑容器（overflow-x:auto）会把上下各 4px 裁掉，所以下面单独
+   给它们补垂直余量，再用负 margin 抵回，视觉位置一个像素都不动。
+   ============================================================ */
+html[data-ui="mobile"] :is(
+  .mp-chip, .mp-btn.sm, .mp-epbtn, .mp-podmore, .mp-epmore, .mp-qtext, .mp-qdrag,
+  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play
+) { position: relative; }
+html[data-ui="mobile"] :is(
+  .mp-chip, .mp-btn.sm, .mp-epbtn, .mp-podmore, .mp-epmore, .mp-qtext, .mp-qdrag,
+  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play
+)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+}
+html[data-ui="mobile"] .mp-chips { padding-top: 4px; padding-bottom: 6px; margin-top: -4px; }
+html[data-ui="mobile"] .mp-chiprow { padding-top: 4px; padding-bottom: 6px; margin-top: -4px; }
+html[data-ui="mobile"] .mp-epchips { padding-bottom: 4px; margin-bottom: -4px; }
+
+/* 50.1 队列行里的拖动把手最窄（12×18），命中区给足 44 才有手指可抓的余地；
+   它自己 touch-action:none，扩的是命中共不抢竖向滚动。 */
+html[data-ui="mobile"] .mp-qdrag::after { width: 44px; height: 44px; }
+
+/* ============================================================
+   51. 键盘焦点环 + 滚动链收敛（ui-ux review 第二项）
+   焦点：全局已有 :focus-visible 2px var(--accent)，但在两处会失效——
+     ① 黑 chip（.mp-chip.on）、红按钮（.mp-epbtn.play / .mt-pc-play）上，
+        砖红描边压砖红/黑底几乎看不见；
+     ② 左滑删除壳（overflow:hidden）会把 outline-offset:2px 的外描边整条裁掉。
+   滚动链：.shell-main 已有 overscroll-behavior-y，但根元素没有，滚到顶继续
+     下拉会链到 body，安卓 WebView 出整页橡皮筋；横滑 chip 行没有 -x，
+     滑到头继续滑会带出系统返回手势。
+   ============================================================ */
+html[data-ui="mobile"] :is(
+  a[href], button, input, select, textarea, summary,
+  [role="button"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: 2px solid var(--on-surface);
+  outline-offset: 2px;
+}
+/* 描边一律用 --on-surface。特别注意：offset:2px 让焦点环画在元素**外部**的页面底色上，
+   所以「黑 chip 换浅色描边」是错的——浅色环压在 #fbfaf7 上等于没画（实测肉眼看不见）。
+   深色环落在浅底上才有 17:1；黑 chip 自身的黑底不影响外部那一圈。 */
+/* 左滑删除壳 overflow:hidden 会裁掉外描边：改内描边 */
+html[data-ui="mobile"] :is(.mt-swipe, .mp-swipe) :is(button, a[href], [role="button"]):focus-visible {
+  outline-offset: -3px;
+}
+/* 输入框不再单独降 offset：上面那条通用规则的 :is() 里含 [tabindex]:not(...)，
+   特异性 (0,4,1) 高于任何 `:is(input…)` 写法，写特例只会变成一条不生效的死规则。
+   输入框已有边框高亮，再叠 2px 外描边是可接受的（WCAG 要的正是 2px 周长）。 */
+
+/* 51.1 滚动链：根元素兜住，横滑行与浮层各自 contain */
+html[data-ui="mobile"] { overscroll-behavior-y: contain; }
+html[data-ui="mobile"] body { overscroll-behavior-y: contain; }
+html[data-ui="mobile"] :is(
+  .shell-main, .page, .mp-chips, .mp-chiprow, .mp-epchips,
+  .mt-rd-list, .mp-lgrid, .mp-rows, .mp-qlist,
+  .mt-chart-panel, .mt-chart-sheet, .mt-note-panel, .mt-sheet-body, .mt-sht-body,
+  .sidebar, .transcript, .reader
+) { overscroll-behavior: contain; }

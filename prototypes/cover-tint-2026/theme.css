@@ -40,19 +40,19 @@ html[data-theme="cover-tint"] {
 
   /* 覆盖宿主同名变量：整屏就是封面色，没有中性底 */
   --bg: var(--ct-tint);
-  --card: rgba(255, 255, 255, 0.1);
-  --card2: rgba(255, 255, 255, 0.06);
+  --card: var(--ct-a-06);
+  --card2: var(--ct-a-04);
   --ink: #fff;
   --bright: #fff;
-  --muted: rgba(255, 255, 255, 0.62);
-  --meta: rgba(255, 255, 255, 0.42);
-  --dim: rgba(255, 255, 255, 0.28);
-  --line: rgba(255, 255, 255, 0.14);
-  --line2: rgba(255, 255, 255, 0.08);
+  --muted: var(--ct-t2);
+  --meta: var(--ct-t3);
+  --dim: var(--ct-t4);
+  --line: var(--ct-a-14);
+  --line2: var(--ct-a-06);
   --accent: #7fe5c6;
   --accent-ink: #06231b;
-  --glass: rgba(255, 255, 255, 0.16);
-  --coverbg: rgba(255, 255, 255, 0.1);
+  --glass: var(--ct-a-10);
+  --coverbg: var(--ct-a-06);
 
   /* 语义尺寸：宿主改 --ctl-h 时跟着变 */
   --ct-tap: var(--ctl-h, 44px);
@@ -63,11 +63,54 @@ html[data-theme="cover-tint"] {
   --ct-r-lg: var(--r-lg, 20px);
   --ct-r-pill: 999px;
 
-  /* 白字四档 */
+  /* ---- 尺度 token（本主题唯一允许的字号/圆角/透明度/图标来源）----
+     字号 10 档：micro 10 / label 11 / meta 12 / body-s 13 / body 14 /
+     body-l 15 / title 17 / display 20 / hero 24 / big 28 / numeral 32。
+     0.5px 的中间值一律归到相邻档，不再出现 9.5 / 10.5 / 12.5 / 15.5。 */
+  --fs-1: 10px; --fs-2: 11px; --fs-3: 12px; --fs-4: 13px; --fs-5: 14px;
+  --fs-6: 15px; --fs-7: 17px; --fs-8: 20px; --fs-9: 24px; --fs-10: 28px; --fs-11: 32px;
+
+  /* 行高 4 档：紧凑标题 / 正文 / 宽松说明 / 单行 */
+  --lh-tight: 1.25; --lh-body: 1.45; --lh-loose: 1.6; --lh-none: 1;
+
+  /* 字距 3 档：大标题收紧 / 常规 / 全大写小标签放开 */
+  --ls-tight: -0.03em; --ls-none: 0; --ls-wide: 0.04em;
+
+  /* 圆角 5 档：墙格 7 / 小件 10 / 卡片 14 / 大面板 20 / 胶囊 token */
+  --ct-r-2xs: 4px; --ct-r-xs: 7px; --ct-r-sm: 10px; --ct-r-md: 14px;
+
+  /* 白色透明度 6 档：只做底/描边，文字一律用四档白字 */
+  --ct-a-04: rgba(255, 255, 255, 0.04);
+  --ct-a-06: rgba(255, 255, 255, 0.06);
+  --ct-a-10: rgba(255, 255, 255, 0.10);
+  --ct-a-14: rgba(255, 255, 255, 0.14);
+  --ct-a-22: rgba(255, 255, 255, 0.22);
+  --ct-a-28: rgba(255, 255, 255, 0.28);
+
+  /* 阴影 2 档 + 玻璃内高光 */
+  --ct-elev-1: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --ct-elev-2: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  --ct-elev-3: 0 18px 40px -22px rgba(0, 0, 0, 0.6);
+  --ct-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  /* 顶栏/二级页圆钮与页头安全区：同一个角色只留一个数 */
+  --ct-ctl: 38px;
+  --hdr-pad-top: 46px;
+  --hdr-pad-bottom: 8px;
+
+  /* 图标 5 档：14 / 16 / 18 / 20 / 24 */
+  --icon-1: 14px; --icon-2: 16px; --icon-3: 18px; --icon-4: 20px; --icon-5: 24px;
+
+  /* 语义色：直播红与未读红分开命名，不再各写各的 */
+  --ct-live: #ff5a52;
+  --ct-danger: #e5484d;
+
+  /* 白字四档；t3 只用于 ≥12px 的次要信息，t4 只做非文本 */
   --ct-t1: rgba(255, 255, 255, 1);
-  --ct-t2: rgba(255, 255, 255, 0.62);
-  --ct-t3: rgba(255, 255, 255, 0.42);
+  --ct-t2: rgba(255, 255, 255, 0.78);
+  --ct-t3: rgba(255, 255, 255, 0.66);
   --ct-t4: rgba(255, 255, 255, 0.28);
+
 
   color: var(--ct-t1);
 }
@@ -94,13 +137,13 @@ html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
   box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
 }
 .cover > b, .st-logo > b {
-  font-size: calc(var(--fs, 30) * 1px); font-weight: 800; letter-spacing: -0.04em;
-  color: rgba(255, 255, 255, 0.92); line-height: 1;
+  font-size: calc(var(--fs, 30) * 1px); font-weight: 800; letter-spacing: var(--ls-tight);
+  color: var(--ct-t2); line-height: 1;
 }
 .cover::after, .st-logo::after {
   content: ''; position: absolute; inset: 0;
   background:
-    radial-gradient(120% 80% at 20% 26%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 58%),
+    radial-gradient(120% 80% at 20% 26%, var(--ct-a-22) 0%, rgba(255, 255, 255, 0) 58%),
     radial-gradient(90% 70% at 86% 80%, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0) 62%);
 }
 .st-logo { border-radius: 50%; }
@@ -113,7 +156,7 @@ html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
   pointer-events: none; -webkit-user-drag: none; user-select: none;
 }
 .cover.has-art::after, .st-logo.has-art::after {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(0, 0, 0, 0.10) 100%);
+  background: linear-gradient(180deg, var(--ct-a-06) 0%, rgba(0, 0, 0, 0.10) 100%);
 }
 /* 图挂了会自己摘掉 <img>，梯度兜底还在；缩写大字本来就压在 <img> 下面看不见，不用藏。 */
 
@@ -134,7 +177,7 @@ html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
   background: var(--glass);
   -webkit-backdrop-filter: blur(26px) saturate(180%);
   backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 40px -22px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
 }
 
 /* ---------- 正在播放：唯一的品牌色 ---------- */
@@ -147,7 +190,7 @@ html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
 .eq > i:nth-child(2) { height: 12px; animation-delay: 0.18s; }
 .eq > i:nth-child(3) { height: 8px; animation-delay: 0.36s; }
 @keyframes ct-eq { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1); } }
-.mp-rstar, .mp-cell-badge, .st-day.on > small { color: var(--accent); }
+.mp-rstar, .mp-cell-badge { color: var(--accent); }
 
 /* 直播红点（电台）：不是品牌色，是语义色 */
 .live-dot {
@@ -174,3 +217,6 @@ html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
   .eq > i { animation: none; }
   html[data-theme="cover-tint"] * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+
+

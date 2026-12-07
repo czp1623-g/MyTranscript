@@ -943,6 +943,59 @@ try {
     const findGone = await evalJS("!document.querySelector('.mt-sht')");
     check('阅读页：查找浮层关闭后摘掉节点', findGone, `gone=${findGone}`);
 
+    /* 书签页文案写着「阅读页点「⋯」→「收藏当前句」」。这个入口原来在手机上没有：
+       桌面那条 `[data-rail-action="bookmark"]` 被 CSS 整块藏掉，书签只能看不能加。
+       门禁用本地文件单集，没有文字稿，所以按 renderCues 的结构注入一句（.cue > .stamp + span[lang=en] + .zh）。 */
+    const cueInjected = await evalJS(`(() => {
+      const host = document.getElementById('transcript');
+      if (!host) return 0;
+      const cue = document.createElement('div');
+      cue.className = 'cue active';
+      cue.innerHTML = '<span class="stamp">3:20</span><span lang="en">The quick brown fox jumps over the lazy dog.</span><p class="zh">敏捷的棕色狐狸越过懒狗。</p>';
+      host.appendChild(cue);
+      return document.querySelectorAll('#transcript .cue').length;
+    })()`);
+    check('阅读页：能拿到一句可收藏的句子（注入同构 .cue）', cueInjected >= 1, `cues=${cueInjected}`);
+    const bmSaved = await evalJS(`localStorage.getItem('myt-bookmarks')`);
+    seededKeys.push({ key: 'myt-bookmarks', was: bmSaved });
+    await tapOk('阅读页：「⋯」可命中', '[data-rd-more]');
+    await sleep(600);
+    const bmPanel = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      return s ? [...s.querySelectorAll('.mt-sht-t')].map(x => x.textContent).join('|') : '';
+    })()`);
+    check('阅读页：「⋯」面板里有「收藏当前句」', /收藏当前句/.test(String(bmPanel || '')), JSON.stringify(String(bmPanel || '').slice(0, 60)));
+    const bmCount = () => evalJS(`(() => { try { return JSON.parse(localStorage.getItem('myt-bookmarks') || '[]').length; } catch (e) { return -1; } })()`);
+    const bmBefore = await bmCount();
+    const bmHit = await evalJS(`(() => {
+      const btn = Array.from(document.querySelectorAll('.mt-sht-row')).find(x => x.textContent.includes('收藏当前句'));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    await sleep(700);
+    const bmAfter = await bmCount();
+    check('阅读页：点「收藏当前句」写进书签库', bmHit === true && bmAfter === bmBefore + 1, `${bmBefore} → ${bmAfter}`);
+    if (await evalJS(`!!document.querySelector('.mt-sht')`)) {
+      await tapOk('阅读页：「⋯」浮层关闭可命中', '.mt-sht .mt-sht-x');
+      await sleep(400);
+    }
+    await tapOk('阅读页：再开「⋯」', '[data-rd-more]');
+    await sleep(500);
+    const bmRm = await evalJS(`(() => {
+      const btn = Array.from(document.querySelectorAll('.mt-sht-row')).find(x => x.textContent.includes('移除当前句书签'));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    await sleep(700);
+    const bmBack = await bmCount();
+    check('阅读页：同一句再点变成「移除当前句书签」并删掉', bmRm === true && bmBack === bmBefore, `${bmAfter} → ${bmBack}`);
+    if (await evalJS(`!!document.querySelector('.mt-sht')`)) {
+      await tapOk('阅读页：「⋯」浮层再关一次', '.mt-sht .mt-sht-x');
+      await sleep(400);
+    }
+
     await tapOk('阅读页：Aa 可命中', '[data-rd-type]');
     await sleep(500);
     const typeSheet = await evalJS(`(() => {
@@ -1016,13 +1069,48 @@ try {
         sheet: !!document.getElementById('dockSheet').classList.contains('on'),
       };
     })()`);
-    check('阅读页：⋯ 开「更多」浮层（原型那 7 行，不是桌面 13 块瓦片）',
-      !!moreSheet && moreSheet.title === '更多' && moreSheet.rows.length === 7 && moreSheet.dock === 'none' && !moreSheet.sheet,
+    check('阅读页：⋯ 开「更多」浮层（原型 7 行 + 收藏当前句，不是桌面 13 块瓦片）',
+      !!moreSheet && moreSheet.title === '更多' && moreSheet.rows.length === 8 && moreSheet.dock === 'none' && !moreSheet.sheet,
       `${JSON.stringify(moreSheet)}`);
     check('阅读页：更多浮层里没有「浮窗 / 壁纸模式 / AI 学英语」这些手机端没有的瓦片',
       !!moreSheet && !moreSheet.rows.some(r => /壁纸|悬浮窗|AI 学英语/.test(r)), `rows=${moreSheet && moreSheet.rows.join('|')}`);
     await tapOk('阅读页：⋯ 浮层关闭可命中', '.mt-sht .mt-sht-x');
     await sleep(400);
+
+    /* 生词 tab 的空态原来写「在文字稿里点任意单词」——短按其实是跳到那个词的时间点，
+       查词要长按（view.js 里 560ms 的 press 定时器）；整套还挂在 study 插件上。 */
+    await tapOk('阅读页：切到「生词」tab 可命中', '[data-rd-tab="vocab"]');
+    await sleep(600);
+    const vocabState = await evalJS(`(() => {
+      const p = document.getElementById('mtRdPanel');
+      return {
+        text: p && !p.hidden ? p.innerText.replace(/\\s+/g, ' ').trim().slice(0, 80) : 'hidden',
+        pane: !!document.querySelector('#mtRdPanel [data-mt-pane]'),
+      };
+    })()`);
+    check('阅读页：生词空态说「长按」不说「点」（短按是跳时间）',
+      !/点任意单词/.test(vocabState.text) && (/长按/.test(vocabState.text) || vocabState.pane),
+      JSON.stringify(vocabState));
+    if (vocabState.pane) {
+      await tapOk('阅读页：生词空态的「去开启插件」可命中', '#mtRdPanel [data-mt-pane]');
+      await sleep(1400);
+      const paneJump = await evalJS(`(() => ({
+        reader: document.body.classList.contains('reader-open'),
+        hash: location.hash,
+        pane: (document.querySelector('.settings-pane.active') || {}).id || '',
+      }))()`);
+      check('阅读页：点「去开启插件」先收起阅读层再落插件分组',
+        !paneJump.reader && paneJump.hash === '#/settings' && paneJump.pane === 'pane-plugins',
+        JSON.stringify(paneJump));
+      await load(playerHash);
+      await sleep(900);
+      if (!(await evalJS("document.body.classList.contains('reader-open')"))) {
+        await tapOk('阅读页：回到阅读层', '[data-mtpc-action="translate"]');
+        await sleep(900);
+      }
+    }
+    await tapOk('阅读页：切回「文字稿」tab', '[data-rd-tab="text"]');
+    await sleep(500);
     await evalJS("(() => { localStorage.removeItem('myt-rd-type'); document.querySelector('.reader') && document.querySelector('.reader').removeAttribute('style'); return 1; })()");
   }
 
@@ -1200,6 +1288,75 @@ try {
 
   /* 第十九轮补的「同类型」：点了落错页不能悄悄发生。三条静态入口各留一条状态断言。 */
   if (!ONLY || 'me'.includes(ONLY)) {
+    /* 「我的 · 历史」必须和历史页同一个数据源。原来这里读 app.played（听完集合），
+       历史页列的是 progress —— 真实设备上「历史 0」而历史页 4 条，点进去像丢了数据。 */
+    const histProgSaved = await evalJS("localStorage.getItem('myt-progress')");
+    seededKeys.push({ key: 'myt-progress', was: histProgSaved });
+    /* 重载会先跑 beforeunload：在播时 saveProgress 用**内存里**的记录把整份 progress 写回去，
+       刚种的两条会被覆盖（全量跑到这里时 disc 组还在播，--only=me 单跑才绿）。
+       所以先离开播放器重载一次，让内存与磁盘都空下来，再种、再重载。 */
+    await evalJS("location.hash = '#/home'");
+    await sleep(300);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await evalJS(`localStorage.setItem('myt-progress', ${JSON.stringify(JSON.stringify({
+      'local-files:hist-a': { t: 60, d: 1800, at: Date.now() - 3600e3, show: '测试节目', title: '历史甲', key: 'local-files', feed: '' },
+      'local-files:hist-b': { t: 90, d: 1800, at: Date.now() - 7200e3, show: '测试节目', title: '历史乙', key: 'local-files', feed: '' },
+    }))})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1600);
+    await sleep(DEVICE ? 2600 : 1600);
+    await load('#/me');
+    await sleep(700);
+    const histBadge = await evalJS(`(() => {
+      const b = document.getElementById('meHistoryCount');
+      return b ? { txt: b.textContent.trim(), hidden: b.hidden } : null;
+    })()`);
+    await load('#/history');
+    await sleep(700);
+    const histRows = await evalJS(`document.querySelectorAll('#page-history .mp-lrow').length`);
+    check('我的 · 历史 数字 = 历史页条数（同一数据源 progress）',
+      !!histBadge && histBadge.txt === String(histRows) && histRows === 2,
+      JSON.stringify({ histBadge, histRows }));
+
+    /* 书签页：有书签就必须列卡。原来 subsOff 一律显示「启用文字稿模块」空态，
+       而「我的」角标写着「书签 1」—— 点进去看着像数据丢了。 */
+    const bmSeedSaved = await evalJS("localStorage.getItem('myt-bookmarks')");
+    seededKeys.push({ key: 'myt-bookmarks', was: bmSeedSaved });
+    await evalJS(`localStorage.setItem('myt-bookmarks', ${JSON.stringify(JSON.stringify([{
+      id: 'local-files|fixture-ep|5', key: 'local-files', ep: 'fixture-ep', show: '本地文件',
+      t: 5, en: 'Saved line for the gate.', zh: '门禁用书签句。', at: Date.now(),
+    }]))})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1600);
+    await load('#/bookmarks');
+    await sleep(900);
+    const bmCards = await evalJS(`(() => {
+      const b = document.getElementById('mtBookmarksBody');
+      return {
+        cards: b ? b.querySelectorAll('.mp-ncard').length : 0,
+        empty: b && b.querySelector('.mp-empty') ? b.querySelector('.mp-empty').textContent.trim().slice(0, 20) : '',
+      };
+    })()`);
+    check('书签页：有书签时列卡（不是「启用文字稿模块」空态）',
+      bmCards.cards === 1 && !bmCards.empty, JSON.stringify(bmCards));
+    const bmTap = await evalJS(`(() => {
+      const c = document.querySelector('#mtBookmarksBody .mp-ncard[data-resume]');
+      if (!c) return { clicked: false };
+      c.click();
+      return { clicked: true, key: c.dataset.key, t: c.dataset.t };
+    })()`);
+    await sleep(1200);
+    const bmAfter = await evalJS(`({ hash: location.hash, open: document.body.classList.contains('player-open') })`);
+    check('书签卡：点了进播放页（手机的 data-resume 也要开播放器）',
+      bmTap.clicked && bmAfter.open && /#\/player\/local-files\/fixture-ep/.test(bmAfter.hash),
+      JSON.stringify({ bmTap, bmAfter }));
+    // 回到「没有书签」的状态，下面那条空态断言测的是真·空态（内存里的 app.bookmarks 也得重载）
+    await evalJS(`localStorage.removeItem('myt-bookmarks')`);
+    await evalJS(`localStorage.removeItem('myt-progress')`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1600);
+
     await load('#/me');
     await sleep(700);
     const bm = await evalJS(`(() => {
@@ -1262,13 +1419,319 @@ try {
     check('搜索分段：文字稿模块关着时不出现文字稿相关 chip',
       chips.subsOff ? chips.labels.length === 3 : chips.labels.includes('文字稿库'), JSON.stringify(chips));
 
-    /* 收个尾：把路由放回首页、关掉可能残留的浮层，后面 skin 组从干净状态起跑。 */
+    /* 设置列表每一行都要落到自己那一组：字幕插件关着时 reader/study/models 原来被
+       08 的 openSettingsPane 静默改落到「插件」——用户看到的就是「点它却去了别处」。 */
+    await load('#/settings');
+    await sleep(900);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="reader"]'); if (r) r.click(); return 1; })()`);
+    await sleep(800);
+    const setReader = await evalJS(`(() => {
+      const p = document.getElementById('page-settings');
+      const hint = p && p.querySelector('#pane-reader > .mt-pane-hint');
+      return {
+        pane: (p && p.dataset.mtPane) || '',
+        active: (p && p.querySelector('.settings-pane.active') || {}).id || '',
+        hint: hint ? hint.textContent.trim().slice(0, 24) : '',
+        rows: p ? p.querySelectorAll('#pane-reader .setting-row').length : 0,
+      };
+    })()`);
+    check('设置：点「文字稿与字幕」进自己的分组（不再被改落到「插件」）',
+      setReader.pane === 'reader' && setReader.active === 'pane-reader', JSON.stringify(setReader));
+    check('设置：字幕插件关着时分组顶部说明原因并给插件出口',
+      /文字稿/.test(setReader.hint) && setReader.rows > 0, JSON.stringify(setReader));
+
+    const hintGo = await evalJS(`(() => {
+      const b = document.querySelector('#pane-reader .mt-pane-hint-go');
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`);
+    await sleep(1400);
+    const hintGoState = await evalJS(`(() => {
+      const p = document.getElementById('page-settings');
+      return { pane: (p && p.dataset.mtPane) || '', active: (p && p.querySelector('.settings-pane.active') || {}).id || '' };
+    })()`);
+    check('设置：说明条「去开启插件」直达插件分组',
+      hintGo === true && hintGoState.pane === 'plugins' && hintGoState.active === 'pane-plugins', JSON.stringify(hintGoState));
+
+    await load('#/settings');
+    await sleep(900);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="study"]'); if (r) r.click(); return 1; })()`);
+    await sleep(800);
+    const setStudy = await evalJS(`(() => {
+      const p = document.getElementById('page-settings');
+      return { pane: (p && p.dataset.mtPane) || '', active: (p && p.querySelector('.settings-pane.active') || {}).id || '' };
+    })()`);
+    check('设置：点「AI 接口」进自己的分组', setStudy.pane === 'study' && setStudy.active === 'pane-study', JSON.stringify(setStudy));
+
+    /* 返回条按钮原本是 inline-flex（只有文字那么宽），点条带右侧空白什么都不会发生
+       （设备实测 (180,111) 命中 .settings-backbar 而不是里面的 button），像死键。 */
+    const backBar = await tap('.settings-backbar', { fx: 0.88, verify: false });
+    await sleep(800);
+    const backState = await evalJS(`(() => {
+      const p = document.getElementById('page-settings');
+      const row = document.querySelector('#mtSettingsBody [data-setpane="reader"]');
+      const r = row ? row.getBoundingClientRect() : null;
+      const bar = p && p.querySelector('.settings-backbar');
+      return { pane: (p && p.dataset.mtPane) || '', barHidden: !!(bar && bar.hidden), rowH: r ? Math.round(r.height) : 0 };
+    })()`);
+    check('设置：返回条整条都能点（点文字右侧空白也回列表）',
+      !backBar.missing && backState.pane === '' && backState.barHidden && backState.rowH > 20, JSON.stringify(backState));
+
+    /* 电台「添加 ›」原来调 radioOpen()，等于把本页重画一遍：没有浮层、没有 toast。 */
+    const mineBefore = await evalJS(`localStorage.getItem('myt-radio-mine')`);
+    await load('#/radio');
+    await sleep(1300);
+    await evalJS(`(() => { const b = document.querySelector('[data-radio-add]'); if (b) b.click(); return 1; })()`);
+    await sleep(700);
+    const radioSheet = await evalJS(`(() => {
+      const s = document.getElementById('mtRadioAdd');
+      if (!s) return null;
+      return {
+        title: (s.querySelector('h3') || {}).textContent.trim(),
+        acts: Array.prototype.map.call(s.querySelectorAll('.mt-ras-act b'), b => b.textContent.trim()).join('|'),
+      };
+    })()`);
+    check('电台：「添加 ›」打开「添加电台」浮层（不是把本页重画一遍）',
+      !!radioSheet && radioSheet.title === '添加电台', JSON.stringify(radioSheet));
+    check('添加电台：搜索 / 按城市 / 直播流地址 / OPML 四条入口都在',
+      !!radioSheet && ['粘贴直播流地址', '按城市浏览', '从 OPML 导入'].every(v => radioSheet.acts.includes(v)), JSON.stringify(radioSheet));
+
+    const radioAdded = await evalJS(`(() => {
+      const s = document.getElementById('mtRadioAdd');
+      if (!s) return { ok: false };
+      s.querySelector('[data-ras="stream"]').click();
+      const form = s.querySelector('#mtRasForm');
+      s.querySelector('#mtRasName').value = '门禁测试台';
+      s.querySelector('#mtRasUrl').value = 'https://example.com/gate.m3u8';
+      s.querySelector('#mtRasAdd').click();
+      let mine = [];
+      try { mine = JSON.parse(localStorage.getItem('myt-radio-mine') || '[]'); } catch (e) {}
+      return { ok: !form.hidden, names: (mine || []).map(x => x.name) };
+    })()`);
+    await sleep(500);
+    const radioSheetGone = await evalJS(`!document.getElementById('mtRadioAdd')`);
+    check('添加电台：粘贴直播流地址能真的加进「我的电台」并收起浮层',
+      radioAdded.ok && radioSheetGone === true && radioAdded.names.includes('门禁测试台'),
+      JSON.stringify({ ...radioAdded, gone: radioSheetGone }));
+    await evalJS(`(() => {
+      if (${JSON.stringify(mineBefore === null || mineBefore === undefined)}) localStorage.removeItem('myt-radio-mine');
+      else localStorage.setItem('myt-radio-mine', ${JSON.stringify(typeof mineBefore === 'string' ? mineBefore : '')});
+      return 1;
+    })()`);
+
+    /* 只有图标的顶栏键原来把路由键当读屏名（downloads / notes）。 */
+    await load('#/downloads');
+    await sleep(900);
+    const dlAria = await evalJS(`(() => { const b = document.getElementById('mtDlRefresh'); return b ? b.getAttribute('aria-label') : null; })()`);
+    check('下载页：顶栏刷新键的读屏标签是中文', dlAria === '刷新下载', `aria-label=${dlAria}`);
+    await load('#/notes');
+    await sleep(900);
+    const noteAria = await evalJS(`(() => { const b = document.getElementById('mtNoteNew'); return b ? b.getAttribute('aria-label') : null; })()`);
+    check('笔记页：顶栏新建键的读屏标签是中文', noteAria === '新建笔记', `aria-label=${noteAria}`);
+
+    /* 收个尾：把路由放回首页、关掉可能残留的浮层，后面 skin 组从干净状态起跑。
+       这一组中途为「历史条数 / 书签列卡」重载过页面，内存里的播放器 / 书签状态和
+       文档加载时不一致；再重载一次让后续组拿到干净的 app 状态。 */
     await evalJS(`(() => {
       document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      const add = document.getElementById('mtRadioAdd');
+      if (add) add.remove();
       location.hash = '#/home';
       return 1;
     })()`);
     await sleep(800);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+  }
+
+  if (!ONLY || 'listen'.includes(ONLY)) {
+    /* 收听模式：桌面五张卡（界面 / 播完之后 / 睡眠 / 播放列表 / 离线单集）在手机上一张都没重画，
+       applyRoute 也没有 listening 分支。这里补的是原型 modes() 那套：四张模式卡 + 三个单项。
+       卡片高亮由 app.appearance / app.cont / 睡眠三项反推，不新增存储键。 */
+    for (const key of ['myt-appearance', 'myt-continue', 'myt-sleep']) {
+      seededKeys.push({ key, was: await evalJS(`localStorage.getItem('${key}')`) });
+    }
+    await evalJS(`(() => { localStorage.removeItem('myt-sleep'); localStorage.setItem('myt-appearance','default'); localStorage.setItem('myt-continue','single'); return 1; })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1600);
+    await stubDialogs();
+    await load('#/listening');
+    await sleep(900);
+    const lsShape = await evalJS(`(() => {
+      const pg = document.getElementById('page-listening');
+      const host = document.getElementById('mtListeningBody');
+      if (!pg || !host) return { missing: true };
+      const cards = [...pg.querySelectorAll(':scope > .card')];
+      const modes = [...host.querySelectorAll('.mp-mode')];
+      const head = pg.querySelector('.page-head');
+      const radio = host.querySelector('.mp-mode .mm-r');
+      return {
+        native: pg.classList.contains('mt-native'),
+        deskCards: cards.map(c => c.offsetWidth + 'x' + c.offsetHeight).join(','),
+        head: head ? head.offsetWidth + 'x' + head.offsetHeight : 'none',
+        modes: modes.length,
+        names: modes.map(m => m.querySelector('.mm-n').textContent.trim()).join('/'),
+        iconH: modes.map(m => Math.round(m.querySelector('.mm-ic').getBoundingClientRect().height)).join(','),
+        radioW: radio ? Math.round(radio.getBoundingClientRect().width) : -1,
+        on: (host.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
+        chips: host.querySelectorAll('[data-mtsleep]').length,
+      };
+    })()`);
+    check('收听模式：手机版画出四张模式卡，图标块 46、单选圈 22',
+      lsShape.native === true && lsShape.modes === 4 && lsShape.iconH === '46,46,46,46' && lsShape.radioW === 22,
+      JSON.stringify(lsShape));
+    check('收听模式：桌面五张卡与页头全收起（不是桌面卡直接摆上来）',
+      lsShape.deskCards === '0x0,0x0,0x0,0x0' && (lsShape.head === 'none' || lsShape.head === '0x0'), JSON.stringify(lsShape));
+    check('收听模式：默认设置命中「专注」卡', lsShape.on === 'focus' && lsShape.chips === 6, JSON.stringify({ on: lsShape.on, chips: lsShape.chips }));
+
+    const sleepTap = await tap('[data-mtmode="sleep"]');
+    await sleep(800);
+    const sleepState = await evalJS(`(() => {
+      let sl = null; try { sl = JSON.parse(localStorage.getItem('myt-sleep') || 'null'); } catch (e) {}
+      return {
+        on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
+        sleepOn: !!(sl && sl.until),
+        chip: (document.querySelector('[data-mtsleep].on') || {}).dataset?.mtsleep || '',
+        hint: (document.getElementById('mtSleepHint') || {}).textContent.trim(),
+        apOn: (document.querySelector('.mp-opt.on[data-mtappearance]') || {}).dataset?.mtappearance || '',
+        ctOn: (document.querySelector('.mp-opt.on[data-mtcont]') || {}).dataset?.mtcont || '',
+      };
+    })()`);
+    check('收听模式：点「睡眠」= 默认界面 + 播完即停 + 30 分钟定时',
+      !sleepTap.missing && sleepState.on === 'sleep' && sleepState.sleepOn && sleepState.apOn === 'default' &&
+      sleepState.ctOn === 'single' && sleepState.chip === '30', JSON.stringify(sleepState));
+    check('睡眠定时：状态行写着「将在 HH:MM 暂停」', /将在 \d{1,2}:\d{2} 暂停/.test(sleepState.hint), sleepState.hint);
+
+    const carTap = await tap('[data-mtmode="commute"]');
+    await sleep(900);
+    const carState = await evalJS(`(() => ({
+      on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
+      ap: localStorage.getItem('myt-appearance'), ct: localStorage.getItem('myt-continue'),
+      car: document.body.classList.contains('car-mode'),
+    }))()`);
+    check('收听模式：点「通勤」= 简洁驾驶 + 连续播放（car-mode 真开）',
+      !carTap.missing && carState.on === 'commute' && carState.ap === 'car' && carState.ct === 'continuous' && carState.car,
+      JSON.stringify(carState));
+
+    /* 「简洁驾驶」的文案是「收起封面和芯片、放大播放键」。桌面那版 car-mode 只改了
+       .reader / .dock，手机上播放器是另一套结构 —— 不补就是「卡片说了做不到的事」。
+       封面不能整块删（删了像坏页、也认不出是哪一集），要小一号：96 左右。 */
+    await load(`#/player/local-files/${EP_ID}`);
+    await sleep(1400);
+    const carCover = await evalJS(`(() => {
+      const el = document.getElementById('mtPlayerCover');
+      const art = el && el.querySelector('.mt-pc-artbox');
+      const chips = el && el.querySelector('.mt-pc-chips');
+      const play = document.getElementById('mtPcPlay');
+      return {
+        open: document.body.classList.contains('player-open'),
+        art: art ? Math.round(art.getBoundingClientRect().height) : -1,
+        chips: chips ? Math.round(chips.getBoundingClientRect().height) : -1,
+        play: play ? Math.round(play.getBoundingClientRect().width) : -1,
+      };
+    })()`);
+    check('简洁驾驶：封面缩到 96 左右、芯片收起、播放键放大到 84（不是整块删封面）',
+      carCover.open && carCover.art >= 84 && carCover.art <= 110 && carCover.chips === 0 && carCover.play >= 80, JSON.stringify(carCover));
+
+    await load('#/listening');
+    await sleep(900);
+    const backTap = await tap('[data-mtmode="focus"]');
+    await sleep(900);
+    const focusState = await evalJS(`(() => ({
+      on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
+      ap: localStorage.getItem('myt-appearance'), car: document.body.classList.contains('car-mode'),
+    }))()`);
+    check('收听模式：点「专注」回到默认界面（car-mode 撤掉）',
+      !backTap.missing && focusState.on === 'focus' && focusState.ap === 'default' && !focusState.car,
+      JSON.stringify(focusState));
+    await load(`#/player/local-files/${EP_ID}`);
+    await sleep(1200);
+    const defCover = await evalJS(`(() => {
+      const el = document.getElementById('mtPlayerCover');
+      const art = el && el.querySelector('.mt-pc-artbox');
+      const chips = el && el.querySelector('.mt-pc-chips');
+      const play = document.getElementById('mtPcPlay');
+      return {
+        art: art ? Math.round(art.getBoundingClientRect().height) : -1,
+        chips: chips ? Math.round(chips.getBoundingClientRect().height) : -1,
+        play: play ? Math.round(play.getBoundingClientRect().width) : -1,
+      };
+    })()`);
+    check('默认界面：封面与芯片回来，播放键回到 66', defCover.art > 200 && defCover.chips > 20 && defCover.play < 80, JSON.stringify(defCover));
+
+    /* 三项对不上任何一张卡时不假装选中：四张全灭 + 一句「不对应任何一种模式」 */
+    await load('#/listening');
+    await sleep(900);
+    await tap('[data-mtcont="continuous"]');
+    await sleep(500);
+    await tap('[data-mtsleep="15"]');
+    await sleep(700);
+    const customState = await evalJS(`(() => {
+      const host = document.getElementById('mtListeningBody');
+      const note = host && host.querySelector('.mp-note');
+      return {
+        on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
+        note: note ? note.textContent.trim() : '',
+        chip: (document.querySelector('[data-mtsleep].on') || {}).dataset?.mtsleep || '',
+      };
+    })()`);
+    check('收听模式：自定义组合时四张卡全灭并说明原因',
+      customState.on === '' && /不对应任何一种模式/.test(customState.note) && customState.chip === '15',
+      JSON.stringify(customState));
+
+    /* 按压反馈：手机上没 hover，按住必须立刻有回应（缩 0.96 + 压暗） */
+    const bounce = await rectOf('[data-mtmode="binge"]');
+    if (bounce) {
+      const bx = bounce.x + bounce.w / 2, by = bounce.y + bounce.h / 2;
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: bx, y: by, button: 'left', clickCount: 1 });
+      await sleep(220);
+      const pressed = await evalJS(`(() => { const b=document.querySelector('[data-mtmode="binge"]'); const cs=getComputedStyle(b); return { t: cs.transform, o: cs.opacity }; })()`);
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: bx, y: by, button: 'left', clickCount: 1 });
+      await sleep(700);
+      const released = await evalJS(`(() => { const b=document.querySelector('[data-mtmode="binge"]'); const cs=getComputedStyle(b); return { t: cs.transform, o: cs.opacity }; })()`);
+      check('按压反馈：按住模式卡缩到 0.96 并压暗，松手立刻还原',
+        /matrix\(0\.9\d/.test(pressed.t) && Number(pressed.o) < 0.95 && released.t === 'none' && Number(released.o) === 1,
+        JSON.stringify({ pressed, released }));
+    } else {
+      check('按压反馈：按住模式卡缩到 0.96 并压暗，松手立刻还原', false, '没量到 [data-mtmode="binge"]');
+    }
+
+    /* 榜单空态：页面上摆的是「本站 · 按集数」那 8 张，浮层不能回一句「还没有数据」 */
+    await load('#/discover');
+    await sleep(1400);
+    const chartLabel = await evalJS(`(() => { const b = document.querySelector('[data-mtchart="open"]'); return b ? b.textContent.trim() : ''; })()`);
+    await evalJS(`(() => {
+      window.__origFetchGate = window.fetch;
+      window.fetch = (u, o) => (/chart|itunes|podcastindex/i.test(String(u)) ? Promise.reject(new Error('gate-offline')) : window.__origFetchGate(u, o));
+      return 1;
+    })()`);
+    await tap('[data-mtchart="open"]');
+    await sleep(900);
+    await evalJS(`(() => { const b = document.querySelector('[data-mtchart-retry]'); if (b) b.click(); return 1; })()`);
+    await sleep(1500);
+    const chartEmpty = await evalJS(`(() => {
+      const list = document.getElementById('mtChartList');
+      const sub = list && list.querySelector('.mt-chart-subhead');
+      return {
+        rows: list ? list.querySelectorAll('.mp-lrow').length : 0,
+        sub: sub ? sub.textContent.trim() : '',
+        text: list ? list.innerText.replace(/\\s+/g, ' ').slice(0, 120) : '',
+      };
+    })()`);
+    check('榜单空态：浮层补出与页面同一批「本站 · 按集数」的 8 档',
+      /本站 · 按集数/.test(chartLabel) && chartEmpty.rows === 8 && /本站按集数/.test(chartEmpty.sub),
+      JSON.stringify({ chartLabel, chartEmpty }));
+
+    await evalJS(`(() => {
+      if (window.__origFetchGate) { window.fetch = window.__origFetchGate; delete window.__origFetchGate; }
+      const x = document.querySelector('#mtChartSheet [data-mtchart-close]');
+      if (x) x.click();
+      return 1;
+    })()`);
+    await sleep(800);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
   }
 
   if (!ONLY || 'chap'.includes(ONLY)) {

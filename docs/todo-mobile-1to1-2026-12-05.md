@@ -1071,3 +1071,306 @@ offset+5 会绕回同一组；发现页那三颗 `data-discover-tab` 在手机�
 本次账：`check_mobile_ui` 178/0、`check_android_shell` 58/58、`unittest` 653 OK、
 `check_layers`（1287 顶层函数 / 34 模块）、`check_arch`、`check_theme_specificity` 14/14 全绿。
 
+## 第二十轮（2026-12-06）· 入口 / 文案与实际去向不符（同类型扫尾）
+
+沿用第十九轮那批「点它却落到别处」的口径，这次把手机壳里所有可见入口按页走了一遍
+（设置 9 行、我的 9 行、播客页、单集 4 chip、播放器 8 芯片、笔记页、全部功能面板、
+播客库视图与 chip、发现页 chip）。确认并修掉 5 处：
+
+1. **设置页「文字稿与字幕」「AI 接口」落到「插件」**。根因在桌面：
+   `08-study-ai.js` 的 `openSettingsPane` 在字幕插件关着时把 `reader/study/models`
+   静默改落到 `plugins`。桌面合理（那三组确实基本是空的，落过去引导开启），手机不行 ——
+   pane 里字号 / 行距 / 阅读宽度 / 识别模型 / 接口配置全都能用（实测 13 个 `.setting-row`），
+   改道纯属多余，用户看到的就是「点它却去了别处」。
+   改法：改道条件加 `document.documentElement.dataset.ui !== 'mobile'` 豁免；
+   手机进分组后 `mtPanePluginHint(page, key)` 在 pane 顶部挂一条
+   「这些设置要开启「文字稿」插件才会生效。／ 去开启插件」（后者 `data-mt-pane="plugins"`）。
+2. **「去开启插件」点完没反应**。`mtGotoSettingsPane` 无条件 `navigate('settings')`，
+   已经在设置页时 `applyRoute` 会重绘列表、把分组复位成第一组，和要切的组抢同一个
+   `.settings-pane.active`，实测最后停在 `pane-play`。改成先看 `mtHashArgs()[0]`，
+   已在 `settings` 就直接切。（顺带修掉两处把 `routeHash()` 当「读当前路由」用 —— 它是
+   **构造** hash 的函数，`routeHash()` 恒返回 `#/undefined`，那两处判断一直是假的。）
+3. **电台「添加 ›」是死键**。委托里调 `radioOpen()`，等于把本页 `innerHTML` 重画一遍：
+   没有添加界面、没有 toast、hash 不变。按原型 `addStation`（`app.js:782`）补
+   `mtRadioAddSheet()`：「添加电台」+ 关闭 + 搜索框 + 三条入口（粘贴直播流地址 /
+   按城市浏览 / 从 OPML 导入）。真功能仍在 20 层：搜索过滤当前已加载电台点即播、
+   城市按钮切 `radioSavePrefs({country})` + `radioLoad()`、直播流走 `radioAddMine`、
+   OPML 走临时 `input[type=file]` + `radioImportMine`。20 层相应补导出
+   （`radioAddMine / radioImportMine / radioMine / radioLoad / radioSavePrefs`）。
+4. **空态文案指了不存在的按钮**：队列页与播放器队列浮层写「在播客或单集页点「＋ 队列」」，
+   单集页 chip 实际叫「加入队列」、播客行内叫「队列」；下载页写「点「⤓ 整集下载」」，
+   实际叫「下载」。一律改成界面上的真名。
+5. **只有图标的顶栏键把路由键当读屏名**：下载页 `aria-label="downloads"`、笔记页
+   `aria-label="notes"`。`mtTopAction` 加可选 `label`，分别给「刷新下载」「新建笔记」。
+
+真机复验时又撞到一处同类：**「‹ 返回设置列表」只有文字那么宽**（`inline-flex`），
+点条带右侧空白命中的是 `.settings-backbar` 容器，`closest('[data-settings-back]')`
+为 null 直接 return —— 返回键像坏的，连带「返回后再点别的行」也点不动
+（`getBoundingClientRect` 量到 0×0）。改成 `bar.onclick = () => setSettingsMode(page, '')`
+整条可点 + 按钮 `width:100%`。
+
+门禁：`check_mobile_ui` 178 → **188**（me 组：reader 落点 / 说明条 / 说明条直达插件 /
+study 落点 / 返回条点空白回列表 / 电台浮层三行 / 浮层真能加入我的电台 / 两个 aria）；
+`test_mobile_shell_guards.py` 12 → **16**（禁止「＋ 队列 / 整集下载」串、电台「添加」
+必须开浮层且不许调回 `radioOpen`、`openSettingsPane` 必须豁免手机、返回条必须整条可点）；
+`unittest` 653 → **657**；`check_android_shell` 58/58；`check_layers`（1289 顶层函数）、
+`check_arch`（直连 96 / 基线 98）、`check_theme_specificity` 14/14 全绿。
+桌面 `check_ui --launch --diff` 布局指纹一致，剩下「封面图已解码 / 缩放锚点」两条
+受图片加载与机器负载影响（模拟器 + gradle 同时在跑），单独重跑即过。
+
+走查环境两条坑也记进 AGENTS：`python -m http.server` 不发 `Cache-Control`，
+Edge 会启发式缓存子模块（改了 JS 像没生效，要 `Network.setCacheDisabled`）；
+headless 长跑几十分钟会整页卡死（`Runtime.evaluate` 超时、`elementFromPoint` 全落 `#app`），
+先重启 Edge 再判断。
+
+## 第二十轮续（2026-12-06）· 书签只能看不能加，生词写着「点」其实是长按
+
+继续按「文案承诺的动作在手机上做不到」扫了一轮，落点是阅读页的两块面板。
+
+1. **「收藏当前句」入口在手机上不存在**。书签页空态、文字稿库空态、生词空态都写着
+   「点 ☆ 收藏当前句」，但手机播放器芯片只有速度 / 睡眠 / 章节 / 队列 / 译文 / 下载 /
+   分享 / 收藏，那颗 ☆ 是桌面播放器 rail 上的 `<button data-rail-action="bookmark">`，
+   手机被 CSS 整块藏掉 —— 书签只能看、没法加。
+   补：`21-mobile-shell.js` 新增 `MT_BOOKMARK_KEY`（取 05 层常量）、`mtRdCueInfo()`
+   （优先读 `#transcript .cue` 的 `.stamp` / `span[lang=en]` / `.zh`，取不到才退回
+   `state.cues[state.activeCue]` —— JSON 文字稿与实时 ASR 是两份句表）、
+   `mtRdBookmarkAt()`、`mtRdToggleBookmark()`；阅读页「⋯」更多面板在「复制当前句」
+   之后插入一行，文案随状态在「收藏当前句 / 移除当前句书签」之间切换，副标题写
+   「书签页按句跳回来」。三处空态统一改成「阅读页点右上「⋯」→「收藏当前句」」。
+   设备端到端：真触摸收藏 → `myt-bookmarks` 多一条 `local-files|fixture-ep|5`
+   （en / zh / t 都对）→ 重启后进书签页仍能看到卡片 → 点卡片落
+   `#/player/local-files/fixture-ep?t=5` 并从 5s 起播 → 再点「移除当前句书签」归零。
+
+2. **生词空态写「点任意单词」**，实际短按是跳到那个词的时间点，查词要长按 560ms
+   （`builtin-plugins/subtitles/view.js` 的 `press` 定时器）；而且整套挂在 study 插件上
+   （`lookupWord` 第一行 `if (!studyPluginOn()) return`），插件关着时长按什么都不发生。
+   改成「在文字稿里长按任意单词」；study 关时该 tab 直接给「去开启插件」出口
+   （`data-mt-pane="plugins"`），`mtReaderClick` 里对这类按钮先 `mtSetReaderMode(false)`
+   收起阅读层再 `mtGotoSettingsPane` —— 否则设置页被阅读层盖着，看着又像没反应。
+
+3. 书签 tab 空态去掉重复的「阅读页」三个字（本来就在阅读页里），
+   面板空态 `.mp-note` 上间距由 6px 改 14px、左右对齐列表项 18px。
+
+**一个反例，记下来省下次返工**：骨架 `base.html` 里书签页副标题写着
+「播放器里点 ☆ 收藏当前句，随时跳回。」，我一度给 `#bookmarksSub` 加 id 并在手机端改写。
+设备实测 `html[data-ui="mobile"]` 下整个 `.page-head` 是 `display:none`（0×0），
+这句手机上根本不显示 —— 改的是死代码，已回退。手机能看见的只有 21 自己画的那层。
+
+门禁：`check_mobile_ui` 188 → **200**（rd 组 +6：注入同构 `.cue`、⋯ 面板有「收藏当前句」、
+点它写库、再点移除、生词空态必须含「长按」、生词出口先收阅读层再落 `pane-plugins`；
+「⋯ 更多」行数 7 → 8）；`test_mobile_shell_guards.py` 16 → **17**（书签空态必须指向
+阅读页「⋯」）；`unittest` 657 → **658**；`check_layers`（1292 顶层函数 / 34 模块）、
+`check_arch`（直连 96 / 基线 98）全绿。
+
+源码侧只动 `21-mobile-shell.js`（+`17-mobile-nav.js` 返回条、`20-radio.js` 导出、
+`08-study-ai.js` 手机豁免、`site/player-mobile.css`），`build_player_js.py` 重建
+`site/player/`（34 模块）；出包 3 次（每次核 `.so` 时间戳晚于 `site/`），
+`x86_64 debug` 103.20 MB 装机 pid 逐轮 21328 → 21658 → 22163 → 22394。
+
+
+## 第二十一轮（2026-12-06）· 「继续扫所有地方」：全站点击遍历 + 两类「反应对不上」
+
+前二十轮修的是一类 bug：入口在、点了也动了，但落错地方 / 文案指了不存在的按钮。这一轮换成自动遍历：
+把每个页面里所有可点元素（`button:not([disabled])`、`data-route`、`data-mtchart`、`data-stday`）
+逐个真触摸点一遍，点击前做「滚动稳定 + `elementFromPoint` 命中自己」校验，点击前后比对
+`hash / page / player-open / sheet / toast / innerText 指纹 / chip 态`。约 300 次点击。
+
+**结论：死键为零。** 前几版扫描器报的 20 多个 DEAD 全部是探针缺陷：
+没 `scrollIntoView`（坐标落到别的元素上，出现「settings 点插件落到 radio」）、横滑卡片在视口外、
+快照只看 hash 不看内容（局部重绘被判死）、采样 560ms 早于 `data-play-episode` 的 600ms 延迟跳转、
+扫描自己点了「订阅」把推荐池清空。真正剩下的是下面三件「有反应但对不上」：
+
+1. **「我的 · 历史」与历史页不同源**。`meHistoryCount` 读 `app.played`（听完标记集合），
+   历史页列 `readAllProgress()`。设备实测「历史 0」而历史页 5 条 —— 改成同一个数。
+2. **书签页在字幕插件关着时一律显示「启用文字稿模块」**，可「我的」角标写着「书签 1」。
+   有数据就列卡，只有真·空态才提示开启模块（空态文案仍指向阅读页「⋯」）。
+3. **书签卡 / 历史行点了没反应**。它们是 `data-resume`，桌面那条委托只把播放器换成那一集
+   （面板在侧栏）；手机点完 hash 不变、屏幕一动不动。手机点击层扩展成
+   `'[data-play-episode],[data-resume]'`，同样 600ms 后进播放器（`?t=` 带上进度）。
+
+**验证**：门禁 203 项（me 组 20→23，新增「历史数字 = 历史页条数」「书签有数据必列卡」
+「书签卡点了进播放页」）；静态守卫 20 条（新增 `EntryPointGoesSomewhereTests` 三条）；
+`unittest discover` 661 OK；`check_layers` / `check_arch` OK。
+真机（MuMu，x86_64 debug）：我的「历史 5」= 历史页 5 行；书签页 1 张卡（引文 + 中译 + 本地文件 · 00:05），
+点卡落 `#/player/local-files/fixture-ep?t=5` 并从 5s 起播。
+
+**顺手记下的未改项**：
+- `#/listening`（收听模式）在手机上仍是桌面四张卡（`mp=0`），没有 1:1 手机版；改动面大，单列。
+- 队列「移出队列」（`data-remove-queue`）走桌面路径，浏览器实测会弹一次「这档节目没有上一集了。」
+  （在队列只剩 1 集时点到的其实是「上一集」的相邻按钮，属探针误触，未复现为真 bug）。
+- 发现页无真榜单数据时标题写「本站 · 按集数」，点开浮层是「这个榜单还没有数据 + 重试」——
+  文案与浮层内容不呼应，但可用，暂不动。
+
+---
+
+## 第二十二轮（2026-12-07）：收听模式 1:1 + 榜单空态 + 全站按压反馈 + 文案复核
+
+上一轮结尾留了三条「未改项」，这一轮全做，并加了第四条：手机上没有 hover，可点元素按下去
+没有任何回应，点完才知道点没点上。
+
+### ① `#/listening` 手机版（1:1 重画）
+
+手机端此前**完全没有**这一页的手机绘制：`applyRoute` 分发链里没有 `listening` 分支，
+页面上摆的就是桌面那四张 `.card`（门禁量 `#page-listening > .card` 全是 0×0 但仍是 DOM 顶流）。
+原型 `modes()`（`prototypes/android-redesign-2026/app.js` ~536 行）是四张 `.mode` 卡 + 一句说明。
+
+**关键取舍：卡片只打包 App 真正有的三项**。原型 tags 里有一半是这版 App 没有的旋钮
+（屏幕常亮 / 蓝牙键映射 / 播客封面动效），照抄就是「文案说的事界面做不到」。
+四张卡 = `app.appearance`（default / car）× `app.cont`（single / continuous / radio）× 睡眠
+（`app.sleepUntil` / `app.sleepEnd`）：
+
+- 专注 = 默认界面 + 播完即停 + 无睡眠
+- 通勤 = 简洁驾驶 + 连续播放
+- 睡眠 = 默认界面 + 播完即停 + 30 分钟
+- 连听 = 默认界面 + 节目电台 + 无睡眠
+
+卡片高亮**由这三项反推**（`mtListenModeNow()`），不新增存储键 —— 老数据不用迁移，
+也不违反「新增持久化字段要登记版本」那条。三项对不上任何一张卡时四张全灭，
+页面给一句「现在这组设置不对应任何一种模式：界面、播完之后、睡眠定时可以单独改。」
+
+页尾按手机现有入口接上「播放列表 / 离线单集」两段（这两页在手机上本来只有收听模式能进）。
+播放列表行**手搓**而不是复用 `mtListRow`：那一行右端自带播放圆钮，再跟一颗删除 ✕ 会把
+两个动作挤在一起；这里整行=播放、右端只留 ✕。
+
+### ② 简洁驾驶必须在手机播放器上真的生效
+
+`body.car-mode` 桌面那版只改 `.reader` / `.dock`，手机播放器是 `.mt-pc-*` 另一套结构，
+所以「界面」里 car 的说明在手机上是空头承诺。`player-mobile.css` 新增 47.1 段：
+隐藏 `.mt-pc-chips`、封面缩到 96×96（**不是删掉**，见下）、`#mtPcTitle` 24px、播放键 84×84、`.mt-pc-btn` 56、
+进度轨 6px；再用 `.mt-pc-seek{margin-top:auto}` + `.mt-pc-ctl{margin-bottom:auto}` 让
+「进度条 + 控件组」整体在剩余空间里垂直居中（首版漏了这两条，实测下半屏一片空白）。
+界面里 car 的说明文案也另写：桌面「隐藏正文」在手机上不成立，改成
+「收起封面和功能芯片、放大播放键，开车或走路时一眼看清」。
+
+### ③ 榜单空态与浮层呼应
+
+`mtChartSectionHTML` 没真数据时页签写「本站 · 按集数」并摆 8 张本地卡，而浮层
+（`mtChartSheetPaint`）只回「这个榜单还没有数据 + 重试」—— 点开像「列表被清空了」。
+改法：回落名单抽成 `mtLocalChartTop()`，`mtLocalChartCards` 与新增 `mtLocalChartRows`
+共用同一批 8 档；浮层的 `chart.error` 与 `!chart.rows.length` 两个分支都在提示后追加
+「下面是本站按集数排的前八档（点一下进节目）」+ 8 行。空态文案补上原因
+（「离线或被榜单接口限流时常见」），并去掉临时那颗「换中国大陆」按钮（地区 chips 本来就在浮层里）。
+
+### ④ 全站按压反馈
+
+`player-mobile.css` 第 48 节：默认 `button/[role=button]:active` → `scale(.96)` + `opacity .84`
+（`transition 120ms ease-out`、`-webkit-tap-highlight-color: transparent`）；
+铺满整行的 `.mp-lrow / .mp-qrow / .settings-row / .me-row / .mp-setrow` 与 `.mobile-bottom > button`
+只压 `--surface-2` 不缩放（整列缩放会跳）；`.mt-pc-play / .mp-btn.primary / .mp-empty-act .btn`
+只压暗不缩（大圆钮缩放会抖）；div 承载点击的 `.mp-ncard / .mp-chart / .mp-collect / .mp-live`
+用 `:active` 冒泡 + `scale(.975)`；`@media (prefers-reduced-motion: reduce)` 全部退化。
+**没有给按钮开 `will-change: transform`** —— 每个按钮一个合成层，内存不划算。
+
+### ⑤ 文案复核（新一轮，抓出四处）
+
+全页 innerText 抽 `「…」` 里的按钮名，再回正文里核对是否真有这个按钮（`walk63-copy.mjs`）。
+这次抓到的不是文案，是**文案背后的功能缺口**：
+
+1. 播放列表空态写「在单集页点「＋ 列表」」—— 那颗是桌面单集页的 `.btn.ghost`，手机单集页
+   chips 只有 加入队列 / 下载 / 收藏 / 分享。补了一颗 **「加入列表」**（`data-list-episode` →
+   10 层 `addToPlaylistDialog`，手机上它是底部浮层），空态文案跟着改成真按钮名。
+2. 「笔记」页右上「+」点开没东西可写：`mt-note-open` 只是把桌面 `#noteForm` 顶上来，
+   实测标题输入框 `top=-144`、关联节目和正文全在视口外，屏幕里只剩一块空字段和「保存笔记」。
+   改成自己画一层 `#mtNoteSheet`（`.mt-note-panel`：标题 / 内容 / 关联节目 / 取消 / 保存），
+   并把「关联节目」**默认选成当前这一集** —— 空态那句「会自动关联节目」才成立
+   （原来 select 停在「不关联节目」，存下来的 `show` 是空串）。
+3. 首页首次启动的说明写「选中句子做笔记」—— 手机逐字稿 `user-select:none`（长按留给查词），
+   选中这条路在手机上是关掉的。改成「在「笔记」页记下没懂的地方」并说明原因。
+4. 收听模式自己的空态文案（已随 ① 改成「加入列表」）。
+
+### ⑥ 两个实现坑（都真炸过）
+
+- `paintListeningMobile` 收尾调 `mtListenTick()`、tick 又调回 `paint` → **无限递归**
+  （真实报错 `Maximum call stack size exceeded`，点下去整页不响应、toast 也是空的）。
+  现在 `mtListenSchedule()` 只排定时器；`mtListenTick` 只改 `#mtSleepHint` 与 chip 选中态，
+  到点（`remainMin<=0`）才延迟 1.5s 重画一次（Arc 运行时会在 1 秒内清掉 `sleepUntil`）。
+- 手机播放列表播放在 WebView 里会**卡死整个 JS 线程**：`playPlaylist` 里那句
+  `window.confirm(...)` 在 WebView 会弹系统白底框并阻塞渲染线程，headless 走查脚本、
+  连 CDP `/json/version` 都拿不到。改法：`playPlaylist(id, skipConfirm)` 加可选第二参
+  （桌面不带 → 行为与文案不变），手机端走 `data-mtplplay` 自己传 `true`，
+  「已替换原来的 N 集队列」改成 toast 事后告知。
+
+### 验证
+
+- 门禁 `node scripts/check_mobile_ui.mjs`：**215 通过 / 0 失败**，其中新增 `listen` 组 15 条
+  （四张卡 + 图标 46 + 单选圈 22 / 桌面卡与页头全收起 / 默认命中专注 / 点睡眠三项全变 /
+  点通勤 `body.car-mode` 真开 / 简洁驾驶在手机上 art 0 + chips 0 + play≥80 / 点专注复原 /
+  自定义组合全灭 + 说明 / 按压 `matrix(0.96…)` + `opacity .84`，松手 `none|1` /
+  断网后浮层补 8 行本地档）。`--only=listen` 单跑 15/0。
+- 静态守卫 `python tests/test_mobile_shell_guards.py`：**29 tests OK**（新增
+  `ListeningModeMobileTests` 7 条：手机绘制与路由分支 / 模式卡只打包三项 / 高亮反推不落键 /
+  car-mode 改到 `.mt-pc-*` / 播放列表文案指向真按钮 / 笔记面板自带字段且默认关联当前节目 /
+  按压段 + reduced-motion 豁免 / 榜单空态共用 `mtLocalChartTop`）。
+- `python -m unittest discover -s tests`：**670 OK**；`check_layers` OK（1303 顶层函数 / 34 模块）；
+  `check_arch` OK（localStorage 直连 96 / 基线 98，平台嗅探 0 处）。
+- 真机（MuMu x86_64 debug，`app-x86_64-debug.apk` 103.20 MB）：
+  收听模式 4 张卡（320×129、图标 46、单选圈 22、6 颗睡眠 chip），桌面卡 0×0；
+  点睡眠 → `myt-sleep={"until":…,"end":false}`、chip 30 亮、状态行「将在 02:51 暂停」；
+  点通勤 → `myt-appearance=car`、`myt-continue=continuous`、`body.car-mode`，
+  进播放器量到 art 0 / chips 0 / play 84（回专注后 art 236 / chips 39 / play 66）；
+  笔记「+」面板在 640dp 上完整可见（标题 231、正文 325、关联节目 508、保存 576），
+  保存后落库带 `key/show`；播放列表种子行点播直接进 `#/player/…`，无系统确认框，
+  toast「播放列表「真机清单」开始播放，共 1 集。」
+
+### ⑦ 追加修正（同日，用户当场反馈）
+
+出包后用户问「怎么把正在播放的封面搞没了」。两个原因叠在一起：
+
+1. **验收脚本留了脏状态**：验证「通勤」时直接 `localStorage.setItem('myt-appearance','car')`，
+   跑完没还原。用户再开任何一集都是简洁驾驶 —— 封面、芯片全没了。已把设备状态改回
+   `default / single`，并约定一次性探针也要备份还原这三个键。
+2. **设计过狠**：简洁驾驶把 `.mt-pc-artbox` 整块 `display:none`，只剩标题，像坏页；
+   开车时也认不出是哪一集。改成**缩不删**：236 → 96（圆角 14、阴影收掉、字母 32），
+   芯片仍收起，标题 24、播放键 84；`seek{margin-top:auto}` + `ctl{margin-top:30px;margin-bottom:auto}`
+   让进度条与控件组在剩余空间居中（实测 seek top 356 / ctl top 440，640dp 上下留白均衡）。
+
+门禁断言同步改成 `84 ≤ art ≤ 110 && chips === 0 && play ≥ 80`（实测 96 / 0 / 84），
+守卫 `test_car_mode_reaches_the_mobile_player` 禁止 `body.car-mode .mt-pc-artbox { display: none`。
+真机复测：默认 236×236 + 39 芯片 + 66 键；简洁驾驶 96×96 + 0 + 84；还原后回到 236/39/66。
+
+---
+
+## 第二十三轮：ui-ux-pro-max 实证审查（2026-12-07）
+
+用户点名 skill `ui-ux-pro-max` 要求 review。不靠观感，先把「触控尺寸 / 无障碍名 / 文字对比度」
+三项在真机上量出来（8 个路由 × 全部可点元素），再按 skill 的优先级表（可访问性 → 触控 → …）改。
+
+### 实测出来的问题
+
+| 项 | 实测 | 标准 | 结论 |
+| --- | --- | --- | --- |
+| chip 高度 | 36（单集页 12px 字第 36） | Android 48dp / WCAG 2.5.8 44 | 违反（全站 chip 行） |
+| 订阅·已订阅 | 34 | 44 | 违反 |
+| 单集行「播放 / 队列」 | 34 | 44 | 违反 |
+| 顶栏返回 / 新建 / 队列移除 / 列表删除 / 迷你条按键 | 40×40 | 44 | 差 4px |
+| 「展开」 | 23 | 44 | 违反 |
+| 队列行标题 | 23 | 44 | 违反 |
+| 拖动把手 | 12×18 | 44 | 违反（最严重） |
+| `.mp-sec-hint` / `.mp-epsub` / `.mp-podmeta`（13px） | 3.13:1 | 4.5:1 | 违反 |
+| 单集行红底白字「播放」（13px/600） | 4.36:1 | 4.5:1 | 违反（差一口气） |
+| 纯图标按钮的可访问名 | 全部有 `aria-label` | 必须有 | 通过 |
+
+### 处置
+
+1. `--variant` `#918e88` → `#6f6c67`：13px 三级文字从 3.13 提到 **5.01:1**，仍浅于
+   `--on-surface-variant`（6.67），层级不塌。
+2. `.mp-epbtn.play` 底 `#d9442b` → `#cf3c24`：白字从 4.36 提到 **4.86:1**。只改这一颗按钮的底，
+   不动 `--primary`（全站强调色），肉眼看不出色差。
+3. 第 50 节：**视觉不动、命中区撑到 44**。14 个类统一 `position:relative` + 透明 `::after`
+   `width/height: max(100%, 44px)`，只吃指针不参与绘制，横向不扩（相邻按钮不抢点击）。
+   横滑容器（`.mp-chips` / `.mp-chiprow` / `.mp-epchips`）会把上下各 4px 裁掉，
+   所以补垂直内边距 + 等量负 margin 抵回，**视觉位置一个像素都不动**。
+   拖动把手单独给 44×44（它自己 `touch-action:none`，扩命中不抢竖向滚动）。
+
+### 验证
+
+- 浏览器（直读仓库 CSS）：8 个路由视口内可点元素命中区 **0 失败**（library 6/6、queue 8/8、
+  notes 7/7、podcast 12/12、listening 3/3、me 2/2、home 2/2、episode 2/2，其余为视口外）；
+- 对比度复测：`.mp-sec-hint` 5.01、`.mp-podmeta` 5.01、`.mp-epbtn` 4.86、`.mp-qname` 17.14；
+- `tests/test_mobile_shell_guards.py` 29 tests OK。
+
+### 一个必须记住的坑
+
+**设备上跑的是打包进 APK 的 `site/`，改仓库里的 CSS 不会生效。** 我第一次在设备上量，
+颜色和命中区都没变，一度以为规则没写对；实际是 `frontendDist` 把 `site/` 嵌进了 `.so`。
+CSS 改动的验证回路是 headless 浏览器（直读仓库文件），真机只能靠重新出包。

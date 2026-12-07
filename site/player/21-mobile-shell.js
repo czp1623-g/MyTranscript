@@ -246,7 +246,7 @@ function paintHomeMobile() {
             '<span class="mp-step-t"><b>先去发现页逛逛</b><small>排行榜里挑一个感兴趣的</small></span>' + MP_CHEV + '</button>' +
         '</div></div></section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>为什么是「读」播客</h2></div>' +
-        '<div class="mp-note">每集都有逐词对齐的中英文字稿：点句子跳播、点单词查词、选中句子做笔记。听不懂的地方，读一遍就懂了。</div></section>';
+        '<div class="mp-note">每集都有逐词对齐的中英文字稿：点句子跳播、长按单词查词、在「笔记」页记下没懂的地方。手机上逐字稿不做文本选中（长按留给查词），笔记统一走「笔记」页「+」。</div></section>';
     return;
   }
 
@@ -331,7 +331,7 @@ function paintHomeMobile() {
           coverHTML(show, 'mp-ql-art', 296) + '<span class="mp-q-t">' + esc(item.title || '(无标题)') + '</span>' +
           '<span class="mp-q-m">' + esc(mpDur(item.duration)) + '</span></button>';
       }).join('') + '</div>'
-      : '<p class="mp-empty">队列是空的。在播客或单集页点「＋ 队列」。</p>') + '</section>';
+      : '<p class="mp-empty">队列是空的。在单集页点「加入队列」，或在播客页的单集行点「队列」。</p>') + '</section>';
 
   // 4) 本周收听
   const wh = Math.floor(weekTotal / 3600);
@@ -534,11 +534,12 @@ function mtChartCard(row, rank) {
 }
 
 /* 回落：没有榜单数据时按本站目录的集数排（原来那一版），卡片照旧进节目页。 */
+function mtLocalChartTop() {
+  const count = show => Number(show.episode_count) || episodesOf(show).length;
+  return mtCatalogPool().slice().sort((a, b) => count(b) - count(a)).slice(0, 8);
+}
 function mtLocalChartCards() {
-  const pool = mtCatalogPool();
-  return pool.slice()
-    .sort((a, b) => (Number(b.episode_count) || episodesOf(b).length) - (Number(a.episode_count) || episodesOf(a).length))
-    .slice(0, 8).map((show, i) =>
+  return mtLocalChartTop().map((show, i) =>
       '<div class="mp-chart">' +
         '<button type="button" class="mp-chart-hit" data-open-podcast="' + esc(show.slug) + '">' +
           coverHTML(show, 'mp-chart-art', 300) +
@@ -547,6 +548,14 @@ function mtLocalChartCards() {
         '<div class="mp-chart-host">' + esc(mtShowCats(show)[0] || '播客') + '</div>' +
         '<div class="mp-chart-sub">' + mtSubBtn(show) + '</div>' +
       '</div>').join('');
+}
+
+/* 同一批 8 档，竖排版本：浮层里没有真榜单数据时用它补齐，
+   页面上摆的是这 8 张、浮层里就得是这 8 档，不能一句「还没有数据」把页面上的东西吃掉。 */
+function mtLocalChartRows() {
+  return mtLocalChartTop().map(show => mtListRow('data-open-podcast="' + esc(show.slug) + '"', show,
+    show.name || show.slug,
+    [mtShowCats(show)[0] || '播客', (Number(show.episode_count) || episodesOf(show).length) + ' 集'])).join('');
 }
 
 function mtChartSectionHTML() {
@@ -631,14 +640,22 @@ function mtChartSheetPaint() {
   const list = $('mtChartList');
   if (!list) return;
   if (chart.loading) { list.innerHTML = '<div class="mp-empty">' + esc(chart.stage || '正在读取榜单…') + '</div>'; return; }
+  /* 没数据 / 取不到时：页面上摆的是「本站 · 按集数」那 8 张卡，浮层里就得是同一批，
+     否则点标题进来看到「这个榜单还没有数据」，页面上明明有 8 张，像两页对不上。 */
+  const localFallback = () => {
+    const rows = mtLocalChartRows();
+    return rows ? '<div class="mt-chart-subhead">下面是本站按集数排的前八档（点一下进节目）</div>' +
+      '<div class="mp-lrows">' + rows + '</div>' : '';
+  };
   if (chart.error) {
     list.innerHTML = '<div class="mp-empty">' + esc(chart.error) +
-      '<button type="button" class="mp-btn soft sm" data-mtchart-retry>重试</button></div>';
+      '<button type="button" class="mp-btn soft sm" data-mtchart-retry>重试</button></div>' + localFallback();
     return;
   }
   if (!chart.rows.length) {
-    list.innerHTML = '<div class="mp-empty">这个榜单还没有数据。' +
-      '<button type="button" class="mp-btn soft sm" data-mtchart-retry>重试</button></div>';
+    list.innerHTML = '<div class="mp-empty">' + esc(mtChartStoreName(chart.storefront) + ' · ' + mtChartCategoryName()) +
+      ' 暂时没有返回数据（离线或被榜单接口限流时常见）。' +
+      '<button type="button" class="mp-btn soft sm" data-mtchart-retry>重试</button></div>' + localFallback();
     return;
   }
   list.innerHTML = chart.rows.map(row => onlineRowHTML(row, row.rank)).join('');
@@ -810,6 +827,7 @@ function paintLibraryMobile() {
 
 /* 电台页的原型版式（正在直播 hero + 台列表）要等 20-radio 暴露目录数据后再接，
    这里先不改旧版式，只保证 syncMobileShell 不炸。 */
+
 /* ---------- 播放器封面页（对齐原型 playerCover：大封面 + 进度 + 三键 + 快捷芯片） ----------
    只为手机做：桌面播放器/字幕区在手机播放态整体让位，这一层直接读 state + audio，
    控制都转发给底部原有按钮（#play / #prevEpBtn / #nextEpBtn / #back），不重造播放逻辑。 */
@@ -1098,7 +1116,7 @@ function mtPcAction(kind) {
   }
   if (kind === 'queue') {
     const items = Array.isArray(app.queue) ? app.queue : [];
-    if (!items.length) { showToast('队列是空的。在播客或单集页点「＋ 队列」', 1600); return; }
+    if (!items.length) { showToast('队列是空的。在单集页点「加入队列」，或在播客页的单集行点「队列」', 1600); return; }
     mtPcSheet('接下来播放（' + items.length + '）', items.slice(0, 20).map(item => ({
       label: item.title || item.ep || '(无标题)',
       run: () => {
@@ -1420,6 +1438,10 @@ function paintEpisodeMobile() {
     '</div>' +
     '<div class="mp-epchips">' +
       '<button type="button" class="mp-chip" data-queue-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('queue') + '加入队列</button>' +
+      /* 「加入列表」走 10 层的 data-list-episode → addToPlaylistDialog（手机上是底部浮层）：
+         收听模式页的「播放列表」小节文案指向这颗按钮，桌面的「＋ 列表」在手机壳里没有，
+         空态写「＋ 列表」就是又一处文案说的事界面上没有。 */
+      '<button type="button" class="mp-chip" data-list-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('list') + '加入列表</button>' +
       '<button type="button" class="mp-chip" data-offline-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('download') + '下载</button>' +
       '<button type="button" class="mp-chip" data-fav-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('star') + (fav ? '已收藏' : '收藏') + '</button>' +
       '<button type="button" class="mp-chip" data-copy-link data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">' + mtRdIcon('share') + '分享</button>' +
@@ -1599,6 +1621,61 @@ function mtRdCurrentEpisode() {
   return { cur, show };
 }
 
+/* ---------- 收藏当前句（书签） ----------
+   书签页的文案一直写着「在句子上点 ☆ 收藏当前句」，但手机阅读页从来没有这个入口：
+   桌面那条 `<button data-rail-action="bookmark">` 在手机被 CSS 整块藏掉，于是书签
+   列表只能看、没法新增（页面文案指向的是不存在的按钮）。这里按**眼前这一句**取：
+   JSON 文字稿和实时 ASR 是两份句表，state.cues 里未必是屏幕上那句。 */
+const MT_BOOKMARK_KEY = layerObject('05-transport-transcript-nav', 'BOOKMARK_KEY');
+
+function mtRdCueInfo() {
+  const node = document.querySelector('#transcript .cue.active') || document.querySelector('#transcript .cue');
+  if (node) {
+    const en = node.querySelector('span[lang="en"]') || node.querySelector('.cue-text');
+    const zh = node.querySelector('.zh, .cue-zh');
+    const stamp = node.querySelector('.stamp');
+    let t = -1;
+    const m = stamp ? /(\d+):(\d+)/.exec(stamp.textContent || '') : null;
+    if (m) t = Number(m[1]) * 60 + Number(m[2]);
+    if (t < 0 && node.dataset && node.dataset.t !== undefined) t = Math.round(Number(node.dataset.t) || 0);
+    if (t < 0) t = Math.round(Number(audio && audio.currentTime) || 0);
+    return { text: en ? en.textContent.trim() : '', zh: zh ? zh.textContent.trim() : '', t };
+  }
+  const cue = (state.cues || [])[state.activeCue] || (state.cues || [])[0];
+  if (!cue) return null;
+  return { text: cue.text || '', zh: cue.zh || '', t: Math.round((Number(cue.start) || 0) + (Number(state.offset) || 0)) };
+}
+
+function mtRdBookmarkAt(info) {
+  const show = state.show;
+  const ep = state.current;
+  if (!show || !ep || !info) return false;
+  return (app.bookmarks || []).some(item => item.key === show.slug && item.ep === ep.id && Math.abs(Number(item.t) - info.t) <= 2);
+}
+
+function mtRdToggleBookmark() {
+  const show = state.show;
+  const ep = state.current;
+  if (!show || !ep) { showToast('先播放一集。', 1600); return false; }
+  const info = mtRdCueInfo();
+  if (!info || !info.text) { showToast('当前没有可收藏的句子。', 1600); return false; }
+  const id = show.slug + '|' + ep.id + '|' + info.t;
+  const index = (app.bookmarks || []).findIndex(item => item.id === id);
+  if (index >= 0) {
+    app.bookmarks.splice(index, 1);
+    writeJSON(MT_BOOKMARK_KEY, app.bookmarks);
+    showToast('已移除书签。', 1600);
+    return false;
+  }
+  app.bookmarks.unshift({
+    id, key: show.slug, ep: ep.id, show: show.name || '', title: ep.title || '',
+    t: info.t, en: info.text, zh: info.zh || '', at: Date.now(),
+  });
+  writeJSON(MT_BOOKMARK_KEY, app.bookmarks);
+  showToast('已收藏当前句。', 1600);
+  return true;
+}
+
 function mtReaderEnsure() {
   const reader = document.querySelector('.reader');
   if (!reader) return null;
@@ -1630,6 +1707,13 @@ function mtReaderClick(event) {
   if (button.dataset.rdFind !== undefined) { mtRdSheetOpen('find'); return; }
   if (button.dataset.rdType !== undefined) { mtRdSheetOpen('type'); return; }
   if (button.dataset.rdMore !== undefined) { mtRdSheetOpen('more'); return; }
+  /* 面板空态里的出口（「去开启插件」）：阅读层是叠加层，不先收起会盖住设置页。 */
+  if (button.dataset.mtPane) {
+    event.stopPropagation();
+    mtSetReaderMode(false);
+    mtGotoSettingsPane(button.dataset.mtPane);
+    return;
+  }
   if (button.dataset.rdTab) { mtReaderTab = button.dataset.rdTab; mtReaderPaint(); return; }
   if (button.dataset.rdSeek !== undefined) {
     const target = Number(button.dataset.rdSeek) || 0;
@@ -1831,6 +1915,8 @@ function mtRdSheetOpen(kind) {
   const ep = state.current && state.current.id === epId ? state.current : (show ? episodesOf(show).find(item => item.id === epId) : null);
   if (!show || !ep) { showToast('这一集的信息还没加载好', 1600); return; }
   const favOn = isFavorite(show.slug || slug, epId);
+  const cueInfo = mtRdCueInfo();
+  const bookmarked = mtRdBookmarkAt(cueInfo);
   const rows = [
     /* 原型这一行是「分享」。桌面那版 shareCurrentCue 是 canvas 画 1080 图再 <a download>，
        Android WebView 里没有 DownloadListener，blob 下载静默失败却照旧弹「分享图已保存」——
@@ -1848,6 +1934,8 @@ function mtRdSheetOpen(kind) {
         if (!text) { showToast('先播放到一句再复制。', 1600); return; }
         Promise.resolve(copyPlain(text + '\n' + location.href)).then(ok => showToast(ok ? '已复制当前句' : '复制失败，长按句子手动选取', 2000));
       } },
+    { icon: mtRdIcon('bookmark'), label: bookmarked ? '移除当前句书签' : '收藏当前句', sub: '书签页按句跳回来', value: bookmarked ? '已收藏' : '',
+      run: () => mtRdToggleBookmark() },
     { icon: mtRdIcon('download'), label: '下载到本地',
       sub: ep.offline || ep.local || slug === 'local-files' ? '本集就是本地文件' : '离线缓存这一集',
       run: () => {
@@ -1961,9 +2049,19 @@ function mtReaderPanelHTML(tab) {
   if (tab === 'marks') {
     const rows = (app.bookmarks || []).filter(item => !cur.key || !item.key || item.key === show.slug || item.show === show.name)
       .slice(0, 40).map(item => ({ title: item.text || item.title || '(无内容)', sub: item.show || show.name || '', meta: item.at ? fmt(Number(item.t || 0)) : '', seek: item.t }));
-    return mtReaderRows(rows, 'bookmark', '', '', '还没有书签。播放时在句子上点「收藏当前句」。');
+    return mtReaderRows(rows, 'bookmark', '', '', '还没有书签。点右上「⋯」→「收藏当前句」，就会出现在这里。');
   }
   if (tab === 'vocab') {
+    /* 查词是长按（短按是跳到那个词的时间点），文案写「点任意单词」会让人点一下只看到
+       时间跳了，以为坏了。另外整套挂在 study 插件上（lookupWord 第一行就是
+       `if (!studyPluginOn()) return`），插件关着时长按什么都不会发生。 */
+    const studyOn = (() => {
+      try { const fn = lazyFn('04-local-audio-plugin-host', 'studyPluginOn'); return !!(fn && fn()); } catch (err) { return false; }
+    })();
+    if (!studyOn) {
+      return '<div class="mp-empty mp-empty-center">生词本要开启「AI 学英语」插件才能查词。' +
+        '<div class="mp-empty-act"><button type="button" class="btn ghost" data-mt-pane="plugins">去开启插件</button></div></div>';
+    }
     let vocab = [];
     try { vocab = lazyFn('15-store', 'readJSON')('myt-study-vocab', []) || []; } catch (err) { vocab = []; }
     const rows = (Array.isArray(vocab) ? vocab : []).slice(0, 60).map(item => ({
@@ -1971,7 +2069,7 @@ function mtReaderPanelHTML(tab) {
       sub: item.meaning || item.def || item.zh || '',
       meta: [item.status === 'known' ? '已掌握' : '学习中', item.due ? '到期 ' + new Date(Number(item.due)).toLocaleDateString('zh-CN') : ''].filter(Boolean).join(' · '),
     }));
-    return mtReaderRows(rows, 'book', '', '', '生词本还是空的。在文字稿里点任意单词，可以查词并加入生词本。');
+    return mtReaderRows(rows, 'book', '', '', '生词本还是空的。在文字稿里长按任意单词，可以查词并加入生词本。');
   }
   const chapters = Array.isArray(cur.chapters) ? cur.chapters : [];
   const rows = chapters.map((chapter, index) => ({
@@ -2391,7 +2489,7 @@ function bindSearchMobile(host) {
 
 /* 顶栏右侧文字动作（原型的 .nb-text「清空 / 清除 / 导入」）。
    每页画自己那条；切页时由 hideTopAction() 收掉，避免残留到别的页面。 */
-function mtTopAction(page, text, id, iconHtml) {
+function mtTopAction(page, text, id, iconHtml, label) {
   const bar = document.querySelector('.topbar');
   if (!bar) return null;
   let btn = bar.querySelector('.mt-topact');
@@ -2409,7 +2507,9 @@ function mtTopAction(page, text, id, iconHtml) {
   btn.hidden = false;
   btn.dataset.mtTopact = page;
   btn.id = id || '';
-  if (iconHtml) { btn.innerHTML = iconHtml; btn.classList.add('icon'); btn.setAttribute('aria-label', page); }
+  /* 只有图标的按钮要自带中文读名：原来把路由键（downloads / notes）塞进 aria-label，
+     读屏会念英文键名。label 缺省才回落到路由键。 */
+  if (iconHtml) { btn.innerHTML = iconHtml; btn.classList.add('icon'); btn.setAttribute('aria-label', label || page); }
   else { btn.textContent = text; btn.classList.remove('icon'); btn.removeAttribute('aria-label'); }
   return btn;
 }
@@ -2516,11 +2616,11 @@ function paintDownloadsMobile() {
       '<div class="mp-store-sub">' + entries.length + ' 个单集 · ' + shows.size + ' 个节目</div>' +
     '</div>';
 
-  mtTopAction('downloads', '', 'mtDlRefresh', MP_REFRESH);
+  mtTopAction('downloads', '', 'mtDlRefresh', MP_REFRESH, '刷新下载');
 
   host.innerHTML = store + (entries.length
     ? mtGroupRows(rows)
-    : '<div class="mp-empty">还没有下载到本机的单集。在单集页点「⤓ 整集下载」，离线也能听。</div>');
+    : '<div class="mp-empty">还没有下载到本机的单集。在单集页点「下载」，离线也能听。</div>');
 }
 
 /* ---------- 本地文件（原型 local()：顶栏「导入」+ 无卡片空态） ---------- */
@@ -2586,26 +2686,80 @@ function paintNotesMobile() {
       [note.show || '', when].filter(Boolean).join(' · '));
   }).join('');
 
-  mtTopAction('notes', '', 'mtNoteNew', mtIcon('i-plus'));
+  mtTopAction('notes', '', 'mtNoteNew', mtIcon('i-plus'), '新建笔记');
   host.innerHTML = MT_LIST_CHIPS('notes', [['all', '全部'], ['ep', '本集'], ['marked', '有批注']], notesChip) +
     (cards || '<div class="mp-empty">' + (notes.length ? '这个分段没有笔记。' : '还没有笔记。点右上角「+」记下这一句。') + '</div>');
 }
 
+/* 新建笔记面板：手机上自己画一层，不再把桌面的 #noteForm 滑上来。
+   原来 `page.classList.add('mt-note-open')` 只是把桌面那份表单顶上来：实测标题输入框
+   top=-144、关联节目和正文全在视口上方，屏幕里只剩一块空字段和「保存笔记」——文案写着
+   「点右上「+」记一句」，点开却写不了字。这里按 mt-chart-sheet 同一套面板自己做，
+   并且默认把「关联节目」选成当前这一集，空态那句「会自动关联节目」才对得上。 */
 function mtNoteSheet(open) {
   const page = $('page-notes');
   if (!page) return;
-  page.classList.toggle('mt-note-open', !!open);
-  let scrim = $('mtNoteScrim');
-  if (open) {
-    if (!scrim) {
-      scrim = document.createElement('div');
-      scrim.id = 'mtNoteScrim';
-      scrim.className = 'mt-sheet-scrim';
-      scrim.addEventListener('click', () => mtNoteSheet(false));
-      page.appendChild(scrim);
+  let sheet = $('mtNoteSheet');
+  if (!open) {
+    if (!sheet) return;
+    sheet.classList.remove('on');
+    setTimeout(() => { if (sheet && !sheet.classList.contains('on')) sheet.remove(); }, 240);
+    return;
+  }
+  if (sheet) return;
+  const curKey = state.show ? state.show.slug : '';
+  const subs = Array.isArray(app.subs) ? app.subs : [];
+  sheet = document.createElement('div');
+  sheet.id = 'mtNoteSheet';
+  sheet.className = 'mt-chart-sheet mt-note-sheet';
+  sheet.innerHTML =
+    '<div class="mt-chart-scrim" data-mtnote-close></div>' +
+    '<div class="mt-chart-panel mt-note-panel" role="dialog" aria-label="新建笔记">' +
+      '<span class="mt-chart-grab"></span>' +
+      '<div class="mt-chart-head"><h3>新建笔记</h3>' +
+        '<button type="button" class="mt-chart-x" data-mtnote-close aria-label="关闭">✕</button></div>' +
+      '<div class="mt-note-fields">' +
+        '<label class="mt-note-field"><span>标题</span>' +
+          '<input id="mtNoteTitle" type="text" placeholder="一句话标题"></label>' +
+        '<label class="mt-note-field"><span>内容</span>' +
+          '<textarea id="mtNoteBody" rows="5" placeholder="记下没听懂的地方、想回看的一句…"></textarea></label>' +
+        '<label class="mt-note-field"><span>关联节目</span><select id="mtNoteShow">' +
+          '<option value="">不关联节目</option>' +
+          subs.map(sub => '<option value="' + esc(sub.key) + '"' + (sub.key === curKey ? ' selected' : '') + '>' +
+            esc(showByKey(sub.key)?.name || sub.name || sub.key) + '</option>').join('') +
+        '</select></label>' +
+      '</div>' +
+      '<div class="mt-note-actions">' +
+        '<button type="button" class="btn ghost" data-mtnote-close>取消</button>' +
+        '<button type="button" class="btn primary" id="mtNoteSave">保存笔记</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(sheet);
+  sheet.addEventListener('click', event => {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest('[data-mtnote-close]')) { mtNoteSheet(false); return; }
+    if (target.closest('#mtNoteSave')) {
+      const title = ($('mtNoteTitle')?.value || '').trim();
+      const body = ($('mtNoteBody')?.value || '').trim();
+      if (!title || !body) { showToast('标题和内容都要写一点。'); return; }
+      const key = $('mtNoteShow')?.value || '';
+      const show = key ? showByKey(key) : null;
+      app.notes.unshift({
+        id: 'n' + Date.now() + Math.random().toString(36).slice(2, 6), title, body,
+        show: show?.name || '', key,
+        t: key && key === (state.show || {}).slug ? Math.round(Number(audio.currentTime) || 0) : 0,
+        at: Date.now(),
+      });
+      writeJSON(NOTE_KEY, app.notes);
+      showToast('笔记已保存。');
+      mtNoteSheet(false);
+      paintNotesMobile();
+      return;
     }
-    setTimeout(() => { const input = $('noteTitle'); if (input) input.focus(); }, 60);
-  } else if (scrim) scrim.remove();
+  });
+  requestAnimationFrame(() => sheet.classList.add('on'));
+  setTimeout(() => { const input = $('mtNoteTitle'); if (input) input.focus(); }, 220);
 }
 
 /* ---------- 书签（原型 bookmarks()：引用卡列表 + 分享图标） ---------- */
@@ -2625,20 +2779,24 @@ function paintBookmarksMobile() {
 
   const items = Array.isArray(app.bookmarks) ? app.bookmarks.slice().reverse() : [];
   mtTopAction('bookmarks', '');
-  /* 书签整本来自文字稿的句子；模块关着时列表必然是空的。空态要说清原因并给出口，
-     别让「书签」这一页看起来像打不开。 */
+  /* 桌面 `.page-head` 在手机整块 display:none（实测 0×0），所以骨架里那句
+     「播放器里点 ☆ 收藏当前句」手机上根本不显示——不用在手机端改写它。
+     用户在手机上看到的唯二提示是下面这两个空态：必须写阅读页的真实入口。 */
+  /* 书签整本来自文字稿的句子；模块关着时新书签不会再产生。但**已经存下来的书签
+     仍然要列出**——「我的」页角标写着「书签 1」，点进来却是「启用文字稿模块」，
+     用户只会以为数据丢了（2026-12-06 扫描发现：me 显示 1 条、书签页是空态）。 */
   const subsOn = mtSubtitlesOn();
-  host.innerHTML = !subsOn
-    ? '<div class="mp-empty mp-empty-center">书签来自文字稿：在句子上点 ☆ 收藏当前句才会出现在这里。' +
-      '<div class="mp-empty-act"><button type="button" class="btn ghost" data-mt-pane="modules">启用文字稿模块</button></div></div>'
-    : (items.length
-      ? items.map(item => mtNoteCard(
-        'data-resume data-key="' + esc(item.key) + '" data-ep="' + esc(item.ep) + '" data-t="' + Number(item.t || 0) + '"',
-        '“' + (item.en || '') + '”',
-        [item.zh || ''],
-        mtIcon('i-note'),
-        [item.show || '', fmt ? fmt(Number(item.t) || 0) : ''].filter(Boolean).join(' · '))).join('')
-      : '<div class="mp-empty mp-empty-center">还没有书签。阅读页在句子上点 ☆ 收藏当前句，之后从这里跳回去。</div>');
+  host.innerHTML = items.length
+    ? items.map(item => mtNoteCard(
+      'data-resume data-key="' + esc(item.key) + '" data-ep="' + esc(item.ep) + '" data-t="' + Number(item.t || 0) + '"',
+      '“' + (item.en || '') + '”',
+      [item.zh || ''],
+      mtIcon('i-note'),
+      [item.show || '', fmt ? fmt(Number(item.t) || 0) : ''].filter(Boolean).join(' · '))).join('')
+    : (subsOn
+      ? '<div class="mp-empty mp-empty-center">还没有书签。阅读页点右上「⋯」→「收藏当前句」，之后从这里跳回去。</div>'
+      : '<div class="mp-empty mp-empty-center">书签来自文字稿：阅读页点右上「⋯」→「收藏当前句」才会出现在这里。' +
+        '<div class="mp-empty-act"><button type="button" class="btn ghost" data-mt-pane="modules">启用文字稿模块</button></div></div>');
 }
 
 /* 字幕（文字稿）模块开没开：书签、文字稿库这些入口都要按它决定「显示 / 说明」。 */
@@ -2652,21 +2810,269 @@ function mtSubtitlesOn() {
 /* 落到设置页的某一组：设置页是刚切过去的异步渲染，点一次常常还没长出芯片，
    所以按「直到 .settings-pane.active 真的是这一组」重试，而不是写死一次延时。 */
 function mtGotoSettingsPane(key) {
-  navigate('settings');
-  let tries = 0;
-  const tick = () => {
+  /* 已经在设置页就别再 navigate：applyRoute 会把列表重绘一遍、分组复位成第一组，
+     和这里要切的组抢同一个 .settings-pane.active —— 实测「去开启插件」点完停在
+     pane-play、分组视图退回了列表，看着像没反应。跨页进来（书签空态那种）才 navigate。 */
+  const route = mtHashArgs()[0] || 'home';
+  if (route !== 'settings') navigate('settings');
+  const apply = () => {
     const page = $('page-settings');
     const active = page && page.querySelector('.settings-pane.active');
-    const ok = !!active && active.id === 'pane-' + key;
-    if (!ok) {
-      try { lazyFn('17-mobile-nav', 'switchSettingsPane')(page, key); } catch (err) {}
-      try { lazyFn('17-mobile-nav', 'setSettingsMode')(page, key); } catch (err) {}
-      const chip = document.querySelector('[data-settings-anchor="' + key + '"]');
-      if (chip) { try { chip.click(); } catch (err) {} }
-    }
-    if (++tries < 8 && !ok) setTimeout(tick, 100);
+    if (active && active.id === 'pane-' + key) return true;
+    try { lazyFn('17-mobile-nav', 'switchSettingsPane')(page, key); } catch (err) { console.error(err); }
+    try { lazyFn('17-mobile-nav', 'setSettingsMode')(page, key); } catch (err) { console.error(err); }
+    const chip = document.querySelector('[data-settings-anchor="' + key + '"]');
+    if (chip) { try { chip.click(); } catch (err) { console.error(err); } }
+    const now = page && page.querySelector('.settings-pane.active');
+    return !!now && now.id === 'pane-' + key;
   };
+  if (apply()) return;
+  let tries = 0;
+  const tick = () => { if (!apply() && ++tries < 8) setTimeout(tick, 100); };
   setTimeout(tick, 0);
+}
+
+/* --------------------------------------------------------------------------
+ * 收听模式（#/listening）手机版 —— 对齐原型 modes()
+ *
+ * 原型那四张 .mode 卡就是「把一组设置打包」。但原型里的屏幕常亮 / 蓝牙键映射 /
+ * 播客封面动效这个 App 根本没有，照搬一句就等于「文案说的事界面做不到」；这里只
+ * 打包真实存在的三项：界面(appearance)、播完之后(cont)、睡眠定时(sleep)。
+ * 卡片高亮由这三项状态反推（不新增存储键，老数据不用迁移），三项对不上任何一张卡
+ * 就把四张全灭掉，并写明「现在是自定义组合」，不假装选中。
+ * -------------------------------------------------------------------------- */
+const MT_LISTEN_MODES = [
+  { id: 'focus', icon: 'i-book', name: '专注',
+    desc: '默认界面 + 播完即停：边听边读，听完这一集就收。',
+    tags: ['默认界面', '播完即停'], set: { appearance: 'default', cont: 'single', sleep: 'off' } },
+  { id: 'commute', icon: 'i-headphones', name: '通勤',
+    desc: '简洁驾驶：封面和芯片收起、播放键加大，播完接着下一集。',
+    tags: ['简洁驾驶', '连续播放'], set: { appearance: 'car', cont: 'continuous', sleep: 'off' } },
+  { id: 'sleep', icon: 'i-sleep', name: '睡眠',
+    desc: '默认界面 + 30 分钟定时：时间到自动暂停。',
+    tags: ['默认界面', '30 分钟定时'], set: { appearance: 'default', cont: 'single', sleep: '30' } },
+  { id: 'binge', icon: 'i-radio', name: '连听',
+    desc: '节目电台 + 自动下一集：顺着这一档节目一路往下听。',
+    tags: ['节目电台', '自动下一集'], set: { appearance: 'default', cont: 'radio', sleep: 'off' } },
+];
+const MT_SLEEP_CHIPS = [['15', '15 分钟'], ['30', '30 分钟'], ['45', '45 分钟'], ['60', '60 分钟'], ['end', '本集结束'], ['off', '关闭']];
+
+const mtListenApMap = () => layerObject('07-routes-pages', 'LISTEN_APPEARANCE');
+const mtListenCtMap = () => layerObject('07-routes-pages', 'LISTEN_CONTINUE');
+const mtSetAppearance = lazyFn('10-desktop-bridge-tail', 'setAppearance');
+const mtSetContinue = lazyFn('10-desktop-bridge-tail', 'setContinueMode');
+const mtSetSleep = lazyFn('10-desktop-bridge-tail', 'setSleep');
+const mtOfflineLabel = lazyFn('05-transport-transcript-nav', 'offlineLabel');
+const mtShowForOffline = lazyFn('05-transport-transcript-nav', 'showForOfflineKey');
+
+/* 当前三项 → 命中的那张卡；对不上返回 ''（自定义组合） */
+function mtListenModeNow() {
+  const sleepOn = !!(app.sleepUntil || app.sleepEnd);
+  const ap = app.appearance || 'default';
+  const ct = app.cont || 'single';
+  if (sleepOn) return (ap === 'default' && ct === 'single' && !app.sleepEnd) ? 'sleep' : '';
+  if (ap === 'car' && ct === 'continuous') return 'commute';
+  if (ap === 'default' && ct === 'radio') return 'binge';
+  if (ap === 'default' && ct === 'single') return 'focus';
+  return '';
+}
+
+function mtListenSleepText() {
+  if (app.sleepEnd) return '本集结束后暂停';
+  if (app.sleepUntil) {
+    return '将在 ' + new Date(app.sleepUntil).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + ' 暂停';
+  }
+  return '未设置';
+}
+
+let mtListenTickTimer = 0;
+/* 睡眠六档的选中态：和桌面 renderListening 同一口径（到分 ±1 才算「就是它」） */
+function mtSleepChipOn(value, remainMin) {
+  if (value === 'end') return !!app.sleepEnd;
+  if (value === 'off') return !app.sleepUntil && !app.sleepEnd;
+  return remainMin > 0 && Math.abs(remainMin - Number(value)) <= 1;
+}
+
+function mtListenSchedule() {
+  clearTimeout(mtListenTickTimer);
+  mtListenTickTimer = 0;
+  if (!app.sleepUntil) return;
+  mtListenTickTimer = setTimeout(mtListenTick, 20000);
+}
+
+/* 停在页上时睡眠倒计时只显示到分：每 20 秒只改状态文字与 chip 选中态，
+   绝不整页重画 —— 重画会再调本函数，previous 版本就是这样把栈打爆的
+   （paint → tick → paint，Uncaught RangeError: Maximum call stack size exceeded）。 */
+function mtListenTick() {
+  mtListenTickTimer = 0;
+  const page = $('page-listening');
+  if (!page || !page.classList.contains('active') || !app.sleepUntil) return;
+  const remainMin = (app.sleepUntil - Date.now()) / 60000;
+  if (remainMin <= 0) {
+    // 到点：运行时会在 1 秒内清掉 sleepUntil，等它清完再整页重画一次（paint 只会排下一次 tick）
+    setTimeout(() => { if (page.classList.contains('active')) paintListeningMobile(); }, 1500);
+    return;
+  }
+  const hint = $('mtSleepHint');
+  if (hint) hint.textContent = mtListenSleepText();
+  document.querySelectorAll('#mtListeningBody [data-mtsleep]').forEach(btn => {
+    const on = mtSleepChipOn(btn.dataset.mtsleep, remainMin);
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  mtListenSchedule();
+}
+
+function paintListeningMobile() {
+  if (!isMobile()) return;
+  const page = $('page-listening');
+  if (!page) return;
+  page.classList.add('mt-native');
+  let host = $('mtListeningBody');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'mtListeningBody';
+    host.className = 'mt-home-body';
+    page.appendChild(host);
+  }
+  host.hidden = false;
+  mtTopAction('listening', '');
+
+  const now = mtListenModeNow();
+  const apMap = mtListenApMap();
+  const ctMap = mtListenCtMap();
+
+  // 原型 .mode：图标块 + 名称 + 说明 + tag 组 + 右侧单选圈
+  const modeHTML = MT_LISTEN_MODES.map(mode => {
+    const on = now === mode.id;
+    return '<button type="button" class="mp-mode' + (on ? ' on' : '') + '" role="radio" aria-checked="' + on +
+      '" data-mtmode="' + mode.id + '">' +
+      '<span class="mm-ic">' + mtIcon(mode.icon) + '</span>' +
+      '<span class="mm-b"><span class="mm-n">' + esc(mode.name) + '</span>' +
+      '<span class="mm-d">' + esc(mode.desc) + '</span>' +
+      '<span class="mm-p">' + mode.tags.map(t => '<span>' + esc(t) + '</span>').join('') + '</span></span>' +
+      '<span class="mm-r" aria-hidden="true"></span></button>';
+  }).join('');
+
+  const optHTML = (attr, key, meta, on) =>
+    '<button type="button" class="mp-opt' + (on ? ' on' : '') + '" role="radio" aria-checked="' + on +
+      '" data-' + attr + '="' + esc(key) + '">' +
+      '<span class="mm-b"><span class="mm-n">' + esc(meta.name) + '</span>' +
+      '<span class="mm-d">' + esc(meta.desc) + '</span></span>' +
+      '<span class="mm-r" aria-hidden="true"></span></button>';
+
+  const apActive = app.appearance || 'default';
+  const ctActive = app.cont || 'single';
+  // 「隐藏正文」是桌面说的事实（桌面正文就在同一屏）；手机上正文在阅读页，
+  // 简洁驾驶收起的是封面与芯片、放大的是播放键，只有这一条说明得换成本屏幕真做的事。
+  const apDesc = { car: '收起封面和功能芯片、放大播放键，开车或走路时一眼看清。' };
+  const apRows = Object.keys(apMap).map(key => optHTML('mtappearance', key,
+    { name: apMap[key].name, desc: apDesc[key] || apMap[key].desc }, apActive === key)).join('');
+  const ctRows = Object.keys(ctMap).map(key => optHTML('mtcont', key, ctMap[key], ctActive === key)).join('');
+
+  const remainMin = app.sleepUntil ? (app.sleepUntil - Date.now()) / 60000 : -1;
+  const chips = MT_SLEEP_CHIPS.map(([value, label]) => {
+    const on = mtSleepChipOn(value, remainMin);
+    return '<button type="button" class="mp-chip' + (on ? ' on' : '') + '" data-mtsleep="' + value +
+      '" aria-pressed="' + on + '">' + esc(label) + '</button>';
+  }).join('');
+
+  // 播放列表 / 离线单集：手机上这两页没有别的入口，继续挂在本页（点播走 10 层的既有委托）
+  const playlists = Array.isArray(app.playlists) ? app.playlists : [];
+  /* 播放列表行不用 mtListRow：那一行右端自带一个播放圆钮，再跟一颗删除 ✕ 就成了
+     两个动作挤在右端。整行本身就是「播放」，右端只留 ✕。
+     也不用 data-play-playlist —— 那条委托走 playPlaylist(id) 会弹 window.confirm
+     （系统白底窗，手机上一按就卡住 WebView 的 JS 线程），这里自己调带 skipConfirm 的版本。 */
+  const plHTML = playlists.length
+    ? playlists.map(list => {
+      const first = list.items && list.items[0];
+      const show = first ? showByKeySafe(first.key) : null;
+      const meta = (first ? '首集 ' + (first.title || '') : '空列表') + ' · ' + (list.items.length || 0) + ' 集';
+      return '<div class="mp-plrow">' +
+        '<button type="button" class="mp-lrow" data-mtplplay="' + esc(list.id) + '">' +
+          coverHTML(show || {}, 'mp-lart', 96) +
+          '<span class="mp-lmain"><span class="mp-lt">' + esc(list.name) + '</span>' +
+          '<span class="mp-lm"><span>' + esc(meta) + '</span></span></span></button>' +
+        '<button type="button" class="mp-plrow-del" data-del-playlist="' + esc(list.id) +
+        '" aria-label="删除播放列表「' + esc(list.name) + '」">' + mtIcon('i-close') + '</button></div>';
+    }).join('')
+    : '<div class="mp-note">还没有播放列表。在单集页点「加入列表」就能建一个，这里会列出来。</div>';
+
+  const offline = offlineEntries();
+  const offHTML = offline.length
+    ? offline.map(rec => mtListRow('data-play-offline="' + esc(rec.key) + '"', mtShowForOffline(rec.key) || null,
+      mtOfflineLabel(rec.key), [fmtBytes(Number(rec.size) || 0), rec.hasTranscript ? '含文字稿' : '仅音频'])).join('')
+    : '<div class="mp-note">还没有下载的单集。在单集页点「下载」，断网也能听。</div>';
+
+  const customNote = now ? ''
+    : '<div class="mp-note">现在这组设置不对应任何一种模式：界面、播完之后、睡眠定时可以单独改。</div>';
+
+  try {
+    host.innerHTML =
+      // 顶栏返回条已经写着「收听模式」，这里不再重复一遍大标题（原型 modes() 也是直接进卡片）
+      '<div class="mp-sec first">' + modeHTML + customNote + '</div>' +
+      '<div class="mp-sec"><div class="mp-head"><h2>界面</h2><span class="mp-sec-hint">正文与底栏怎么显示</span></div>' +
+        '<div class="mp-opts">' + apRows + '</div></div>' +
+      '<div class="mp-sec"><div class="mp-head"><h2>播完之后</h2><span class="mp-sec-hint">自动续播到哪里</span></div>' +
+        '<div class="mp-opts">' + ctRows + '</div></div>' +
+      '<div class="mp-sec"><div class="mp-head"><h2>睡眠定时</h2><span class="mp-sec-hint" id="mtSleepHint">' +
+        esc(mtListenSleepText()) + '</span></div>' +
+        '<div class="mp-chips">' + chips + '</div></div>' +
+      '<div class="mp-sec"><div class="mp-head"><h2>播放列表</h2><span class="mp-sec-hint">' +
+        esc(playlists.length ? playlists.length + ' 个列表' : '保存在本机') + '</span></div>' + plHTML + '</div>' +
+      '<div class="mp-sec"><div class="mp-head"><h2>离线单集</h2><span class="mp-sec-hint">' +
+        esc(offline.length ? offline.length + ' 集 · 断网也能听' : '断网也能听') + '</span></div>' + offHTML + '</div>' +
+      '<div class="mp-sec"><div class="mp-listen-note">模式只是把一组设置打包：切换时界面、播完之后、睡眠定时一起改，之后随时可以单独调。</div></div>';
+  } catch (err) {
+    host.textContent = 'ERR ' + err.message;
+  }
+  mtListenSchedule();
+}
+
+function mtListenApplyMode(id) {
+  const mode = MT_LISTEN_MODES.find(item => item.id === id);
+  if (!mode) return;
+  // 点已经选中的那张：不重跑一遍设置（睡眠那张会把 30 分钟重新计起，等于偷偷又续了一段）
+  if (mtListenModeNow() === id) { showToast('已经是「' + mode.name + '」模式，设置没变。'); return; }
+  mtSetAppearance(mode.set.appearance);
+  mtSetContinue(mode.set.cont);
+  mtSetSleep(mode.set.sleep);
+  // 三个 setter 各自会弹 toasts（同一个 toast 元素，后写的盖前一个），最后这条留下
+  showToast('已切换到「' + mode.name + '」：界面、播完之后、睡眠定时一起改了。');
+  paintListeningMobile();
+}
+
+/* 点「播放」后手机上什么都不动：桌面把这个动作交给侧栏/底栏，手机没有那层。
+   与 16 层处理 data-play-episode 的做法一致，等真正切集完成再进播放页。 */
+function mtGotoPlayerSoon(ms) {
+  setTimeout(() => {
+    if (String(location.hash || '').indexOf('#/player') === 0) return;
+    const cur = mtPcCurrent();
+    if (!cur || !cur.slug || !cur.ep || !cur.ep.id) return;
+    location.hash = '#/player/' + encodeURIComponent(cur.slug) + '/' + encodeURIComponent(cur.ep.id);
+  }, ms || 650);
+}
+
+function bindListeningMobile(host) {
+  host.addEventListener('click', event => {
+    const modeBtn = event.target.closest('[data-mtmode]');
+    if (modeBtn) { mtListenApplyMode(modeBtn.dataset.mtmode); return; }
+    const apBtn = event.target.closest('[data-mtappearance]');
+    if (apBtn) { mtSetAppearance(apBtn.dataset.mtappearance); paintListeningMobile(); return; }
+    const ctBtn = event.target.closest('[data-mtcont]');
+    if (ctBtn) { mtSetContinue(ctBtn.dataset.mtcont); paintListeningMobile(); return; }
+    const sleepBtn = event.target.closest('[data-mtsleep]');
+    if (sleepBtn) { mtSetSleep(sleepBtn.dataset.mtsleep); paintListeningMobile(); return; }
+    // 这两个按钮的动作由 10 层的 document 委托执行，这里只负责「点完进播放页 / 重画」
+    if (event.target.closest('[data-play-offline]')) { mtGotoPlayerSoon(650); return; }
+    const plBtn = event.target.closest('[data-mtplplay]');
+    if (plBtn) {
+      try { lazyFn('05-transport-transcript-nav', 'playPlaylist')(plBtn.dataset.mtplplay, true); } catch (err) { console.error(err); }
+      mtGotoPlayerSoon(900);
+      return;
+    }
+    if (event.target.closest('[data-del-playlist]')) { setTimeout(() => paintListeningMobile(), 200); }
+  });
 }
 
 function paintInboxMobile() {
@@ -2915,7 +3321,7 @@ function paintQueueMobile() {
             '</button>' +
             '<button type="button" class="mp-qx" data-remove-queue="' + index + '" aria-label="移出队列">' + mtIcon('i-close') + '</button>' +
           '</div>' +
-        '</div>').join('') : '<div class="mp-empty">队列是空的。在播客或单集页点「＋ 队列」。</div>') +
+        '</div>').join('') : '<div class="mp-empty">队列是空的。在单集页点「加入队列」，或在播客页的单集行点「队列」。</div>') +
     '</div>' +
     '<div class="mp-qnote">' + mtIcon('i-info') + '<span>队列播完后自动停止。拖动 <i class="mp-qnote-handle">' + MP_SORT + '</i> 可调整顺序。</span></div>';
 
@@ -3136,12 +3542,168 @@ function paintRadioMobile() {
   if (sub) sub.textContent = rows.length + ' 个台 · ' + favCount + ' 个收藏';
 }
 
+/* ---------- 添加电台浮层（原型 addStation，app.js:782） ----------
+   「添加 ›」原来调 radioOpen()——只是把本页重画一遍，既没有添加界面也没有 toast，
+   hash 不变、看起来就是死键。原型这里是浮层：搜索 / 按城市浏览 / 粘贴直播流地址 /
+   从 OPML 导入。真功能都在 20-radio（radioAddMine / radioImportMine / radioSavePrefs）。 */
+function mtRadioAddSheet() {
+  const old = $('mtRadioAdd');
+  if (old) old.remove();
+  const store = lazyFn('20-radio', 'radioStore') || {};
+  const rows = Array.isArray(store.rows) ? store.rows : [];
+  // 「按城市浏览」列出当前已加载电台里真实存在的国家，点了就切该国的榜单
+  const cities = [];
+  rows.forEach(station => {
+    const code = String(station.code || '').toUpperCase();
+    const name = String(station.country || '').trim();
+    if (!code || !name || cities.length >= 6 || cities.some(it => it.code === code)) return;
+    cities.push({ code, name });
+  });
+  const sheet = document.createElement('div');
+  sheet.id = 'mtRadioAdd';
+  sheet.className = 'mt-ras';
+  sheet.innerHTML =
+    '<div class="mt-ras-scrim" data-ras-close></div>' +
+    '<div class="mt-ras-panel" role="dialog" aria-label="添加电台">' +
+      '<div class="mt-ras-grab" aria-hidden="true"></div>' +
+      '<div class="mt-ras-head"><h3>添加电台</h3>' +
+        '<button type="button" class="mt-ras-x" data-ras-close aria-label="关闭">' + mtIcon('i-close') + '</button></div>' +
+      '<div class="mt-ras-q"><div class="mp-field">' + MP_SEARCH +
+        '<input id="mtRasQuery" placeholder="搜索电台名、城市或频率" autocomplete="off"></div></div>' +
+      '<div class="mt-ras-results" id="mtRasResults" hidden></div>' +
+      '<div class="mt-ras-acts" id="mtRasActs">' +
+        '<button type="button" class="mt-ras-act" data-ras="stream"><span class="mt-ras-ic">' + mtIcon('i-link') + '</span>' +
+          '<span class="mp-step-t"><b>粘贴直播流地址</b><small>m3u8 / Icecast / Shoutcast</small></span>' + MP_CHEV + '</button>' +
+        '<button type="button" class="mt-ras-act" data-ras="city"><span class="mt-ras-ic">' + mtIcon('i-radio') + '</span>' +
+          '<span class="mp-step-t"><b>按城市浏览</b><small>' + esc(cities.length ? cities.slice(0, 4).map(it => it.name).join(' · ') : '伦敦 · 纽约 · 巴黎 · 东京 · 悉尼') + '</small></span>' + MP_CHEV + '</button>' +
+        '<button type="button" class="mt-ras-act" data-ras="opml"><span class="mt-ras-ic">' + mtIcon('i-db') + '</span>' +
+          '<span class="mp-step-t"><b>从 OPML 导入</b><small>从其他播放器迁移电台列表</small></span>' + MP_CHEV + '</button>' +
+      '</div>' +
+      '<div class="mt-ras-form" id="mtRasForm" hidden>' +
+        '<input id="mtRasName" placeholder="电台名称" autocomplete="off">' +
+        '<input id="mtRasUrl" placeholder="直播流地址 https://…" inputmode="url" autocapitalize="off" autocomplete="off">' +
+        '<button type="button" class="mt-ras-add" id="mtRasAdd">加入我的电台</button>' +
+      '</div>' +
+      '<div class="mt-ras-cities" id="mtRasCities" hidden></div>' +
+      '<input type="file" id="mtRasFile" accept=".opml,.xml,application/xml,text/xml" hidden>' +
+    '</div>';
+  document.body.appendChild(sheet);
+  const close = () => {
+    if (sheet.classList.contains('mt-ras-out')) return;
+    sheet.classList.add('mt-ras-out');
+    setTimeout(() => sheet.remove(), 220);
+  };
+  const panel = sheet.querySelector('.mt-ras-panel');
+  const query = sheet.querySelector('#mtRasQuery');
+  const results = sheet.querySelector('#mtRasResults');
+  const acts = sheet.querySelector('#mtRasActs');
+  const form = sheet.querySelector('#mtRasForm');
+  const cityBox = sheet.querySelector('#mtRasCities');
+  const file = sheet.querySelector('#mtRasFile');
+
+  const paintResults = () => {
+    const q = String(query.value || '').trim().toLowerCase();
+    if (!q) { results.hidden = true; results.innerHTML = ''; return; }
+    const hit = rows.filter(station => (
+      String(station.name || '').toLowerCase().includes(q) ||
+      String(station.country || '').toLowerCase().includes(q) ||
+      String(station.lang || '').toLowerCase().includes(q) ||
+      (Array.isArray(station.tags) ? station.tags.join(' ') : '').toLowerCase().includes(q)
+    )).slice(0, 8);
+    results.hidden = false;
+    results.innerHTML = hit.length
+      ? hit.map((station, i) => '<button type="button" class="mt-ras-hit" data-ras-hit="' + i + '">' +
+          '<span class="mt-ras-hitn">' + esc(station.name || '') + '</span>' +
+          '<span class="mt-ras-hitm">' + esc([station.country, station.bitrate ? station.bitrate + ' kbps' : ''].filter(Boolean).join(' · ')) + '</span></button>').join('')
+      : '<div class="mt-ras-empty">这一页里没有匹配的台。换「粘贴直播流地址」直接加。</div>';
+    results.dataset.hit = JSON.stringify(hit.map(station => station.id));
+  };
+
+  sheet.addEventListener('click', event => {
+    if (event.target.closest('[data-ras-close]')) { close(); return; }
+    const hit = event.target.closest('[data-ras-hit]');
+    if (hit) {
+      let ids = [];
+      try { ids = JSON.parse(results.dataset.hit || '[]'); } catch (err) {}
+      const station = rows.find(item => item.id === ids[Number(hit.dataset.rasHit)]);
+      if (station) {
+        close();
+        try { lazyFn('20-radio', 'radioPlay')(station); } catch (err) {}
+        paintRadioMobile();
+      }
+      return;
+    }
+    const act = event.target.closest('[data-ras]');
+    if (act) {
+      const kind = act.dataset.ras;
+      if (kind === 'stream') {
+        acts.hidden = true;
+        form.hidden = false;
+        results.hidden = true;
+        const name = sheet.querySelector('#mtRasName');
+        if (name) name.focus();
+        return;
+      }
+      if (kind === 'city') {
+        if (!cities.length) { showToast('还没有加载到电台，先回列表刷新一下'); return; }
+        acts.hidden = true;
+        cityBox.hidden = false;
+        cityBox.innerHTML = '<div class="mt-ras-cityhint">选一个国家，切到那个国家的榜单</div>' +
+          cities.map(it => '<button type="button" class="mt-ras-city" data-ras-city="' + esc(it.code) + '">' + esc(it.name) + '</button>').join('');
+        return;
+      }
+      if (kind === 'opml') { try { file.click(); } catch (err) {} }
+      return;
+    }
+    const city = event.target.closest('[data-ras-city]');
+    if (city) {
+      try {
+        lazyFn('20-radio', 'radioSavePrefs')({ country: city.dataset.rasCity, tab: 'top' });
+        lazyFn('20-radio', 'radioLoad')();
+      } catch (err) {}
+      close();
+      paintRadioMobile();
+    }
+  });
+
+  if (query) query.addEventListener('input', paintResults);
+  const addBtn = sheet.querySelector('#mtRasAdd');
+  if (addBtn) {
+    addBtn.addEventListener('click', () => {
+      const name = sheet.querySelector('#mtRasName');
+      const url = sheet.querySelector('#mtRasUrl');
+      let ok = false;
+      try { ok = !!lazyFn('20-radio', 'radioAddMine')(name ? name.value : '', url ? url.value : ''); } catch (err) {}
+      if (!ok) return;
+      showToast('已加入我的电台。');
+      close();
+      paintRadioMobile();
+    });
+  }
+  if (file) {
+    file.addEventListener('change', () => {
+      const picked = file.files && file.files[0];
+      if (!picked) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        let added = 0;
+        try { added = Number(lazyFn('20-radio', 'radioImportMine')(String(reader.result || ''))) || 0; } catch (err) {}
+        file.value = '';
+        if (added) { close(); paintRadioMobile(); }
+      };
+      reader.onerror = () => { showToast('读取文件失败。'); file.value = ''; };
+      reader.readAsText(picked);
+    });
+  }
+  void panel;
+}
+
 function bindRadioMobile(host) {
   /* 电台被停掉（含死链看门狗）时把这一页的状态擦掉，不然还挂着「正在听」 */
   if (!document.body.dataset.mtRadioStop) {
     document.body.dataset.mtRadioStop = '1';
     document.addEventListener('myt:radio-stop', () => {
-      if (isMobile() && routeHash().indexOf('radio') > -1) paintRadioMobile();
+      if (isMobile() && mtHashArgs()[0] === 'radio') paintRadioMobile();
     });
   }
   host.addEventListener('click', event => {
@@ -3161,7 +3723,7 @@ function bindRadioMobile(host) {
       return;
     }
     if (event.target.closest('[data-radio-add]')) {
-      try { lazyFn('20-radio', 'radioOpen')(); } catch (err) {}
+      try { mtRadioAddSheet(); } catch (err) { console.error(err); }
     }
   });
 }
@@ -3260,8 +3822,25 @@ function paintSettingsListMobile() {
     try {
       lazyFn('17-mobile-nav', 'switchSettingsPane')(page, key);
       lazyFn('17-mobile-nav', 'setSettingsMode')(page, key);
+      mtPanePluginHint(page, key);
     } catch (err) {}
   };
+}
+
+/* 字幕插件关着时，「文字稿与字幕 / AI 接口」这些分组里的开关改了不生效。
+   桌面靠「静默改落到插件分组」提示，手机上那等于「点它却去了别处」——分组照常进，
+   顶部挂一条说明 + 直达插件的出口（data-mt-pane 走 mtGotoSettingsPane）。 */
+function mtPanePluginHint(page, key) {
+  if (!page || !['reader', 'study', 'models'].includes(key)) return;
+  const pane = page.querySelector('#pane-' + key);
+  if (!pane) return;
+  pane.querySelectorAll(':scope > .mt-pane-hint').forEach(el => el.remove());
+  if (mtSubtitlesOn()) return;
+  const hint = document.createElement('div');
+  hint.className = 'mt-pane-hint';
+  hint.innerHTML = '<span>这些设置要开启「文字稿」插件才会生效。</span>' +
+    '<button type="button" class="mt-pane-hint-go" data-mt-pane="plugins">去开启插件</button>';
+  pane.prepend(hint);
 }
 
 function paintMeCounts() {
@@ -3270,7 +3849,10 @@ function paintMeCounts() {
   putCount('meSubCount', app.subs.length);
   putCount('meListenedCount', listened);
   putCount('meQueueCount', app.queue.length);
-  putCount('meHistoryCount', Object.keys(app.played || {}).length);
+  /* 「历史」数字必须和历史页同一个数据源：历史页列的是 progress（有播放位置的单集），
+     原来这里读 app.played（听完标记集合），真实设备上会出现「我的 · 历史 0」而
+     历史页里明明有 4 条 —— 用户点进去只会以为是丢了数据。 */
+  putCount('meHistoryCount', listened);
   putCount('meFavCount', app.favorites.size);
   putCount('meNotesCount', app.notes.length);
   putCount('meInboxCount', app.inbox.length);
@@ -3395,6 +3977,11 @@ function syncMobileShell(page) {
     if (epHost && !epHost.dataset.mtBound) { epHost.dataset.mtBound = '1'; bindEpisodeMobile(epHost); }
   }
   if (page === 'stats') paintStatsMobile();
+  if (page === 'listening') {
+    paintListeningMobile();
+    const listenHost = $('mtListeningBody');
+    if (listenHost && !listenHost.dataset.mtBound) { listenHost.dataset.mtBound = '1'; bindListeningMobile(listenHost); }
+  }
   if (document.body.classList.contains('reader-open')) mtReaderPaint();
   if (page === 'favorites') {
     requestAnimationFrame(() => paintFavoritesMobile());

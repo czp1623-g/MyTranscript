@@ -15,10 +15,13 @@ export function initMobileGestures() {
   const onPlayerPage = () => String(location.hash || '').indexOf('#/player') === 0;
 
   /* 手机上点「播放」必须进播放页：桌面靠面板/侧栏承接，手机没有那层，
-     点了只出声或者干脆没反应，用户会以为按钮坏了。 */
+     点了只出声或者干脆没反应，用户会以为按钮坏了。
+     `[data-resume]`（历史行、书签卡）同样要进播放页——桌面上它只把播放器换成那一集、
+     面板在侧栏里；手机上点完屏幕一动不动（hash 不变、也没有可见播放器），
+     2026-12-06 扫描书签页时复现：卡片在、点了像没反应。 */
   document.addEventListener('click', event => {
     if (!isMobileUI() || onPlayerPage()) return;
-    const el = event.target.closest && event.target.closest('[data-play-episode]');
+    const el = event.target.closest && event.target.closest('[data-play-episode],[data-resume]');
     if (!el || !el.dataset.key || !el.dataset.ep) return;
     const key = el.dataset.key;
     const ep = el.dataset.ep;

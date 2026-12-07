@@ -199,8 +199,11 @@ function resetSidebarSettings() {
   showToast('侧边栏已恢复默认。');
 }
 function openSettingsPane(pane, options = {}) {
-  if (!options.force) {
-    
+  /* 桌面：字幕插件关着时这三个分组基本是空的，落到「插件」分组引导去开启。
+     手机端不能这样改道：pane 里的字号 / 行距 / 阅读宽度 / 接口配置本来就有用，
+     改道后用户点「文字稿与字幕」却停在「插件」，看着就是「点它却去了别处」。
+     手机在分组内挂一条说明（21-mobile-shell 的 mtPanePluginHint）。 */
+  if (!options.force && document.documentElement.dataset.ui !== 'mobile') {
     if (!subtitlePluginOn() && ['reader', 'study', 'models'].includes(pane)) pane = 'plugins';
   }
   document.querySelectorAll('#settingsMenu button').forEach(button => button.classList.toggle('active', button.dataset.pane === pane));

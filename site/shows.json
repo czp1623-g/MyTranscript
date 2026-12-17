@@ -2,90 +2,199 @@
   {
     "slug": "how-we-made-your-mother",
     "name": "How We Made Your Mother",
+    "author": "Audacy & Josh Radnor and Craig Thomas",
     "feed": "how-we-made-your-mother/feed.xml",
-    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/hwmym"
+    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/hwmym",
+    "categories": [
+      "TV & Film",
+      "TV Reviews"
+    ],
+    "language": "en"
   },
   {
     "slug": "office-ladies",
     "name": "Office Ladies",
+    "author": "Audacy & Jenna Fischer and Angela Kinsey",
     "feed": "office-ladies/feed.xml",
-    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/office-ladies"
+    "origin": "https://rss.amperwave.net/v2/feed/audacynetwork/office-ladies",
+    "categories": [
+      "Comedy",
+      "TV & Film"
+    ],
+    "language": "en"
   },
   {
     "slug": "smartless",
     "name": "SmartLess",
+    "author": "Jason Bateman, Sean Hayes, Will Arnett",
     "feed": "smartless/feed.xml",
-    "origin": "https://feeds.simplecast.com/hNaFxXpO"
+    "origin": "https://feeds.simplecast.com/hNaFxXpO",
+    "categories": [
+      "Comedy",
+      "Education",
+      "Society & Culture"
+    ],
+    "language": "en"
   },
   {
     "slug": "99%-invisible",
     "name": "99% Invisible",
     "feed": "99%25-invisible/feed.xml",
-    "origin": "https://feeds.simplecast.com/BqbsxVfO"
+    "origin": "https://feeds.simplecast.com/BqbsxVfO",
+    "categories": [
+      "Arts",
+      "Design"
+    ],
+    "language": "en-us"
   },
   {
     "slug": "the-rest-is-history",
     "name": "The Rest Is History",
+    "author": "Goalhanger",
     "feed": "the-rest-is-history/feed.xml",
-    "origin": "https://feeds.megaphone.fm/GLT4787413333"
+    "origin": "https://feeds.megaphone.fm/GLT4787413333",
+    "categories": [
+      "History"
+    ],
+    "language": "en"
   },
   {
     "slug": "the-pragmatic-engineer",
     "name": "The Pragmatic Engineer",
-    "feed": null
+    "feed": null,
+    "categories": [
+      "Technology",
+      "Business"
+    ],
+    "language": "en"
   },
   {
     "slug": "algorithms-data-structures-programs",
     "name": "Algorithms + Data Structures = Programs",
+    "author": "Conor Hoekstra, Bryce Adelstein Lelbach & Ben Deane",
     "feed": "algorithms-data-structures-programs/feed.xml",
-    "origin": "https://rss.buzzsprout.com/1501960.rss"
+    "origin": "https://rss.buzzsprout.com/1501960.rss",
+    "categories": [
+      "Technology"
+    ],
+    "language": "en-us"
   },
   {
     "slug": "programming-throwdown",
     "name": "Programming Throwdown",
+    "author": "Patrick Wheeler and Jason Gauci",
     "feed": "programming-throwdown/feed.xml",
-    "origin": "https://feeds.feedburner.com/ProgrammingThrowdown"
+    "origin": "https://feeds.feedburner.com/ProgrammingThrowdown",
+    "categories": [
+      "Education",
+      "How To",
+      "News",
+      "Tech News"
+    ],
+    "language": "en-us"
   },
   {
     "slug": "hidden-brain",
     "name": "Hidden Brain",
+    "author": "Hidden Brain, Shankar Vedantam",
     "feed": "hidden-brain/feed.xml",
-    "origin": "https://feeds.simplecast.com/kwWc0lhf"
+    "origin": "https://feeds.simplecast.com/kwWc0lhf",
+    "categories": [
+      "Science",
+      "Social Sciences",
+      "Arts",
+      "Performing Arts"
+    ],
+    "language": "en"
   },
   {
     "slug": "speaking-of-psychology",
     "name": "Speaking of Psychology",
+    "author": "American Psychological Association",
     "feed": "speaking-of-psychology/feed.xml",
-    "origin": "https://feeds.megaphone.fm/AMERICANPSYCHOLOGICALASSOCIATION9933181801"
+    "origin": "https://feeds.megaphone.fm/AMERICANPSYCHOLOGICALASSOCIATION9933181801",
+    "categories": [
+      "Science",
+      "Life Sciences",
+      "Health & Fitness",
+      "Mental Health"
+    ],
+    "language": "en"
   },
   {
     "slug": "the-psychology-of-your-20s",
     "name": "The Psychology of your 20s",
+    "author": "iHeartPodcasts",
     "feed": "the-psychology-of-your-20s/feed.xml",
-    "origin": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/bc44988a-a82a-4291-ab8b-afdd01187fa8/39e2f432-53df-43b8-a7b9-afdd01187fc4/podcast.rss"
+    "origin": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/bc44988a-a82a-4291-ab8b-afdd01187fa8/39e2f432-53df-43b8-a7b9-afdd01187fc4/podcast.rss",
+    "categories": [
+      "Health & Fitness",
+      "Mental Health",
+      "Fitness",
+      "Education",
+      "Self-Improvement",
+      "How To",
+      "Science",
+      "Social Sciences",
+      "Society & Culture",
+      "Relationships"
+    ],
+    "language": "en"
   },
   {
     "slug": "the-aspiring-psychologist-podcast",
     "name": "The Aspiring Psychologist Podcast",
+    "author": "Dr Marianne Trent",
     "feed": "the-aspiring-psychologist-podcast/feed.xml",
-    "origin": "https://the-aspiring-psychologist.captivate.fm/rssfeed"
+    "origin": "https://the-aspiring-psychologist.captivate.fm/rssfeed",
+    "categories": [
+      "Science",
+      "Social Sciences",
+      "Health & Fitness",
+      "Mental Health",
+      "Education",
+      "How To"
+    ],
+    "language": "en"
   },
   {
     "slug": "the-taproot-podcast",
     "name": "The Taproot Podcast",
+    "author": "https://www.GetTherapyBirmingham.com",
     "feed": "the-taproot-podcast/feed.xml",
-    "origin": "https://feed.podbean.com/GetTherapyBirmingham/feed.xml"
+    "origin": "https://feed.podbean.com/GetTherapyBirmingham/feed.xml",
+    "categories": [
+      "Health & Fitness",
+      "Mental Health",
+      "Alternative Health",
+      "Arts"
+    ],
+    "language": "en"
   },
   {
     "slug": "casefile-true-crime",
     "name": "Casefile True Crime",
+    "author": "Casefile Presents",
     "feed": "casefile-true-crime/feed.xml",
-    "origin": "https://audioboom.com/channels/4940872.rss"
+    "origin": "https://audioboom.com/channels/4940872.rss",
+    "categories": [
+      "True Crime",
+      "Society & Culture",
+      "Documentary",
+      "History"
+    ],
+    "language": "en"
   },
   {
     "slug": "the-daily",
     "name": "The Daily",
+    "author": "The New York Times",
     "feed": "the-daily/feed.xml",
-    "origin": "https://feeds.simplecast.com/54nAGcIl"
+    "origin": "https://feeds.simplecast.com/54nAGcIl",
+    "categories": [
+      "News",
+      "Daily News"
+    ],
+    "language": "en"
   }
 ]

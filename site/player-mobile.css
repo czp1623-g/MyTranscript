@@ -59,9 +59,11 @@
   --variant: #6f6c67;
   --line: #e7e3da;
   --line-strong: #d8d3c7;
-  --primary: #d9442b;
+  /* 白字压 #d9442b 只有 4.36:1、压 #fbfaf7 4.18:1（AA 4.5 差一口气）；压深一档到
+     #cf3c24 = 白字 4.86:1 / 浅底 4.65:1，肉眼几乎看不出色差，但正文级文字达标。 */
+  --primary: #cf3c24;
   --on-primary: #ffffff;
-  --accent: #d9442b;
+  --accent: #cf3c24;
   /* 强调**文字**色：要能压在 --bg（#fbfaf7）与 --accent-container（#fbe7e2）上读出来。
      压在白字上的场景（实心强调底钮）用 --on-primary，别用这个。
      原来是 #ffffff，导致「‹ 返回设置列表」「.chip.active」这类纯文字在米色底上完全看不见。 */
@@ -171,9 +173,21 @@ html[data-scheme="dark"] {
 *::after { box-sizing: border-box; }
 
 /* 根文档不滚动：滚动只发生在 #shellMain / 抽屉 / 逐字稿这几个内部容器里。
-   根文档一旦可滚，安卓 WebView 会沿屏幕左缘画一条原生滚动条（::-webkit-scrollbar 关不掉）。 */
+   理由不是「安卓 WebView 会在左缘画滚动条」——真机左缘那条灰竖条是手机系统自己的功能，
+   与应用无关，别再去 CSS 里关它（关不掉，也不该关）。真正的理由是 app 外壳不该跟着
+   内容滚走：`overflow:hidden` 只挡住用户滚动，程序化 scrollIntoView 仍能把文档/挂载容器
+   推走；这里用 fixed + clip 把根与挂载器彻底钉死。 */
 html,
-body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overflow: clip;
+  overscroll-behavior: none;
+}
 
 body {
   font-family: var(--font);
@@ -191,7 +205,8 @@ body {
 
 img { max-width: 100%; }
 svg { display: block; }
-/* 手机不需要可见滚动条：安卓 WebView 的浮层滑块会在内容旁留一条灰杠 */
+/* 应用内的滚动容器不画滚动条：芯片行、逐字稿、面板这类横/竖向滚动区只靠滑动操作，
+   留一条滑块纯属视觉噪音（真机左缘那条灰色竖条是系统 UI，不在这里管） */
 * { scrollbar-width: none; -ms-overflow-style: none; }
 *::-webkit-scrollbar { width: 0; height: 0; }
 /* 图标雪碧图只是数据源，不占位（默认 svg 会撑出 150px 高，把整个 app 推下去） */
@@ -550,7 +565,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 /* ---------- 03 外壳 ---------- */
-#shellMount { height: 100%; overflow: hidden; }
+#shellMount { height: 100%; overflow: hidden; overflow: clip; }
 .app {
   position: relative;
   display: flex;
@@ -558,6 +573,7 @@ input[type="range"]::-webkit-slider-thumb {
   height: 100%;
   padding-top: var(--safe-t);
   overflow: hidden;
+  overflow: clip;
 }
 
 /* 状态栏补色。.app 有 --safe-t 的上内边距，状态栏那一条露的是这层底色。
@@ -825,7 +841,8 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   height: 44px;
   overflow: hidden;
   border-radius: 12px;
-  background: var(--surface-3);
+  /* 兜底：脚本没跑 / 主题覆盖时的无图底也必须是深色渐变（白字压灰底 1.14:1） */
+  background: linear-gradient(145deg, #2b3347, #141a2b);
 }
 .mini-cover:empty { display: none; }
 .mini-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -1105,6 +1122,9 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   font-size: 13px; font-weight: 700; color: var(--variant); line-height: 1;
 }
 .ep-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 有封面时首字母只是兜底：不占独立 grid 行。原来 span/img 各占一行，
+   48pt 的方图被压成「上面 14pt 的 S + 下面一条封面」，搜索页最明显。 */
+.ep-art > span, .ep-art > img { grid-area: 1 / 1; }
 .ep-art > span { display: grid; place-items: center; width: 100%; height: 100%; font-size: 13px; font-weight: 700; color: var(--variant); }
 .ep-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ep-title {
@@ -1716,6 +1736,53 @@ body.player-open #readerTop { display: flex; }
 .cue .zh,
 .cue .cue-zh,
 .cue .zh-line { display: block; margin-top: 4px; font-size: 13.5px; line-height: 1.5; color: var(--on-surface-variant); }
+/* 阅读页按原型歌词页排版：当前句 25pt 强调，前后句逐级变淡、变糊；
+   时间戳在歌词页是噪点，整行收掉。行距与词状态沿用宿主已有的 .word。 */
+body.reader-open #transcript .cue {
+  margin: 0;
+  padding: 9px 0;
+  background: none;
+  text-align: left;
+  transition: color .32s ease, filter .32s ease, font-size .32s ease, opacity .32s ease;
+}
+body.reader-open #transcript .cue .stamp { display: none; }
+body.reader-open #transcript .cue > .cue-text,
+body.reader-open #transcript .cue > span:last-of-type {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--text-3);
+}
+body.reader-open #transcript .cue[data-dist="0"] { padding: 12px 0; }
+body.reader-open #transcript .cue[data-dist="0"] > .cue-text,
+body.reader-open #transcript .cue[data-dist="0"] > span:last-of-type {
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--on-surface);
+}
+body.reader-open #transcript .cue[data-dist="1"][data-side="prev"] { opacity: .86; }
+body.reader-open #transcript .cue[data-dist="1"][data-side="next"] { opacity: .92; }
+body.reader-open #transcript .cue[data-dist="2"] > .cue-text,
+body.reader-open #transcript .cue[data-dist="2"] > span:last-of-type { filter: blur(.5px); opacity: .82; }
+body.reader-open #transcript .cue[data-dist="3"] > .cue-text,
+body.reader-open #transcript .cue[data-dist="3"] > span:last-of-type { filter: blur(1.1px); opacity: .66; }
+body.reader-open #transcript .cue[data-dist="4"] > .cue-text,
+body.reader-open #transcript .cue[data-dist="4"] > span:last-of-type { filter: blur(1.8px); opacity: .5; }
+body.reader-open #transcript .cue[data-dist="0"] .word { color: var(--on-surface); }
+body.reader-open #transcript .cue[data-dist="0"] .word.active {
+  color: var(--accent);
+  background: none;
+  font-weight: 700;
+}
+body.reader-open #transcript .cue .zh,
+body.reader-open #transcript .cue .cue-zh,
+body.reader-open #transcript .cue .zh-line {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
 .cue-clip-btn {
   display: none;
   position: absolute;
@@ -2223,25 +2290,70 @@ html[data-ui="mobile"] .online-detail-desc {
 }
 .builtin-pick-list .ep-art { width: 44px; height: 44px; }
 
+/* 提示条（snackbar）。手机端整份 player.css 是 disabled 的，这里就是它的全部样式：
+   旧写法 left:50% 让收缩宽度只剩半屏（长文案被挤成三行窄胶囊），bottom 又多留
+   88px 把它顶到内容中间（实测 375×834 压住播放页芯片行），动作按钮既没样式、
+   又被 pointer-events:none 吃掉点击（退订后的「撤销」是颗死键）。
+   现在：左右各 20px 可用、真正居中、贴着底栏上沿 16px；只有按钮可点。 */
 .toast {
   position: fixed;
-  left: 50%;
-  bottom: calc(var(--nav-h) + var(--safe-b) + 88px);
+  left: 20px;
+  right: 20px;
+  bottom: calc(var(--nav-h) + var(--safe-b) + 16px);
   z-index: 120;
-  max-width: 86vw;
-  padding: 10px 16px;
+  width: fit-content;
+  max-width: 480px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 18px;
   border-radius: var(--r-full);
   background: #23252c;
   color: #fff;
   font-size: 13px;
-  line-height: 1.4;
-  transform: translate(-50%, 12px);
+  line-height: 1.45;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(16, 14, 10, .22);
   opacity: 0;
   visibility: hidden;
+  transform: translateY(12px);
+  pointer-events: none;
   transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease),
     visibility 0s linear var(--dur-1);
 }
-.toast.on { opacity: 1; transform: translate(-50%, 0); visibility: visible; }
+.toast.on {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  /* 进场不能等 visibility 那 200ms 延迟：旧写法整段淡入都在 hidden 里，到 200ms
+     才「啪」地出现（实测 t=120ms 时 opacity .95 / visibility hidden）。退场仍延迟隐藏。 */
+  transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease), visibility 0s;
+}
+.toast-text { min-width: 0; overflow-wrap: anywhere; }
+/* 换行后 999 圆角会变成豆形，长文案改 18px 圆角 + 左对齐更好读 */
+.toast.multi { border-radius: 18px; text-align: left; }
+/* 带动作的提示：文字靠左、按钮贴右，按钮给足 44px 命中区 */
+.toast.has-act { justify-content: space-between; padding: 8px 8px 8px 18px; }
+.toast-act {
+  position: relative;
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  /* 容器是 none：子节点单独设 auto 仍可命中（撤销 / 重试必须点得到） */
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.toast-act::before { content: ''; position: absolute; inset: -7px -4px; }
+.toast-act:active { background: rgba(255, 255, 255, .3); }
 .toast.err { background: var(--danger); }
 .toast.warn { background: #8a5a00; }
 
@@ -2684,6 +2796,81 @@ body.msheet-open .msheet-panel { transform: none; }
   font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--variant);
 }
+/* 二级页的原型版式：一排可横滑的水芯片跳组 + 分组小标题 + 图标行 + 说明条。
+   芯片横滑用自管 touchmove（WebView 对容器横向过度滚动不响应，原生横滑会滑不动）。 */
+.mp-setanchors {
+  display: flex;
+  gap: 8px;
+  margin: 0 -14px;
+  padding: 2px 14px 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-y;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+.mp-setanchors::-webkit-scrollbar { display: none; }
+.mp-setanc {
+  flex: 0 0 auto;
+  height: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mp-setanc svg { width: 15px; height: 15px; opacity: .9; }
+.mp-setanc.on {
+  /* 原型选中芯片是一颗纯白胶囊（不是主题强调色）：夜底上白得干净，
+     薄荷只留给「正在播放」。 */
+  background: #fff;
+  color: #15171c;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
+}
+.mp-setanc:active { transform: scale(.96); opacity: .86; }
+.mp-setpane-title {
+  margin: 0 -14px;
+  padding: 0 14px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: var(--variant);
+}
+/* 每一行前面的图标盒：绝对贴在行首，文字让出 46dp（整行仍是一整块可点区域）。 */
+.setting-row.has-mt-ic { padding-left: 46px; }
+.setting-row .mt-set-ic {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--on-surface-variant);
+  pointer-events: none;
+}
+.setting-row .mt-set-ic svg { width: 18px; height: 18px; }
+.setting-row.has-mt-ic:has(> .switch) > div { padding-right: 64px; }
+.mp-pane-note {
+  margin: 16px 0 2px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
 
 /* 11.4 底栏槽位配置（设置页） */
 .nav-slot { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -3067,9 +3254,9 @@ body.player-open .dock,
   color: var(--variant);
 }
 
-/* 12.11 手机端收掉系统滚动条：Android WebView 的 overlay 细条会贴在屏幕最左缘悬空浮着
-   （375dp 下只有 1～2 CSS px 宽、两端圆头），首页和搜索页都看得见一条竖线，
-   像界面被切开一道缝。手机上滚动条本来就不是导航手段，统一隐藏。 */
+/* 12.11 手机端收掉应用内滚动条：芯片行、逐字稿、面板等容器在滑动时不该露出滑块。
+   注意别再拿这条去解释真机左缘那道竖线——那是手机系统自己的 UI（用户 2026-12-10 确认），
+   CSS 关不掉也与本应用无关；这里只处理 DOM 内部的滚动条。 */
 html[data-ui="mobile"] * {
   scrollbar-width: none;
 }
@@ -3537,7 +3724,9 @@ html[data-ui="mobile"][data-mt-layout="primary"] .shell-main { padding-top: 0; }
 html[data-ui="mobile"][data-mt-layout="detail"] .topbar .crumb b { font-size: 18px; }
 
 /* ---- 14.2 首页大标题 ---- */
-html[data-ui="mobile"] .mt-home-head { display: block; padding: 8px 0 16px; }
+/* 封面墙主题会把 #page-home 抬成 absolute + z1（墙要盖住宿主页骨架），标题条必须
+   自己站到更高一层，否则墙一整块压过来、第一屏连标题和「新 N」都看不见。 */
+html[data-ui="mobile"] .mt-home-head { position: relative; z-index: 10; display: block; padding: 8px 0 16px; }
 html[data-ui="mobile"] .mt-home-head[hidden] { display: none; }
 html[data-ui="mobile"] .mt-home-kicker {
   display: flex;
@@ -3665,8 +3854,11 @@ html[data-ui="mobile"] .mobile-bottom > button > .nav-badge {
   padding: 0 4px;
   border-radius: 8px;
   background: var(--accent, #c0392b);
-  color: var(--on-accent, #fff);
-  font-size: 10px;
+  /* 角标是实心强调底上的白字：--on-accent 只有 glass-record 这类深色包会给，
+     其余包落空到 #fff，压浅强调色（liquid-glass 的 #8fe3ff）只有 1.44:1。
+     桥出的 --on-primary 是「压在 accent 上的前景」，五套包实测 5.5–20.2 都达标。 */
+  color: var(--on-primary, var(--on-accent, #fff));
+  font-size: 11px;
   line-height: 16px;
   font-weight: 700;
   text-align: center;
@@ -4176,7 +4368,7 @@ html[data-ui="mobile"] .mt-tb-title {
   transition: opacity .18s, transform .22s var(--ease, cubic-bezier(0.2, 0, 0, 1));
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-html[data-ui="mobile"] .mt-tb-actions { display: flex; align-items: center; margin-left: auto; }
+html[data-ui="mobile"] .mt-tb-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 html[data-ui="mobile"] .mt-tb-big {
   padding: 0 20px 8px;
   max-height: 76px;
@@ -4312,7 +4504,7 @@ html[data-ui="mobile"] .me-grid > button > b {
   border-radius: 9px;
   background: var(--accent);
   color: var(--on-primary, #fff);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 18px;
   font-weight: 700;
   text-align: center;
@@ -4618,14 +4810,16 @@ html[data-ui="mobile"] .mp-week-bars i.on { background: var(--accent); }
    用背景画点而不是改宽度：柱子是 flex:1，收窄会让相邻柱子被撑宽（实测 7 根里剩 1 根有数
    据时会被拉成 233 宽）。 */
 html[data-ui="mobile"] .mp-week-bars i[data-zero] {
-  min-height: 4px;
+  height: 14px !important;
+  min-height: 14px;
+  border-radius: 0;
   background-color: transparent;
-  background-image: linear-gradient(var(--surface-3), var(--surface-3));
+  background-image: radial-gradient(circle, var(--surface-3) 1px, transparent 1.4px);
   background-size: 6px 4px;
-  background-position: center bottom;
-  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-repeat: repeat;
 }
-html[data-ui="mobile"] .mp-week-bars span { font-size: 10px; color: var(--on-surface-variant); }
+html[data-ui="mobile"] .mp-week-bars span { font-size: 11px; color: var(--on-surface-variant); }
 html[data-ui="mobile"] .mp-week-bars span.today { font-weight: 700; color: var(--on-surface); }
 
 /* 推荐卡：220 宽 / 封面 64 r14 / 描述 13 / 底部集数 + 订阅 */
@@ -5228,8 +5422,8 @@ html[data-ui="mobile"] #page-radio > *:not(#mtRadioBody) { display: none !import
   padding: 0 16px;
   border: 0;
   border-radius: 999px;
-  background: #D9442B;
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-primary, #fff);
   font: 600 13px/1 inherit;
 }
 .mp-live-btn svg { width: 16px; height: 16px; }
@@ -5291,7 +5485,7 @@ html[data-ui="mobile"] #page-queue > *:not(#mtQueueBody) { display: none !import
 
 .mp-qhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .mp-eyebrow { font-size: 13px; font-weight: 600; letter-spacing: .3px; color: var(--variant); }
-.mp-qclear { border: 0; background: none; font: 600 15px/1 inherit; color: #D9442B; padding: 8px 0; }
+.mp-qclear { border: 0; background: none; font: 600 15px/1 inherit; color: var(--accent-ink); padding: 8px 0; }
 
 .mp-qnow {
   display: flex;
@@ -5309,7 +5503,7 @@ html[data-ui="mobile"] #page-queue > *:not(#mtQueueBody) { display: none !import
 .mp-qnow-art { flex: 0 0 auto; width: 64px; height: 64px; border-radius: 14px; overflow: hidden; }
 .mp-qnow-art > .cover { width: 64px; height: 64px; border-radius: 14px; }
 .mp-qnow-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.mp-qnow-kicker { font-size: 12px; font-weight: 600; color: #D9442B; }
+.mp-qnow-kicker { font-size: 12px; font-weight: 600; color: var(--accent-ink); }
 .mp-qnow-text b {
   font-size: 16px; font-weight: 600; letter-spacing: -0.2px; color: var(--on-surface);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -5456,7 +5650,7 @@ html[data-ui="mobile"] .mp-podacts .mp-btn { padding: 0 12px; font-size: 13px; }
 .mp-btn.soft.on { background: var(--on-surface); color: #fff; }
 
 .mp-poddesc { margin: 14px 20px 0; font-size: 13px; line-height: 1.7; color: var(--on-surface-variant); }
-.mp-podmore { margin: 4px 20px 0; padding: 0; border: 0; background: none; font: 600 13px/1.6 inherit; color: #D9442B; }
+.mp-podmore { margin: 4px 20px 0; padding: 0; border: 0; background: none; font: 600 13px/1.6 inherit; color: var(--accent-ink); }
 
 .mp-podchips { display: flex; gap: 8px; overflow-x: auto; padding: 0 20px; margin-top: 16px; scrollbar-width: none; }
 .mp-podchips::-webkit-scrollbar { display: none; }
@@ -5473,8 +5667,8 @@ html[data-ui="mobile"] .mp-podacts .mp-btn { padding: 0 12px; font-size: 13px; }
   margin: 4px 20px 0; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.2px;
   color: var(--on-surface); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.mp-epbadges { display: flex; gap: 12px; margin-top: 6px; font-size: 12px; font-weight: 600; color: #D9442B; }
-.mp-epbadges .mp-badge { color: #D9442B; }
+.mp-epbadges { display: flex; gap: 12px; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--accent-ink); }
+.mp-epbadges .mp-badge { color: var(--accent-ink); }
 .mp-epprog { margin-top: 10px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .mp-epprog i { display: block; height: 100%; background: #D9442B; }
 
@@ -5482,7 +5676,7 @@ html[data-ui="mobile"] .mp-podacts .mp-btn { padding: 0 12px; font-size: 13px; }
 .mp-epbtn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px; border: 0; border-radius: 999px; font: 600 13px/1 inherit; }
 /* 白字 13px/600 压 #d9442b 只有 4.36:1，差一口气；压深一档到 #cf3c24 = 4.82:1，
    肉眼几乎看不出色差，但正文级文字达标。 */
-.mp-epbtn.play { background: #cf3c24; color: #fff; }
+.mp-epbtn.play { background: var(--accent); color: var(--on-primary, #fff); }
 .mp-epbtn.play svg { width: 14px; height: 14px; }
 .mp-epbtn.play svg * { fill: currentColor; stroke: currentColor; }
 .mp-epbtn.soft { background: var(--surface-3); color: var(--on-surface); }
@@ -5551,7 +5745,11 @@ html[data-ui="mobile"] .mt-pcover {
   display: flex;
   flex-direction: column;
   padding: max(10px, env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom));
-  background: #FBFAF7;
+  /* 播放页底色跟主题走，不能写死浅色：liquid-glass / mono-tech / surveillance /
+     folia-poster 这几套暗色包下，写死 #FBFAF7 会让整页变成白底 + 主题白字
+     （实测 #mtPcTitle 1.06:1、skip 1.94:1，页面像坏了）。news 的 --bg 本来就是
+     #fbfaf7，浅色包观感不变；celadon / glass-record 在各自手机层里另行覆写。 */
+  background: var(--bg);
   overflow-y: auto;
 }
 html[data-ui="mobile"] .mt-pcover[hidden] { display: none; }
@@ -5611,7 +5809,7 @@ mt-pc-show { display: block; }
 
 .mt-pc-play {
   display: grid; place-items: center; width: 66px; height: 66px; border: 0; border-radius: 50%;
-  background: #D9442B; color: #fff; box-shadow: 0 12px 22px -12px rgba(217,68,43,.7);
+  background: var(--accent); color: var(--on-primary, #fff); box-shadow: 0 12px 22px -12px rgba(207,60,36,.7);
 }
 .mt-pc-play svg { width: 26px; height: 26px; }
 .mt-pc-play svg * { fill: currentColor; stroke: none; }
@@ -5688,6 +5886,16 @@ html[data-ui="mobile"] .st-shows .st-show:nth-child(5) .st-show-bar i { backgrou
 .st-day-bar { width: 100%; height: 96px; display: flex; align-items: flex-end; }
 .st-day-bar i { display: block; width: 100%; border-radius: 8px; background: var(--surface-3); }
 .st-day-bar i.on { background: #D9442B; }
+/* 零天：原型是 6×4 点阵，不是一根贴底的短横（内联 height:4% 要压掉） */
+.st-day-bar i[data-zero] {
+  height: 14px !important;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: radial-gradient(circle, var(--surface-3) 1px, transparent 1.4px);
+  background-size: 6px 4px;
+  background-position: 0 0;
+  background-repeat: repeat;
+}
 .st-day small { font-size: 11px; color: var(--variant); }
 
 .st-months { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -5732,7 +5940,7 @@ body.mt-search-mode #app, body.mt-search-mode .main, body.mt-search-mode .conten
 body.mt-search-mode .mt-top-gap { display: none; }
 /* 34. 收件箱 */
 html[data-ui="mobile"] #page-inbox > *:not(#mtInboxBody) { display: none !important; }
-.mp-link { border: 0; background: none; font: inherit; color: #D9442B; }
+.mp-link { border: 0; background: none; font: inherit; color: var(--accent-ink); }
 .mp-inbox-list { display: flex; flex-direction: column; gap: 10px; padding: 0 18px 24px; }
 .mp-inbox-card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 18px; padding: 14px; }
 .mp-inbox-main { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; border: 0; background: none; padding: 0; text-align: left; }
@@ -5832,6 +6040,11 @@ html[data-ui="mobile"] .topbar .mt-topact {
 
 /* 单集页：文字稿预览 / 节目说明（原型 ep-sec 两张卡） */
 html[data-ui="mobile"] .mp-sec-pad { margin-top: 18px; padding: 0 20px; }
+/* .mp-head 自带 20 的内边距（给没有外层 padding 的段落用），放进已经带 20 的 .mp-sec-pad 里
+   就变成 40 —— 实测「章节 / 文字稿 / 节目说明」三个标题比章节条、文字稿卡右移 20px。
+   主题层的 `html[data-theme][data-ui] .mp-head { padding: 0 20px 10px }` 与本条同权重且写在
+   后面，所以这里重复一次类名把权重抬到 (0,4,x)，两种主题下都能压住。 */
+html[data-ui="mobile"] .mp-sec-pad > .mp-head.mp-head { padding-left: 0; padding-right: 0; }
 html[data-ui="mobile"] .mp-more { margin-left: auto; border: 0; background: none; color: var(--accent); font: 600 13px/1 inherit; padding: 6px 0 6px 10px; }
 html[data-ui="mobile"] .mp-tx,
 html[data-ui="mobile"] .mp-shownotes {
@@ -5853,7 +6066,7 @@ html[data-ui="mobile"] .mt-detail .page .page-head .btn { min-height: 36px; }
 /* 37. 收藏 */
 html[data-ui="mobile"] #page-favorites > *:not(#mtFavBody) { display: none !important; }
 .mp-fav-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
-.mp-fav-star { width: 44px; height: 44px; border: 0; background: none; color: #D9442B; font-size: 20px; }
+.mp-fav-star { width: 44px; height: 44px; border: 0; background: none; color: var(--accent-ink); font-size: 20px; }
 .mp-note { padding: 6px 20px 0; }
 
 /* 38. 搜索结果行（沿用白卡语言） */
@@ -6456,7 +6669,7 @@ html[data-ui="mobile"] .mp-qnow {
   border-radius: 18px;
   background: color-mix(in oklab, var(--accent) 9%, var(--surface-1));
 }
-html[data-ui="mobile"] .mp-qnow-kicker { font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--accent); }
+html[data-ui="mobile"] .mp-qnow-kicker { font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--accent-ink); }
 html[data-ui="mobile"] .mp-qnow-text b { font-size: 15px; font-weight: 650; }
 html[data-ui="mobile"] .mp-ql-now,
 html[data-ui="mobile"] .mp-qnow-art { width: 52px; height: 52px; border-radius: 14px; }
@@ -6632,7 +6845,7 @@ html[data-ui="mobile"] .mp-nc-f svg { flex: 0 0 14px; width: 14px; height: 14px;
 html[data-ui="mobile"] .mp-nc-f svg * { fill: none; stroke: currentColor; stroke-width: 1.6; }
 
 /* 本地空态（原型 .empty：无卡片、居中图标/标题/说明/柔和按钮） */
-html[data-ui="mobile"] .mp-empty-act { display: flex; justify-content: center; margin-top: 16px; }
+html[data-ui="mobile"] .mp-empty-act { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 html[data-ui="mobile"] .mp-empty-act .btn { min-height: 42px; padding: 0 18px; border-radius: var(--r-full); }
 html[data-ui="mobile"] .mp-empty-hero {
   display: flex; flex-direction: column; align-items: center; text-align: center;
@@ -6647,6 +6860,24 @@ html[data-ui="mobile"] .mp-eh-ic svg * { fill: none; stroke: currentColor; strok
 html[data-ui="mobile"] .mp-empty-hero h4 { margin: 0; font-size: 18px; font-weight: 650; color: var(--on-surface); }
 html[data-ui="mobile"] .mp-empty-hero p { margin: 0; max-width: 300px; font-size: 13px; line-height: 1.65; color: var(--on-surface-variant); }
 html[data-ui="mobile"] .mp-empty-hero .mp-btn.soft { flex: 0 0 auto; margin-top: 6px; padding: 0 18px; }
+
+/* 错误条：目录/接口失败时要有话说、有路走（不是静默回落到公共台）。
+   墙态（cover-tint）把它绝对定位在底栏胶囊上方，普通列表里就是文档流里的一条。 */
+html[data-ui="mobile"] .mp-status {
+  display: flex; align-items: center; gap: 10px;
+  margin: 10px 20px 0; padding: 10px 12px;
+  border-radius: 14px; background: var(--surface-2);
+  color: var(--on-surface-variant);
+  font-size: 13px; line-height: 1.5;
+}
+html[data-ui="mobile"] .mp-status-t { flex: 1; min-width: 0; }
+html[data-ui="mobile"] .mp-status-btn {
+  flex: none; min-height: 34px; padding: 0 14px;
+  border: 1px solid var(--line, rgba(0, 0, 0, .14));
+  border-radius: var(--r-full); background: var(--surface-3);
+  color: var(--accent); font: inherit; font-weight: 600;
+}
+html[data-ui="mobile"] .mp-status-btn:active { opacity: .8; }
 
 /* 笔记表单：从常驻表单收进底部面板（点右上「+」打开，遮罩关闭） */
 html[data-ui="mobile"] #page-notes.mt-native .notes-grid { display: none; }
@@ -6897,7 +7128,10 @@ html[data-ui="mobile"][data-mt-dir] .page.anim-page-leave {
   animation: none;
   opacity: 0;
   translate: -12% 0;
-  transition: opacity 200ms linear, translate 200ms var(--motion-ease-accel);
+  /* 淡出要比切页定时器（200ms）慢一点点：两者等长时，淡出会在定时器回调前就落到 0，
+     于是最后一帧「旧页已经全透明、新页还没挂上 active」= 整屏空白一帧（blankMs 17）。
+     230ms 让旧页在交班那一刻仍剩 ~13% 不透明，肉眼无差，空帧消失。 */
+  transition: opacity 230ms linear, translate 200ms var(--motion-ease-accel);
 }
 html[data-ui="mobile"][data-mt-dir="pop"] .page.anim-page-leave { translate: 12% 0; }
 
@@ -6934,16 +7168,19 @@ html[data-ui="mobile"] body.player-open:not(.reader-open) #dockPill {
 }
 html[data-ui="mobile"] body.mt-mini-back #dockPill { animation: mtMiniIn var(--motion-normal) var(--motion-ease-decel) both; }
 
-/* Toast：240ms 加速退场（原型 mToastOut：下沉 10px） */
+/* Toast：240ms 加速退场（原型 mToastOut：下沉 10px）；进场交给减速曲线。
+   进场那条 transition 不能带 visibility 延迟，否则第一帧还藏着（见上面 .toast.on）。 */
 html[data-ui="mobile"] .toast {
   transition: opacity var(--motion-normal) var(--motion-ease-accel),
     transform var(--motion-normal) var(--motion-ease-accel),
     visibility 0s linear var(--motion-normal);
-  transform: translate(-50%, 12px);
+  transform: translateY(12px);
 }
 html[data-ui="mobile"] .toast.on {
-  transition-timing-function: var(--motion-ease-decel);
-  transform: translate(-50%, 0);
+  transition: opacity var(--motion-normal) var(--motion-ease-decel),
+    transform var(--motion-normal) var(--motion-ease-decel),
+    visibility 0s;
+  transform: none;
 }
 
 /* 底部 Sheet：开 380ms 减速、关 240ms 加速（原型 m-sheet） */
@@ -7343,11 +7580,13 @@ html[data-ui="mobile"] .mt-note-panel .mt-chart-x { margin-left: auto; }
    ============================================================ */
 html[data-ui="mobile"] :is(
   .mp-chip, .mp-btn.sm, .mp-epbtn, .mp-podmore, .mp-epmore, .mp-qtext, .mp-qdrag,
-  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play
+  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play,
+  .mp-newchip, .ms-back, .ms-cancel, .st-day, .mp-live-btn
 ) { position: relative; }
 html[data-ui="mobile"] :is(
   .mp-chip, .mp-btn.sm, .mp-epbtn, .mp-podmore, .mp-epmore, .mp-qtext, .mp-qdrag,
-  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play
+  .mt-back, .mt-topact, .mp-plrow-del, .mp-qx, .mp-qnow-play, .mini-back15, .mini-play,
+  .mp-newchip, .ms-back, .ms-cancel, .st-day, .mp-live-btn
 )::after {
   content: "";
   position: absolute;
@@ -7402,3 +7641,362 @@ html[data-ui="mobile"] :is(
   .mt-chart-panel, .mt-chart-sheet, .mt-note-panel, .mt-sheet-body, .mt-sht-body,
   .sidebar, .transcript, .reader
 ) { overscroll-behavior: contain; }
+
+/* ---- 本月收听：柱 = 列（<i> 柱身 + <small> 星期字），任何主题都成立 ----
+   2026-12-07：柱从裸条改成列（原型每根柱下面有 二/三/四/五/六/日/一），
+   基础层必须给出列的内核，否则换了主题就只剩一行 22px 的行高块。 */
+html[data-ui="mobile"] .mm-bcol {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+html[data-ui="mobile"] .mm-bcol i {
+  display: block;
+  flex: none;
+  /* 列里 align-items:center 会把空块收成 0 宽；没有这条，除了 cover-tint 的主题
+     一根柱都看不见（只有星期字排在上面）。 */
+  width: 16px;
+  min-height: 4px;
+  border-radius: 3px;
+  background: var(--surface-3);
+}
+html[data-ui="mobile"] .mm-bcol.on i { background: var(--accent); }
+html[data-ui="mobile"] .mm-bcol small {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--on-surface-variant);
+}
+html[data-ui="mobile"] .mm-bcol.today small { font-weight: 700; }
+/* 墙态分段条（新 N / 节目 / 单集 / 主播）的骨架放在基础层：
+   主题只负责颜色。这样即使主题 CSS 没装上（换肤失败 / 自定义主题），
+   顶栏里的四格仍然是通栏等分、16 外边距，不会退回一串内容宽的小胶囊。 */
+html[data-ui="mobile"] #mtHomeHead #mtWallSeg {
+  position: absolute;
+  top: 82px;
+  left: 16px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  gap: 0;
+  margin: 0;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(8, 8, 10, .55);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+html[data-ui="mobile"] #mtHomeHead #mtWallSeg[hidden] { display: none; }
+html[data-ui="mobile"] #mtHomeHead #mtWallSeg .mp-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+html[data-ui="mobile"] #mtHomeHead #mtWallSeg .mp-chip.on {
+  background: rgba(255, 255, 255, .22);
+  color: #fff;
+}
+/* 顶栏底下没有墙时（单集 / 主播 / 新 N 的列表段），分段条回到文档流：
+   原型这几段是普通顶栏 + 行列表（app.js:678「不是墙，也就不浮」），芯片不压在
+   内容上。留绝对定位 top:82 的话，顶栏本身只有标题两行高，芯片会溢进列表把
+   第一行盖住（实测首行 top=110，而芯片条占 107–145）。 */
+html[data-ui="mobile"] #mtHomeHead:not([data-ct-wall="1"]) #mtWallSeg {
+  position: static;
+  margin: 10px 16px 2px;
+}
+
+/* 设置二级页：原型把一组设置画成「图标 + 名称 + 右值 / 开关」的单行列表
+   （screens.css .mp-setrow / .mp-setval），当前值在行右端，不在名称下面另起一行。
+   这里只重排行内几何，控件本体和事件都不动：select / switch 落第二列，
+   文本输入、滑块、按钮组仍占整行。 */
+html[data-ui="mobile"] .settings-pane .setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+  row-gap: 6px;
+}
+html[data-ui="mobile"] .settings-pane .setting-row > div { grid-column: 1 / -1; }
+html[data-ui="mobile"] .settings-pane .setting-row:has(> select) > div,
+html[data-ui="mobile"] .settings-pane .setting-row:has(> .switch) > div {
+  grid-column: 1;
+  padding-right: 0;
+}
+html[data-ui="mobile"] .settings-pane .setting-row > select {
+  grid-column: 2;
+  align-self: start;
+  justify-self: end;
+  width: auto;
+  min-width: 88px;
+  max-width: 46%;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ct-t2, var(--variant));
+  font-size: 14px;
+  font-weight: 600;
+  text-align: right;
+}
+html[data-ui="mobile"] .settings-pane .setting-row > .switch {
+  position: relative;
+  top: auto;
+  right: auto;
+  grid-column: 2;
+  align-self: start;
+  justify-self: end;
+  margin-top: 6px;
+}
+/* 设置行：原型不在行里摊 select / 输入框 / 滑块 / 按钮组，点整行进二级详情。
+   原控件仍留在 DOM（保存逻辑与门禁都以它为真相源），只是不画。 */
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link {
+  cursor: pointer;
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > div {
+  grid-column: 1;
+  padding-right: 0;
+}
+/* 列表行只留标题 + 两行说明；长说明/状态注记都在二级详情里看，避免一行撑成半屏 */
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > div:not(.mt-set-hidden) > p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > div:not(.mt-set-hidden) > p ~ * {
+  display: none;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > .mt-set-hidden {
+  display: none !important;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > select {
+  display: none;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > .mp-setside {
+  grid-column: 2;
+  align-self: start;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: none;
+  min-width: 0;
+  margin-top: 2px;
+  justify-content: flex-end;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > .mp-setside > .mp-setval {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ct-t2, var(--variant));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > .mp-setside > .mp-setchev {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ct-t3, var(--variant));
+}
+html[data-ui="mobile"] .settings-pane .setting-row.mt-set-link > .mp-setside > .mp-setchev svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-ui="mobile"] .mt-sht-note {
+  margin: 0 2px 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--on-surface-variant, var(--variant));
+}
+html[data-ui="mobile"] .mt-sht-fieldbox {
+  margin: 4px 0 2px;
+}
+html[data-ui="mobile"] .mt-sht-input {
+  width: 100%;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--outline, rgba(255, 255, 255, 0.18));
+  border-radius: 12px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  color: var(--on-surface, #fff);
+  font-size: 15px;
+  box-sizing: border-box;
+}
+html[data-ui="mobile"] .mt-sht-input:focus {
+  border-color: var(--accent, #c9a86a);
+  outline: none;
+}
+html[data-ui="mobile"] .mt-sht-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+html[data-ui="mobile"] .mt-sht-btn {
+  min-height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+html[data-ui="mobile"] .mt-sht-btn.ghost {
+  background: var(--surface-2, rgba(255, 255, 255, 0.08));
+  color: var(--on-surface, #fff);
+}
+html[data-ui="mobile"] .mt-sht-btn.primary {
+  background: var(--accent, #c9a86a);
+  color: var(--on-primary, #1b1207);
+}
+html[data-ui="mobile"] .mt-sht-range-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 2px 8px;
+  color: var(--on-surface-variant, var(--variant));
+  font-size: 13px;
+}
+html[data-ui="mobile"] .mt-sht-range-head b {
+  color: var(--on-surface, #fff);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui="mobile"] .mt-sht-rangebox {
+  padding: 4px 0;
+}
+html[data-ui="mobile"] .mt-sht-range {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  accent-color: var(--accent, #c9a86a);
+}
+html[data-ui="mobile"] .mt-sht-range-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--variant, #9a9a9a);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui="mobile"] .mt-sht-chev {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--variant, #9a9a9a);
+}
+html[data-ui="mobile"] .mt-sht-chev svg {
+  width: 16px;
+  height: 16px;
+}
+
+
+/* ---------- 52. 列表段：顶栏静态、列表自己滚（原型 shell 的 .hdr / .body 分层） ----------
+   原型 wallScreen 的单集 / 主播 / 新 N 三个分支共用同一个静态顶栏，行列表在
+   `.body` 里自己滚。我们原来是整页跟着 `.shell-main` 滚，顶栏会一起走掉。
+   骨架是 `.shell-main > #mtHomeHead + .page`（顶栏不在 page 里），所以由外层
+   切成 flex 列：顶栏 flex 0 0 auto，页面 flex 1、内部再切成「body 自己滚」。
+   只在列表段挂 data-ct-list（墙态不挂，墙整屏不吃滚动容器）。 */
+html[data-ui="mobile"] .shell-main:has(> :is(#page-home, #page-library)[data-ct-list="1"]) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+html[data-ui="mobile"] .shell-main:has(> :is(#page-home, #page-library)[data-ct-list="1"]) > #mtHomeHead {
+  flex: 0 0 auto;
+}
+html[data-ui="mobile"] :is(#page-home, #page-library)[data-ct-list="1"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+html[data-ui="mobile"] :is(#page-home, #page-library)[data-ct-list="1"] .mt-home-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  /* 最后一行要能滚到药丸上方（药丸是 fixed 悬浮层，不透传占位） */
+  padding-bottom: calc(var(--nav-h) + var(--safe-b) + 96px);
+}
+
+/* ---------- 53. 全站粘性顶栏（原型所有屏都是 .hdr 静止 + .body 自己滚） ----------
+   一级页（首页 / 播客 / 电台 / 发现 / 我的）共用这块大标题。原型里它不跟着滚，
+   列表在它下面走；我们原来是整页跟 .shell-main 一起滚，滚到一半标题就没了。
+   这里用 sticky 钉住（不改滚动模型，风险最小），并给非墙态补一层「主题底色 → 透明」
+   的渐变 + 模糊：不加这层，行列表会从标题文字底下穿过去。
+   墙态不补（墙自己有 [data-ct-wall="1"]::before 那块玻璃），列表段由第 52 节切成
+   body 自己滚，也不冲突。 */
+html[data-ui="mobile"] #mtHomeHead {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+}
+html[data-ui="mobile"] #mtHomeHead:not([data-ct-wall="1"]) {
+  /* 底色直接画在元素上（不用 ::before）：sticky 元素里 z-index:-1 的伪元素在
+     部分内核会被提到内容之上，把标题整块盖掉（实测 375×844 上只剩一条空白底）。
+     只留最后 12% 的羽化，再淡下去行列表会从标题底下透出来。 */
+  background: linear-gradient(180deg,
+    var(--bg) 0%,
+    var(--bg) 88%,
+    rgba(0, 0, 0, 0) 100%);
+}
+/* 旧内核（MuMu 110 / WebView <111）对 color-mix 支持不全，这里没用它；
+   但 --bg 若是主题的 color-mix 结果会整条作废，兜底成不透明底 + 主题色。 */
+@supports not (background: color-mix(in oklab, #000 50%, #fff)) {
+  html[data-ui="mobile"] #mtHomeHead:not([data-ct-wall="1"]) {
+    background: linear-gradient(180deg, var(--ct-tint, var(--bg)) 0%, var(--ct-tint, var(--bg)) 88%, rgba(0, 0, 0, 0) 100%);
+  }
+}
+/* 原型顶栏永远是大标题（`.hdr` 静止在 `.body` 之上），没有「滚起来缩成小条」这一档。
+   应用原来靠 `body.mt-scrolled` 把大标题收成 0 高（`#mtHomeBarTitle` 在手机形态是
+   display:none，收完只剩一颗齿轮的空条），顶栏 sticky 之后就是一条空底片。
+   现在 21 层不再挂 mt-scrolled，大标题常驻；这里只留一条兜底，防止别处再挂上去。 */
+html[data-ui="mobile"] body.mt-scrolled #mtHomeHead .mt-tb-big {
+  max-height: none;
+  opacity: 1;
+  padding-bottom: 8px;
+}
+html[data-ui="mobile"] body.mt-scrolled #mtHomeHead .mt-tb-row {
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ---------- 54. 触屏不画焦点环（安卓点按后的「大白框」） ----------
+   安卓 WebView 的 :focus-visible 判定与桌面不同：文本输入一获得焦点就命中，脚本的
+   .focus()（关浮层时还原焦点）也可能命中，于是手指点过的搜索框 / 按钮外面会留一圈
+   2px 白描边——安卓应用没有这种「焦点框」，看着像一只没对齐的白色画框。
+   21 层 mtBindFocusModality() 把「最近一次输入是键盘导航」写到 <html data-mt-kbd="1">，
+   pointerdown / touchstart 一按下就摘掉；这里只在它存在时才允许画环。
+   权重 (0,5,1) 高于基础层 51 节 (0,4,1) 与主题的 button:focus-visible (0,3,2)，
+   所以触摸态连主题那圈纯白也一起收掉；键盘用户仍看到 2px --on-surface 焦点环。 */
+html[data-ui="mobile"]:not([data-mt-kbd="1"]) :is(
+  a[href], button, input, select, textarea, summary,
+  [role="button"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: none;
+}

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -15,13 +16,17 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.util.Locale
 
 /**
  * 覆写 Tauri 生成的 MainActivity：保留 enableEdgeToEdge，再补两条「把音频弄进来」的路。
@@ -104,12 +109,85 @@ class MainActivity : TauriActivity() {
         )
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#0A0E15")))
+        applyEdgeToEdge()
         ImportBridge.attach(this)
         MediaBridge.attach(this)
         CaptionOverlay.attach(this)
         handleIntent(intent)
         SystemBarSync.attach(this)
+        bindSystemInsets()
         bindBackKey()
+    }
+
+    /**
+     * 系统栏每次回到前台都可能被系统/输入法/分屏重置。这里不做一次性设置，
+     * 而是在 onResume / 窗口重新聚焦 / 配置变化时重新声明：
+     * 1) decor 不替系统留白（内容画到状态栏和导航条下面）；
+     * 2) 两条系统栏透明，并关掉对比度纱（否则浅色内容上会周期性压出一条灰带）；
+     * 3) 刘海区按 always 布局，避免状态栏高度变化时顶栏被切。
+     */
+    private fun applyEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        val attrs = window.attributes
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        window.attributes = attrs
+    }
+
+    /**
+     * 安卓 WebView 的 env(safe-area-inset-top) 恒为 0，CSS 里只能拿 24px 兜底；
+     * 这台真机状态栏实际 42dp，24px 会让顶栏和状态栏交错，封面/壁纸也铺不上去。
+     * 把系统真实 inset 换算成 CSS px 写到根变量，页面重载后由每秒同步补回。
+     */
+    private fun bindSystemInsets() {
+        val decor = window.decorView
+        ViewCompat.setOnApplyWindowInsetsListener(decor) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+            SystemBarSync.updateInsets(
+                maxOf(24f, bars.top / density),
+                maxOf(0f, bars.bottom / density),
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(decor)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        applyEdgeToEdge()
+        ViewCompat.requestApplyInsets(window.decorView)
+        SystemBarSync.start(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyEdgeToEdge()
+        ViewCompat.requestApplyInsets(window.decorView)
+        SystemBarSync.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyEdgeToEdge()
+        ViewCompat.requestApplyInsets(window.decorView)
+        SystemBarSync.start(this)
     }
 
     /**
@@ -146,11 +224,6 @@ class MainActivity : TauriActivity() {
         cb.isEnabled = true
     }
 
-    override fun onResume() {
-        super.onResume()
-        SystemBarSync.start(this)
-    }
-
     override fun onPause() {
         SystemBarSync.stop()
         super.onPause()
@@ -172,7 +245,13 @@ class MainActivity : TauriActivity() {
         // 否则状态栏透明区透出的还是这里写死的深色，又分出一条边。
         // --bg 可能是 var(--m3-surface) 这种引用（青瓷主题就是），所以要读解析后的
         // background-color，body 透明就往上找 .app / html。
-        val probe = "(function(){try{" +
+        // 同时把系统真实 inset 写回 --safe-t/--safe-b：页面重载会丢掉上一次的根变量，
+        // 每秒补一次，才不会出现「刚打开是沉浸式、翻两页又压回 24px」。
+        val safeCss = "try{var r=document.documentElement.style;" +
+            "r.setProperty('--safe-t','" + String.format(Locale.US, "%.2f", SystemBarSync.safeTop) + "px');" +
+            "r.setProperty('--safe-b','" + String.format(Locale.US, "%.2f", SystemBarSync.safeBottom) + "px');" +
+            "}catch(e){}"
+        val probe = "(function(){try{" + safeCss +
             "var pick=function(el){if(!el)return null;var c=getComputedStyle(el).backgroundColor;" +
             "if(!c)return null;" +
             "var m=/rgba?\\(([0-9.]+)[, ]+([0-9.]+)[, ]+([0-9.]+)(?:[, ]+([0-9.]+))?/.exec(c);" +
@@ -190,23 +269,17 @@ class MainActivity : TauriActivity() {
                 try {
                     val color = Color.parseColor(hex)
                     window.setBackgroundDrawable(ColorDrawable(color))
-                    // targetSdk 37 在 Android 15+ 上强制 edge-to-edge，setStatusBarColor 会被系统忽略，
-                    // 但 API 34 以下仍有效：留着这行能让旧机器在 WebView 首帧之前也同色。
-                    @Suppress("DEPRECATION")
-                    window.statusBarColor = color
-                    @Suppress("DEPRECATION")
-                    window.navigationBarColor = color
                 } catch (e: IllegalArgumentException) {
                     Log.w("MyTranscript", "bad bg color: $hex", e)
                 }
             }
+            // 系统栏外观会被输入法、通知栏和分屏重置。这里每次同步都重新声明一遍，
+            // 不能只记 lastLight 后等它变化——那时图标已经和底色同色，看着就是「状态栏失效」。
             val lightBg = raw.contains("light")
-            if (SystemBarSync.lastLight != lightBg) {
-                SystemBarSync.lastLight = lightBg
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller?.isAppearanceLightStatusBars = lightBg
-                controller?.isAppearanceLightNavigationBars = lightBg
-            }
+            SystemBarSync.lastLight = lightBg
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller?.isAppearanceLightStatusBars = lightBg
+            controller?.isAppearanceLightNavigationBars = lightBg
         }
     }
 
@@ -292,9 +365,20 @@ internal object SystemBarSync {
     var lastLight: Boolean? = null
     var lastBg: String? = null
     var webviewReady: Boolean = false
+    var safeTop: Float = 24f
+    var safeBottom: Float = 0f
     private var host: MainActivity? = null
     private var ticking = false
     private val handler = Handler(Looper.getMainLooper())
+
+    fun updateInsets(top: Float, bottom: Float) {
+        val t = Math.round(top * 100) / 100f
+        val b = Math.round(bottom * 100) / 100f
+        if (Math.abs(t - safeTop) < 0.01f && Math.abs(b - safeBottom) < 0.01f) return
+        safeTop = t
+        safeBottom = b
+        host?.syncSystemBarIcons()
+    }
 
     private val tick = object : Runnable {
         override fun run() {

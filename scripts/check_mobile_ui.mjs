@@ -391,7 +391,7 @@ try {
   }];
   // 队列拖动要真行：三条假条目，松手后按持久化的 myt-queue 顺序判定（收尾还原）
   const queueFixture = [
-    { key: 'local-files', ep: 'q-alpha', title: '队列甲', show: '本地文件', duration: 600 },
+    { key: 'smartless', ep: '5ed092a1-9148-4653-9112-288ddb9007da', title: '队列甲', show: 'SmartLess', duration: 600 },
     { key: 'local-files', ep: 'q-beta', title: '队列乙', show: '本地文件', duration: 700 },
     { key: 'local-files', ep: 'q-gamma', title: '队列丙', show: '本地文件', duration: 800 },
   ];
@@ -486,6 +486,14 @@ try {
     await sleep(55);
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await sleep(90);
+  };
+
+  // 按住了不放：底栏长按菜单（460ms）只能这样验，tapAt 的 55ms 太短。
+  const holdAt = async (x, y, ms = 700) => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, radiusX: 6, radiusY: 6, force: 1 }] });
+    await sleep(ms);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(250);
   };
 
   // 点一下 + 命中测试：elementFromPoint 命不中说明被遮挡（toast / 遮罩 / 透明层），
@@ -673,8 +681,19 @@ try {
     await clearToast();
     await tapOk('睡眠芯片可命中', '[data-mtpc-action="sleep"]');
     await sleep(400);
+    /* 原型睡眠面板是五档：关 / 15 分钟 / 30 分钟 / 1 小时 / 播完本集，
+       每行前是时钟图标盒，当前那档用浅底（不写「当前」两个字）。 */
     const rows = await evalJS("(document.querySelectorAll('#mtPcSheet .mt-pcs-row') || []).length");
-    check('睡眠面板：6 个选项', rows === 6, `rows=${rows}`);
+    check('睡眠面板：5 个选项（关 / 15 / 30 / 1 小时 / 播完本集）', rows === 5, `rows=${rows}`);
+    const sleepShape = await evalJS(`(() => {
+      const rows = [...document.querySelectorAll('#mtPcSheet .mt-pcs-row')];
+      return { labels: rows.map(r => r.querySelector('.mt-pcs-t').textContent),
+        tiles: rows.filter(r => r.querySelector('.mt-pcs-ic')).length };
+    })()`);
+    check('睡眠面板：文案与图标盒按原型',
+      !!sleepShape && sleepShape.tiles === 5 &&
+      /^关$/.test(sleepShape.labels[0]) && /播完本集/.test(sleepShape.labels[4]),
+      JSON.stringify(sleepShape));
     const idx = await evalJS(`(() => {
       const rows = [...document.querySelectorAll('#mtPcSheet .mt-pcs-row')];
       return rows.findIndex(r => r.textContent.includes('30 分钟'));
@@ -720,16 +739,46 @@ try {
     await clearToast();
     await tapOk('分享芯片可命中', '[data-mtpc-action="share"]');
     await sleep(900);
+    /* 原型「分享」是一张四行抽屉（复制单集链接 / 复制当前位置 / 系统分享 / 生成分享卡），
+       原来一点就静默复制、只弹一个 toast，用户看不见任何分享界面。 */
+    const shareSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      return {
+        title: (s.querySelector('.mt-sht-head h3') || {}).textContent || '',
+        rows: [...s.querySelectorAll('.mt-sht-t')].map(x => x.textContent),
+      };
+    })()`);
+    check('分享：开「分享」抽屉四行（链接 / 当前位置 / 系统分享 / 分享卡）',
+      !!shareSheet && shareSheet.title === '分享' && shareSheet.rows.length === 4 &&
+      /复制单集链接/.test(shareSheet.rows[0]) && /复制当前位置/.test(shareSheet.rows[1]) &&
+      /系统分享/.test(shareSheet.rows[2]) && /生成分享卡/.test(shareSheet.rows[3]),
+      JSON.stringify(shareSheet));
+    await clearToast();
+    await tapOk('分享抽屉：复制单集链接可命中', '.mt-sht [data-mt-sht-row="0"]');
+    await sleep(700);
     const toast = await toastText();
-    check('分享：提示链接已复制', /链接已复制/.test(toast), `toast="${toast}"`);
+    check('分享：提示链接已复制', /链接已复制|已复制/.test(toast), `toast="${toast}"`);
   }
 
   if (!ONLY || 'download'.includes(ONLY)) {
     await clearToast();
     await tapOk('下载芯片可命中', '[data-mtpc-action="download"]');
-    await sleep(1400);
-    const toast = await toastText();
-    check('下载：给出明确结果（开始下载 / 失败）', /下载/.test(toast), `toast="${toast}"`);
+    await sleep(900);
+    /* cover-tint 下这颗芯片改成原型那句「先开四行抽屉」；别的主题仍是直接下载 + toast。
+       两种结果都算「点了有明确反馈」，抽屉的四行另有 dlsheet 组专门守。 */
+    const dlFeedback = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      const title = s ? (s.querySelector('.mt-sht-head h3') || {}).textContent : '';
+      const toast = (document.getElementById('toast') || {}).textContent || '';
+      return { title, toast };
+    })()`);
+    check('下载：给出明确结果（抽屉 / 开始下载 / 失败）',
+      /下载/.test(dlFeedback.title || '') || /下载/.test(dlFeedback.toast || ''), JSON.stringify(dlFeedback));
+    if (dlFeedback.title) {
+      await evalJS(`(() => { const c = document.querySelector('.mt-sht [data-mt-sht-close]'); if (c) c.click(); return 1; })()`);
+      await sleep(300);
+    }
   }
 
   if (!ONLY || 'radio'.includes(ONLY)) {
@@ -930,11 +979,12 @@ try {
         title: s.querySelector('.mt-sht-head h3').textContent,
         input: !!s.querySelector('#mtRdFindInput'),
         count: s.querySelector('#mtRdFindCount').textContent,
+        nav: s.querySelectorAll('[data-mt-findnav]').length,
         w: Math.round(panel.width), h: Math.round(panel.height), top: Math.round(panel.top),
       };
     })()`);
-    check('阅读页：🔍 开「页内查找」浮层（输入框 + 命中数）',
-      !!findSheet && findSheet.title === '页内查找' && findSheet.input && findSheet.h > 100,
+    check('阅读页：🔍 开「查找」浮层（输入框 + 上一处/下一处 + 报数页脚）',
+      !!findSheet && findSheet.title === '查找' && findSheet.input && findSheet.nav === 2 && findSheet.h > 100,
       `${JSON.stringify(findSheet)}`);
     check('阅读页：查找浮层铺满屏宽、贴底（不是桌面那条 62px 细条）',
       !!findSheet && findSheet.w >= 340 && findSheet.top > 300, `w=${findSheet && findSheet.w} top=${findSheet && findSheet.top}`);
@@ -1001,60 +1051,82 @@ try {
     const typeSheet = await evalJS(`(() => {
       const s = document.querySelector('.mt-sht');
       if (!s) return null;
+      const rows = [...s.querySelectorAll('.mt-sht-row')];
       return {
         title: s.querySelector('.mt-sht-head h3').textContent,
-        fs: s.querySelector('#mtRdFs') ? s.querySelector('#mtRdFs').value : '',
-        segs: s.querySelectorAll('.mt-sht-seg button').length,
-        langSegs: s.querySelectorAll('[data-mt-seg="lang"] button').length,
-        langOn: (s.querySelector('[data-mt-seg="lang"] button.on') || {}).dataset ? s.querySelector('[data-mt-seg="lang"] button.on').dataset.mtSegV : '',
-        sw: !!s.querySelector('#mtRdZoom'),
+        names: rows.map(r => (r.querySelector('.mt-sht-t') || {}).textContent || ''),
+        vals: rows.map(r => (r.querySelector('.mt-sht-v') || {}).textContent || ''),
+        sw: s.querySelectorAll('.mt-sht-sw').length,
+        swOn: !!s.querySelector('.mt-sht-sw.on'),
+        segs: s.querySelectorAll('.mt-sht-seg').length,
         pageHash: location.hash,
         reader: document.body.classList.contains('reader-open'),
       };
     })()`);
-    check('阅读页：Aa 开「排版」浮层且不把人踢出阅读页',
-      !!typeSheet && typeSheet.title === '排版' && typeSheet.reader && typeSheet.pageHash.indexOf('#/settings') !== 0 && typeSheet.segs === 8 && typeSheet.sw,
-      `${JSON.stringify(typeSheet)}`);
-    check('阅读页：排版里有「译文」三档（双语 / 仅英文 / 仅中文）',
-      !!typeSheet && typeSheet.langSegs === 3 && ['both', 'en', 'zh'].includes(typeSheet.langOn),
-      `segs=${typeSheet && typeSheet.langSegs} on=${typeSheet && typeSheet.langOn}`);
+    /* 原型「阅读设置」五行（字号 / 行距 / 双语并排 / 跟随播放滚动·开关 / 衬线体），
+       点一下循环一档、不关抽屉。原来这里是「排版」：译文三档 seg + 字号滑杆 + 字距/行距 seg + 放大开关。 */
+    check('阅读页：Aa 开「阅读设置」浮层且不把人踢出阅读页',
+      !!typeSheet && typeSheet.title === '阅读设置' && typeSheet.reader &&
+      typeSheet.pageHash.indexOf('#/settings') !== 0 && typeSheet.names.length === 5 &&
+      typeSheet.names.join('|') === '字号|行距|双语并排|跟随播放滚动|衬线体',
+      `${JSON.stringify(typeSheet && typeSheet.names)}`);
+    check('阅读页：阅读设置的行都有当前档位（字号 · px / 行距 · 倍 / 双语 / 衬线体）',
+      !!typeSheet && /^1[4-9] px$/.test(typeSheet.vals[0]) && /倍$/.test(typeSheet.vals[1]) &&
+      /英|中/.test(typeSheet.vals[2]) && /开|关/.test(typeSheet.vals[4]),
+      `${JSON.stringify(typeSheet && typeSheet.vals)}`);
+    check('阅读页：阅读设置里「跟随播放滚动」是一枚开关（没有别的 seg 控件）',
+      !!typeSheet && typeSheet.sw === 1 && typeSheet.swOn && typeSheet.segs === 0,
+      `sw=${typeSheet && typeSheet.sw} on=${typeSheet && typeSheet.swOn} segs=${typeSheet && typeSheet.segs}`);
 
-    /* 切到「仅英文」：偏好写回 myt-reader（桌面设置页读的是同一条），档位跟着走 */
-    await tapOk('阅读页：译文「仅英文」可命中', '[data-mt-seg="lang"] [data-mt-seg-v="en"]');
+    /* 双语并排：点一下循环一档（both → en → zh），写回 myt-reader 且抽屉不关 */
+    await tapOk('阅读页：双语并排行可命中', '.mt-sht [data-mt-sht-row="2"]');
     await sleep(500);
     const langEn = await evalJS(`(() => {
       let saved = null;
       try { saved = JSON.parse(localStorage.getItem('myt-reader') || 'null'); } catch (e) { saved = null; }
-      const on = document.querySelector('[data-mt-seg="lang"] button.on');
-      return { lang: saved && saved.lang, on: on ? on.dataset.mtSegV : '', zhSpans: document.querySelectorAll('#transcript .zh').length };
+      const s = document.querySelector('.mt-sht');
+      const v = s && s.querySelector('[data-mt-sht-row="2"] .mt-sht-v');
+      return { lang: saved && saved.lang, val: v ? v.textContent : '', open: !!s };
     })()`);
-    check('阅读页：切「仅英文」写回 myt-reader 且档位跟随', langEn.lang === 'en' && langEn.on === 'en', JSON.stringify(langEn));
-    await tapOk('阅读页：译文「双语」可命中', '[data-mt-seg="lang"] [data-mt-seg-v="both"]');
+    check('阅读页：双语并排 → 仅英文，写回 myt-reader 且抽屉不关',
+      langEn.lang === 'en' && /仅英文/.test(langEn.val) && langEn.open, JSON.stringify(langEn));
+    await tapOk('阅读页：双语并排再点一次回「双语」', '.mt-sht [data-mt-sht-row="2"]');
     await sleep(500);
     const langBoth = await evalJS(`(() => {
       let saved = null;
       try { saved = JSON.parse(localStorage.getItem('myt-reader') || 'null'); } catch (e) { saved = null; }
-      const on = document.querySelector('[data-mt-seg="lang"] button.on');
-      return { lang: saved && saved.lang, on: on ? on.dataset.mtSegV : '' };
+      const s = document.querySelector('.mt-sht');
+      const v = s && s.querySelector('[data-mt-sht-row="2"] .mt-sht-v');
+      return { lang: saved && saved.lang, val: v ? v.textContent : '' };
     })()`);
-    check('阅读页：切回「双语」同样落盘并回选', langBoth.lang === 'both' && langBoth.on === 'both', JSON.stringify(langBoth));
+    check('阅读页：再点一档回「双语」同样落盘并回显', langBoth.lang === 'both' && /英 \+ 中|双语/.test(langBoth.val), JSON.stringify(langBoth));
 
-    // 字号真的落到正文上（改滑杆 → .cue 的 computed font-size 跟着变）
-    await evalJS(`(() => { const r = document.getElementById('mtRdFs'); r.value = '22'; r.dispatchEvent(new Event('input', { bubbles: true })); return r.value; })()`);
+    /* 字号行：点一下 +1px，偏好落盘、正文跟着变 */
+    await evalJS(`(() => { window.__mtFsBefore = (JSON.parse(localStorage.getItem('myt-rd-type') || '{}').fs) || 0; return window.__mtFsBefore; })()`);
+    await tapOk('阅读页：字号行可命中', '.mt-sht [data-mt-sht-row="0"]');
     await sleep(400);
     const fsApplied = await evalJS(`(() => {
+      const cfg = JSON.parse(localStorage.getItem('myt-rd-type') || '{}');
       const cue = document.querySelector('#transcript .cue');
       const t = cue && (cue.querySelector('.cue-text') || cue.querySelector('span:last-of-type'));
-      const stored = localStorage.getItem('myt-rd-type');
-      return { size: t ? Math.round(parseFloat(getComputedStyle(t).fontSize)) : -1, stored: stored || '' };
+      return { before: window.__mtFsBefore, fs: cfg.fs, size: t ? Math.round(parseFloat(getComputedStyle(t).fontSize)) : -1 };
     })()`);
-    /* 浏览器门禁里没有原生字幕内核（插件是宿主能力），这一集经常一句都没有：
-       有句子时验「真的吃到 22px」，没句子时至少验「偏好已经按 22 落盘」。 */
-    check('阅读页：字号滑杆真的改到句子（22px）并落盘',
-      fsApplied.stored.indexOf('"fs":22') > -1 && (fsApplied.size === -1 || fsApplied.size >= 22),
+    check('阅读页：字号行点一下 +1px 并落盘（正文跟着变）',
+      fsApplied.fs > fsApplied.before && (fsApplied.size === -1 || fsApplied.size >= fsApplied.fs - 2),
       `${JSON.stringify(fsApplied)}`);
 
-    await tapOk('阅读页：排版浮层关闭可命中', '.mt-sht .mt-sht-x');
+    /* 跟随播放滚动：点一下关掉，偏好落盘、开关态跟着变 */
+    await tapOk('阅读页：跟随播放滚动开关可命中', '.mt-sht [data-mt-sht-row="3"]');
+    await sleep(400);
+    const followOff = await evalJS(`(() => {
+      const cfg = JSON.parse(localStorage.getItem('myt-rd-type') || '{}');
+      const sw = document.querySelector('.mt-sht [data-mt-sht-row="3"] .mt-sht-sw');
+      return { follow: cfg.follow, on: !!sw && sw.classList.contains('on') };
+    })()`);
+    check('阅读页：关掉「跟随播放滚动」写 follow:false 且开关熄灭',
+      followOff.follow === false && followOff.on === false, JSON.stringify(followOff));
+
+    await tapOk('阅读页：阅读设置浮层关闭可命中', '.mt-sht .mt-sht-x');
     await sleep(400);
 
     await tapOk('阅读页：⋯ 可命中', '[data-rd-more]');
@@ -1069,10 +1141,15 @@ try {
         sheet: !!document.getElementById('dockSheet').classList.contains('on'),
       };
     })()`);
-    check('阅读页：⋯ 开「更多」浮层（原型 7 行 + 收藏当前句，不是桌面 13 块瓦片）',
-      !!moreSheet && moreSheet.title === '更多' && moreSheet.rows.length === 8 && moreSheet.dock === 'none' && !moreSheet.sheet,
+    /* 原型阅读页「⋯」是**文字稿**抽屉（阅读设置 / 在本集里查找 / 复制全文 / 导出文字稿 /
+       书签列表），不是桌面单集页那堆动作；收藏当前句留在最后（手机没有别处能加书签）。 */
+    check('阅读页：⋯ 开「文字稿」抽屉（原型 5 行 + 收藏当前句，不是桌面 13 块瓦片）',
+      !!moreSheet && moreSheet.title === '文字稿' && moreSheet.rows.length === 6 &&
+      /阅读设置/.test(moreSheet.rows[0]) && /在本集里查找/.test(moreSheet.rows[1]) &&
+      /收藏当前句|移除当前句书签/.test(moreSheet.rows[5]) &&
+      moreSheet.dock === 'none' && !moreSheet.sheet,
       `${JSON.stringify(moreSheet)}`);
-    check('阅读页：更多浮层里没有「浮窗 / 壁纸模式 / AI 学英语」这些手机端没有的瓦片',
+    check('阅读页：文字稿抽屉里没有「浮窗 / 壁纸模式 / AI 学英语」这些手机端没有的瓦片',
       !!moreSheet && !moreSheet.rows.some(r => /壁纸|悬浮窗|AI 学英语/.test(r)), `rows=${moreSheet && moreSheet.rows.join('|')}`);
     await tapOk('阅读页：⋯ 浮层关闭可命中', '.mt-sht .mt-sht-x');
     await sleep(400);
@@ -1112,6 +1189,635 @@ try {
     await tapOk('阅读页：切回「文字稿」tab', '[data-rd-tab="text"]');
     await sleep(500);
     await evalJS("(() => { localStorage.removeItem('myt-rd-type'); document.querySelector('.reader') && document.querySelector('.reader').removeAttribute('style'); return 1; })()");
+  }
+
+  /* ---------- 阅读页正文排版：左右 20 内边距 / 中文行更小更暗 / 无句末时间戳 ----------
+     真机截图（emu-r11）暴露的四处差异：正文整屏顶到屏幕左右边（英文行首被切）、
+     中文行与英文同档亮度、每句右侧挂时间戳、当前词被宿主染成「强调色胶囊」。
+     这里不依赖 demo 有没有文字稿：往 #transcript 里种一条探针句，直接量 CSS。 */
+  if (!ONLY || 'rdtype'.includes(ONLY)) {
+    const rdTypeSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    await evalJS(`(() => { localStorage.setItem('myt-theme', 'ct-pack-cover-tint'); return 1; })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load(playerHash);
+    if (!(await evalJS("document.body.classList.contains('reader-open')"))) {
+      await tapOk('阅读页：译文芯片进阅读层', '[data-mtpc-action="translate"]');
+      await sleep(800);
+    }
+    await tapOk('阅读页：切回「文字稿」tab', '[data-rd-tab="text"]');
+    await sleep(400);
+    const rdType = await evalJS(`(() => {
+      const host = document.getElementById('transcript');
+      if (!host) return { error: 'no transcript' };
+      const probe = document.createElement('div');
+      probe.className = 'cue active';
+      probe.innerHTML = '<span class="cue-text">But it <span class="word active">made</span> the ending land.</span>' +
+        '<span class="zh">但它让结尾落在了错的位置上。</span><span class="stamp">50:49</span>';
+      host.appendChild(probe);
+      const en = probe.querySelector('.cue-text');
+      const zh = probe.querySelector('.zh');
+      const word = probe.querySelector('.word.active');
+      const stamp = probe.querySelector('.stamp');
+      const hostBox = host.getBoundingClientRect();
+      const enBox = en.getBoundingClientRect();
+      const cueCS = getComputedStyle(probe);
+      const out = {
+        insetL: Math.round(parseFloat(cueCS.paddingLeft)),
+        insetR: Math.round(parseFloat(cueCS.paddingRight)),
+        textLeft: Math.round(enBox.left - hostBox.left),
+        enSize: Math.round(parseFloat(getComputedStyle(en).fontSize)),
+        zhSize: Math.round(parseFloat(getComputedStyle(zh).fontSize)),
+        enColor: getComputedStyle(en).color,
+        zhColor: getComputedStyle(zh).color,
+        stampDisplay: getComputedStyle(stamp).display,
+        wordBg: getComputedStyle(word).backgroundColor,
+        wordShadow: getComputedStyle(word).boxShadow,
+        wordColor: getComputedStyle(word).color,
+        accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+        cueBg: getComputedStyle(probe).backgroundColor,
+      };
+      probe.remove();
+      return out;
+    })()`);
+    check('阅读页：正文左右各 20 内边距（不再顶到屏幕边）',
+      !!rdType && rdType.insetL >= 18 && rdType.insetL <= 24 && rdType.insetR >= 18 && rdType.insetR <= 24,
+      JSON.stringify({ l: rdType && rdType.insetL, r: rdType && rdType.insetR }));
+    check('阅读页：中文行比英文小一级（13 vs 17+）',
+      !!rdType && rdType.zhSize <= rdType.enSize - 3, JSON.stringify({ en: rdType && rdType.enSize, zh: rdType && rdType.zhSize }));
+    check('阅读页：中文行比英文暗（两个颜色不同）',
+      !!rdType && rdType.zhColor !== rdType.enColor, JSON.stringify({ en: rdType && rdType.enColor, zh: rdType && rdType.zhColor }));
+    check('阅读页：句子不带句末时间戳', !!rdType && rdType.stampDisplay === 'none', `display=${rdType && rdType.stampDisplay}`);
+    check('阅读页：当前句没有底色',
+      !!rdType && /rgba\(0, 0, 0, 0\)|transparent/.test(rdType.cueBg || ''),
+      `bg=${rdType && rdType.cueBg}`);
+    check('阅读页：当前词只染色，没有胶囊底与外光环',
+      !!rdType && /rgba\(0, 0, 0, 0\)|transparent/.test(rdType.wordBg) && rdType.wordShadow === 'none',
+      JSON.stringify({ bg: rdType && rdType.wordBg, shadow: rdType && rdType.wordShadow }));
+    /* 这一组会改主题偏好：不还原的话，后面所有组都会在 cover-tint 下跑，断言集体偏移。 */
+    if (rdTypeSavedTheme === null || rdTypeSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+    else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(rdTypeSavedTheme)})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+  }
+
+  /* ---------- 底栏胶囊：收起 / 展开两态都必须是原型那颗单行胶囊 ----------
+     原型 .ptitle 是 white-space:nowrap + ellipsis；展开态胶囊拉满整行时若标题折行，
+     胶囊从 60pt 长成 83pt 的「满宽元信息大卡」，压在标签栏上（真机实测）。 */
+  if (!ONLY || 'dockpill'.includes(ONLY)) {
+    const dpSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    await evalJS(`(() => { localStorage.setItem('myt-theme', 'ct-pack-cover-tint'); return 1; })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load('#/home');
+    await sleep(400);
+    /* 右上两枚圆钮原来 gap 是 normal（贴在一起，圆边只剩 0）：原型 .hdr-acts 是 8。
+       宿主 .mt-tb-actions 不带间距，主题只写了 margin-left:auto，真机上两颗球粘成一坨。 */
+    const dpHead = await evalJS(`(() => {
+      const acts = document.getElementById('mtHomeActions');
+      if (!acts) return { error: 'no actions' };
+      const kids = [...acts.children].map(el => el.getBoundingClientRect());
+      return {
+        n: kids.length,
+        gap: parseFloat(getComputedStyle(acts).gap) || 0,
+        between: kids.length > 1 ? Math.round(kids[1].left - kids[0].right) : -1,
+      };
+    })()`);
+    check('顶栏：两枚圆钮之间留 8pt（原来贴在一起）',
+      !!dpHead && dpHead.n === 2 && dpHead.gap >= 6 && dpHead.between >= 6,
+      JSON.stringify(dpHead));
+    const dpCompact = await evalJS(`(() => {
+      const pill = document.getElementById('dockPill');
+      if (!pill) return { error: 'no pill' };
+      const title = pill.querySelector('.ptitle');
+      const meta = pill.querySelector('.pmeta');
+      const tcs = title ? getComputedStyle(title) : null;
+      return {
+        hasTitle: !!title,
+        h: Math.round(pill.getBoundingClientRect().height),
+        titleNowrap: tcs ? tcs.whiteSpace : '',
+        titleOverflow: tcs ? tcs.textOverflow : '',
+        titleH: title ? Math.round(title.getBoundingClientRect().height) : 0,
+        titleLH: tcs ? Math.round(parseFloat(tcs.lineHeight) || 0) : 0,
+        metaNowrap: meta ? getComputedStyle(meta).whiteSpace : '',
+      };
+    })()`);
+    check('底栏胶囊：收起态存在单行标题',
+      !!dpCompact && dpCompact.hasTitle && dpCompact.titleNowrap === 'nowrap' && dpCompact.titleOverflow === 'ellipsis',
+      JSON.stringify(dpCompact));
+    check('底栏胶囊：收起态标题只有一行',
+      !!dpCompact && dpCompact.titleH > 0 && dpCompact.titleH <= dpCompact.titleLH + 4,
+      `titleH=${dpCompact && dpCompact.titleH} lh=${dpCompact && dpCompact.titleLH}`);
+    check('底栏胶囊：收起态节目名单行省略',
+      !!dpCompact && dpCompact.metaNowrap === 'nowrap',
+      `meta=${dpCompact && dpCompact.metaNowrap}`);
+
+    /* 点左圆钮展开成「胶囊在上 + 标签在下」：胶囊只能变宽，不能长高、不能折行。 */
+    await evalJS("(() => { const b = document.querySelector('[data-mtct-dock=library]'); if (b) b.click(); return 1; })()");
+    await sleep(360);
+    const dpTabs = await evalJS(`(() => {
+      const dock = document.getElementById('mtCtDock');
+      const pill = document.getElementById('dockPill');
+      if (!dock || !pill) return { error: 'no dock' };
+      const title = pill.querySelector('.ptitle');
+      return {
+        mode: dock.dataset.dock,
+        w: Math.round(pill.getBoundingClientRect().width),
+        h: Math.round(pill.getBoundingClientRect().height),
+        titleH: title ? Math.round(title.getBoundingClientRect().height) : 0,
+        titleSH: title ? title.scrollHeight : 0,
+        tabsShown: !!dock.querySelector('#mtCtTabs') && getComputedStyle(dock.querySelector('#mtCtTabs')).display !== 'none',
+        tabCount: dock.querySelectorAll('#mtCtTabs [data-mtct-tab]').length,
+        tabNames: [...dock.querySelectorAll('#mtCtTabs [data-mtct-tab] em')].map(e => e.textContent).join('/'),
+        tabH: dock.querySelector('#mtCtTabs') ? Math.round(dock.querySelector('#mtCtTabs').getBoundingClientRect().height) : 0,
+        hostNavShown: !!dock.querySelector('#mobileNav') && getComputedStyle(dock.querySelector('#mobileNav')).display !== 'none',
+      };
+    })()`);
+    check('底栏胶囊：展开态仍是胶囊形态（变宽不变高）',
+      !!dpTabs && dpTabs.mode === 'tabs' && dpTabs.w >= 240 && dpTabs.h <= 76,
+      JSON.stringify(dpTabs));
+    /* 展开态两枚圆钮都收起（原型形态）：收回不靠「下箭头」按钮，靠闲置计时。
+       用户原话：「不要下箭头按钮收回，而是过一段时间没操作自动收回」。 */
+    const dpExpandedButtons = await evalJS(`(() => {
+      const dock = document.getElementById('mtCtDock');
+      const left = dock && dock.querySelector('[data-mtct-dock="library"]');
+      const right = dock && dock.querySelector('[data-mtct-dock="search"]');
+      const pill = document.getElementById('dockPill');
+      if (!dock || !left || !right || !pill) return { error: 'no dock' };
+      const pr = pill.getBoundingClientRect();
+      const use = left.querySelector('.mp-ic use');
+      return {
+        leftDisp: getComputedStyle(left).display,
+        rightDisp: getComputedStyle(right).display,
+        label: left.getAttribute('aria-label'),
+        icon: use ? use.getAttribute('href') : '',
+        pillLeft: Math.round(pr.left), pillRight: Math.round(pr.right),
+        vw: window.innerWidth,
+      };
+    })()`);
+    check('底栏展开态：两枚圆钮都收起（没有下箭头收起钮）',
+      !!dpExpandedButtons && dpExpandedButtons.leftDisp === 'none' && dpExpandedButtons.rightDisp === 'none' &&
+      dpExpandedButtons.icon === '#i-library' && dpExpandedButtons.label === '展开底栏',
+      JSON.stringify(dpExpandedButtons));
+    check('底栏展开态：胶囊铺满底栏宽度（左侧不再留收起钮空位）',
+      !!dpExpandedButtons && dpExpandedButtons.pillLeft <= 20 &&
+      dpExpandedButtons.pillRight >= dpExpandedButtons.vw - 20,
+      JSON.stringify(dpExpandedButtons && { l: dpExpandedButtons.pillLeft, r: dpExpandedButtons.pillRight, vw: dpExpandedButtons.vw }));
+    /* 展开态三格必须各带自己的长按菜单键（原型 keyOf：wall→library / radio / search）。 */
+    const dpTabKeys = await evalJS(`(() => [...document.querySelectorAll('#mtCtTabs [data-mtct-tab]')].map(b => ({ tab: b.dataset.mtctTab, menu: b.getAttribute('data-dockkey') })))()`);
+    check('底栏展开态：三格各带自己的长按菜单键（播客/电台/搜索）',
+      Array.isArray(dpTabKeys) && JSON.stringify(dpTabKeys) === JSON.stringify([
+        { tab: 'wall', menu: 'library' }, { tab: 'radio', menu: 'radio' }, { tab: 'search', menu: 'search' }]),
+      JSON.stringify(dpTabKeys));
+    /* 长按胶囊弹二级菜单：宿主骨架的 #dockPill 没有 data-dockkey，
+       23 层没补之前 closest('[data-dockkey]') 永远命不中，按住主胶囊毫无反应。 */
+    const dpPillAt = await evalJS(`(() => {
+      const p = document.getElementById('dockPill');
+      const r = p.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: dpPillAt.x, y: dpPillAt.y, radiusX: 6, radiusY: 6, force: 1 }] });
+    await sleep(700);
+    const dpHold = await evalJS(`(() => {
+      const m = document.getElementById('mtCtMenu');
+      return { open: !!m && !m.hidden, key: m ? m.dataset.menu : '' };
+    })()`);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(800);
+    check('底栏长按：按住胶囊 460ms 弹出二级菜单',
+      !!dpHold && dpHold.open === true && dpHold.key === 'pill',
+      JSON.stringify(dpHold));
+    await evalJS("(() => { const b = document.querySelector('[data-dockmenu-close]'); if (b) b.click(); return 1; })()");
+    await sleep(400);
+    /* 三格长按：每一格都要弹自己的菜单（用户：「长按展开的底栏三项都没菜单，选项是有的」）。 */
+    const holdSel = async (sel, ms = 700) => {
+      const at = await evalJS(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      if (!at) return null;
+      await holdAt(at.x, at.y, ms);
+      return at;
+    };
+    for (const [tab, want] of [['wall', 'library'], ['radio', 'radio'], ['search', 'search']]) {
+      const at = await holdSel(`#mtCtTabs [data-mtct-tab="${tab}"]`);
+      const got = await evalJS(`(() => {
+        const m = document.getElementById('mtCtMenu');
+        return { open: !!m && !m.hidden, key: m ? m.dataset.menu : '' };
+      })()`);
+      check('底栏长按：三格「' + tab + '」弹出对应二级菜单',
+        !!at && !!got && got.open === true && got.key === want,
+        JSON.stringify(got));
+      await evalJS("(() => { const b = document.querySelector('[data-dockmenu-close]'); if (b) b.click(); return 1; })()");
+      await sleep(400);
+    }
+    /* 闲置自动收回：5 秒没有操作，底栏自己回到 compact（不需要任何按钮）。 */
+    await sleep(5700);
+    const dpAuto = await evalJS(`(() => {
+      const dock = document.getElementById('mtCtDock');
+      return {
+        mode: dock ? dock.dataset.dock : '',
+        next: document.querySelector('#dockPill [data-mtct-next]') ? 1 : 0,
+        tabsShown: document.getElementById('mtCtTabs') ? !document.getElementById('mtCtTabs').hidden : false,
+      };
+    })()`);
+    check('底栏展开态：5 秒没有操作后自动收回 compact',
+      !!dpAuto && dpAuto.mode === 'compact' && dpAuto.next === 0 && dpAuto.tabsShown === false,
+      JSON.stringify(dpAuto));
+    /* 后面的用例从展开态开始：用左圆钮重新撑开。 */
+    await tapOk('底栏：再次展开（供后续三格用例）', '[data-mtct-dock="library"]');
+    await sleep(450);
+    check('底栏胶囊：展开态标题不折行',
+      !!dpTabs && dpTabs.titleH > 0 && dpTabs.titleSH <= dpTabs.titleH + 2 && dpTabs.titleH <= (dpCompact.titleLH || 0) + 4,
+      `h=${dpTabs && dpTabs.titleH} sh=${dpTabs && dpTabs.titleSH}`);
+    check('底栏胶囊：展开态是原型三格（播客/电台/搜索），不是宿主五项',
+      !!dpTabs && dpTabs.tabsShown === true && dpTabs.tabCount === 3 && dpTabs.tabNames === '播客/电台/搜索' &&
+      dpTabs.hostNavShown === false && dpTabs.tabH >= 56 && dpTabs.tabH <= 64,
+      JSON.stringify(dpTabs && { n: dpTabs.tabCount, names: dpTabs.tabNames, h: dpTabs.tabH, host: dpTabs.hostNavShown }));
+    const dpNext = await evalJS(`(() => {
+      const n = document.querySelector('#dockPill [data-mtct-next]');
+      if (!n) return { exists: false };
+      return {
+        exists: true,
+        cls: n.className,
+        paths: n.querySelectorAll('svg path').length,
+        svgDrawn: n.querySelector('svg') ? getComputedStyle(n.querySelector('svg')).display !== 'none' : false,
+      };
+    })()`);
+    check('底栏胶囊：展开态多一颗「下一集」且真画出图标',
+      !!dpNext && dpNext.exists === true && dpNext.paths === 2 && dpNext.svgDrawn === true && !/playbtn/.test(dpNext.cls || ''),
+      JSON.stringify(dpNext));
+    await evalJS("(() => { document.querySelector('#mtCtTabs [data-mtct-tab=radio]').click(); return 1; })()");
+    await sleep(500);
+    const dpRadio = await evalJS(`(() => {
+      const dock = document.getElementById('mtCtDock');
+      const on = document.querySelector('#mtCtTabs [data-mtct-tab=radio]');
+      return { hash: location.hash, mode: dock ? dock.dataset.dock : '', active: on ? on.classList.contains('active') : false };
+    })()`);
+    check('底栏胶囊：三格可切换（电台），展开态保持',
+      !!dpRadio && /#\/radio/.test(dpRadio.hash) && dpRadio.mode === 'tabs' && dpRadio.active === true,
+      JSON.stringify(dpRadio));
+    await evalJS("(() => { document.querySelector('#mtCtTabs [data-mtct-tab=radio]').click(); return 1; })()");
+    await sleep(400);
+    const dpBack = await evalJS(`(() => {
+      const dock = document.getElementById('mtCtDock');
+      return { mode: dock ? dock.dataset.dock : '', next: document.querySelector('#dockPill [data-mtct-next]') ? 1 : 0, tabsShown: document.getElementById('mtCtTabs') ? !document.getElementById('mtCtTabs').hidden : false };
+    })()`);
+    check('底栏胶囊：点当前格收起，三格与「下一集」一起消失',
+      !!dpBack && dpBack.mode === 'compact' && dpBack.next === 0 && dpBack.tabsShown === false,
+      JSON.stringify(dpBack));
+
+    /* ---------- 二级菜单的交互规则（原型 app.js 2542-2554 / 1917 / 2640） ----------
+       1) 菜单开着时，菜单外任何一次点击只做一件事：收菜单 + 吞掉点击。点页面卡片
+          不该顺手跳页，点底栏自己不该切页 / 收起（否则菜单还悬在收起的底栏上方）；
+       2) Esc / 安卓返回键先收菜单，不退回上一页；
+       3) 底栏「搜索」只负责导航，不改播客库形态（原型 data-route="search"）；
+       4) aria-expanded 跟着菜单开合（按住哪颗，哪颗 true）；
+       5) 胶囊菜单的行是真功能（睡眠浮层在首页也开 / 收藏直接翻转 / 清空最近搜索真清）。 */
+    const dockNow = () => evalJS(`(() => {
+      const d = document.getElementById('mtCtDock');
+      const m = document.getElementById('mtCtMenu');
+      return {
+        mode: d ? d.dataset.dock : '',
+        menu: !!(m && !m.hidden),
+        key: m ? (m.dataset.menu || '') : '',
+        hash: location.hash,
+        player: document.body.classList.contains('player-open'),
+      };
+    })()`);
+    const holdAtSel = async (sel, ms = 700) => {
+      const at = await evalJS(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) return null;
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      if (!at) return false;
+      await holdAt(at.x, at.y, ms);
+      return true;
+    };
+    const ariaMap = () => evalJS(`(() => [...document.querySelectorAll('#mtCtDock [data-dockkey]')]
+      .map(el => [el.dataset.dockkey, el.getAttribute('aria-expanded')]))()`);
+
+    /* 3. 搜索圆钮：只去搜索页，播客库形态（grid）不变。原型这颗就是 data-route="search"。 */
+    await load('#/library');
+    await sleep(450);
+    const viewBefore = await evalJS("document.documentElement.dataset.mtLibView || ''");
+    if (viewBefore !== 'grid') {
+      await holdAtSel('[data-mtct-dock="library"]');
+      await tapOk('底栏菜单：「网格视图」行可点', '#mtCtMenu [data-dm-act="view"][data-dm-view="grid"]');
+      await sleep(650);
+    }
+    const viewGrid = await evalJS("({ hash: location.hash, view: document.documentElement.dataset.mtLibView || '' })");
+    check('底栏菜单：网格视图行把播客库切到 grid',
+      !!viewGrid && viewGrid.view === 'grid' && /^#\/library/.test(viewGrid.hash), JSON.stringify(viewGrid));
+    await clearToast();
+    await tapOk('底栏搜索圆钮可命中', '[data-mtct-dock="search"]');
+    await sleep(600);
+    const searchJump = await evalJS("({ hash: location.hash, view: document.documentElement.dataset.mtLibView || '' })");
+    check('底栏搜索圆钮：去搜索页且播客库形态不变（不再弹回封面墙）',
+      !!searchJump && /^#\/search/.test(searchJump.hash) && searchJump.view === 'grid', JSON.stringify(searchJump));
+
+    /* 1 + 4. 菜单开着点页面卡片：只收菜单，hash 与底栏形态都不动；aria 跟着开合。 */
+    await load('#/library');
+    await sleep(550);
+    await holdAtSel('[data-mtct-dock="library"]');
+    const menuOpen1 = await dockNow();
+    const ariaOpen = await ariaMap();
+    check('底栏长按：菜单开着时只有按住那颗 aria-expanded=true',
+      menuOpen1.menu && menuOpen1.key === 'library' && ariaOpen.length > 0 &&
+        ariaOpen.filter(([k]) => k === 'library').every(([, v]) => v === 'true') &&
+        ariaOpen.filter(([k]) => k !== 'library').every(([, v]) => v === 'false'),
+      JSON.stringify({ menu: menuOpen1, aria: ariaOpen }));
+    /* 长按松手后 600ms 内的 click 本来就该吞掉（防止长按把手指下的按钮也点一遍），
+       要验「菜单外点击」得等这个窗口过去。 */
+    await sleep(780);
+    /* 门禁环境没有订阅（播客库是空态），用顶栏的视图切换圆钮当菜单外的真按钮：
+       没吞掉这次点击，libView 会从 grid 被切成 list。 */
+    const outPt = await evalJS(`(() => {
+      const el = document.querySelector('#mtHomeActions [data-libview]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: Math.round(r.width), next: el.dataset.libview || '' };
+    })()`);
+    if (outPt) await touchAt(outPt.x, outPt.y);
+    await sleep(600);
+    const menuOutside = await dockNow();
+    const viewOutside = await evalJS("document.documentElement.dataset.mtLibView || ''");
+    check('底栏菜单：点菜单外按钮只收菜单，不顺手改视图',
+      menuOpen1.menu && !!outPt && outPt.w > 10 && menuOutside.menu === false &&
+        menuOutside.hash === menuOpen1.hash && menuOutside.mode === menuOpen1.mode &&
+        viewOutside === 'grid',
+      JSON.stringify({ before: menuOpen1, after: menuOutside, viewOutside, outPt }));
+    const ariaClosed = await ariaMap();
+    check('底栏长按：菜单收起后 aria-expanded 全部回到 false',
+      ariaClosed.length > 0 && ariaClosed.every(([, v]) => v === 'false'), JSON.stringify(ariaClosed));
+
+    /* 1. 展开态：菜单开着点胶囊 / 点当前格，都只收菜单。 */
+    await tapOk('底栏：展开（菜单吞点击用例）', '[data-mtct-dock="library"]');
+    await sleep(500);
+    await holdAtSel('#mtCtTabs [data-mtct-tab="wall"]');
+    const tabMenu = await dockNow();
+    await sleep(780);
+    const pillPt = await evalJS(`(() => {
+      const r = document.getElementById('dockPill').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await touchAt(pillPt.x, pillPt.y);
+    await sleep(600);
+    const afterPill = await dockNow();
+    check('底栏菜单：点胶囊只收菜单（不收起底栏、不弹播放器）',
+      tabMenu.menu && tabMenu.mode === 'tabs' && afterPill.menu === false &&
+        afterPill.mode === 'tabs' && afterPill.hash === tabMenu.hash && afterPill.player === false,
+      JSON.stringify({ before: tabMenu, after: afterPill }));
+    await holdAtSel('#mtCtTabs [data-mtct-tab="wall"]');
+    const tabMenu2 = await dockNow();
+    await sleep(780);
+    const wallPt = await evalJS(`(() => {
+      const r = document.querySelector('#mtCtTabs [data-mtct-tab="wall"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await touchAt(wallPt.x, wallPt.y);
+    await sleep(600);
+    const afterTab = await dockNow();
+    check('底栏菜单：点当前格只收菜单（不收起底栏、不切页）',
+      tabMenu2.menu && tabMenu2.mode === 'tabs' && afterTab.menu === false &&
+        afterTab.mode === 'tabs' && afterTab.hash === tabMenu2.hash,
+      JSON.stringify({ before: tabMenu2, after: afterTab }));
+
+    /* 2. Esc / 安卓返回：只收菜单，不退回上一页。 */
+    await holdAtSel('#mtCtTabs [data-mtct-tab="wall"]');
+    const escBefore = await dockNow();
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+    await sleep(500);
+    const escAfter = await dockNow();
+    check('底栏菜单：Esc 只收菜单，不退回上一页',
+      escBefore.menu && escAfter.menu === false && escAfter.hash === escBefore.hash && escAfter.mode === 'tabs',
+      JSON.stringify({ before: escBefore, after: escAfter }));
+    await holdAtSel('#mtCtTabs [data-mtct-tab="wall"]');
+    const backBefore = await dockNow();
+    const backRet = await evalJS("(() => { if (typeof window.__mtAndroidBack === 'function') return window.__mtAndroidBack(); return 'no-fn'; })()");
+    await sleep(500);
+    const backAfter = await dockNow();
+    check('底栏菜单：安卓返回键只收菜单，不退回上一页',
+      backBefore.menu && backAfter.menu === false && backAfter.hash === backBefore.hash && backAfter.mode === 'tabs',
+      JSON.stringify({ ret: backRet, before: backBefore, after: backAfter }));
+
+    /* 单集页封面即入口：整块 .mp-eph 点进节目页（原来封面 static，点了没反应）。 */
+    await load('#/episode/local-files/' + encodeURIComponent(EP_ID));
+    await sleep(800);
+    const epCover = await evalJS(`(() => {
+      const el = document.querySelector('.mp-eph');
+      if (!el) return { error: 'no .mp-eph' };
+      const r = el.getBoundingClientRect();
+      return {
+        hash: location.hash,
+        open: el.getAttribute('data-open-podcast') || '',
+        role: el.getAttribute('role') || '',
+        w: Math.round(r.width), h: Math.round(r.height),
+      };
+    })()`);
+    check('单集页：封面整块是「查看节目」入口（.mp-eph 带 data-open-podcast）',
+      !!epCover && epCover.open === 'local-files' && epCover.role === 'button' &&
+        epCover.w > 100 && epCover.h > 100,
+      JSON.stringify(epCover));
+    await tapOk('单集页：封面可命中', '.mp-eph');
+    await sleep(700);
+    const epAfter = await hashNow();
+    check('单集页：点封面进节目页', /^#\/podcast\/local-files/.test(epAfter), `hash=${epAfter}`);
+
+    /* 胶囊本体（菜单未开）= 原型的 data-act="openPlayer"：收起播放页后靠它回到正在播放。 */
+    await load('#/home');
+    await sleep(600);
+    await tapOk('底栏胶囊：点胶囊可命中', '#dockPill');
+    await sleep(800);
+    const pillTap = await evalJS("({ hash: location.hash, player: document.body.classList.contains('player-open') })");
+    check('底栏胶囊：点胶囊回到播放页（原型 data-act=openPlayer）',
+      !!pillTap && /^#\/player\/local-files\//.test(pillTap.hash) && pillTap.player === true,
+      JSON.stringify(pillTap));
+    await load('#/home');
+    await sleep(700);
+
+    /* 5. 胶囊菜单的行：标题与当前值照原型，睡眠 / 收藏 / 分享 / 清空搜索都是真功能。 */
+    await holdAtSel('#dockPill');
+    const pillMenu = await evalJS(`(() => {
+      const m = document.getElementById('mtCtMenu');
+      if (!m || m.hidden) return { open: false };
+      const rows = [...m.querySelectorAll('[data-dm-act]')].map(el => {
+        const spans = el.querySelectorAll('span');
+        return {
+          act: el.dataset.dmAct,
+          pcs: el.dataset.dmPcs || '',
+          label: (spans[1] || {}).textContent || '',
+          val: (el.querySelector('i') || {}).textContent || '',
+        };
+      });
+      return { open: true, key: m.dataset.menu || '', title: (m.querySelector('.dm-h span') || {}).textContent || '',
+        role: m.getAttribute('role') || '', label: m.getAttribute('aria-label') || '',
+        itemRoles: [...m.querySelectorAll('[data-dm-act]')].map(el => el.getAttribute('role') || ''), rows };
+    })()`);
+    check('底栏胶囊菜单：标题「正在播放」+ 六行（原型 dockMenuHTML）',
+      !!pillMenu && pillMenu.open === true && pillMenu.key === 'pill' &&
+        pillMenu.title === '正在播放' && Array.isArray(pillMenu.rows) && pillMenu.rows.length === 6,
+      JSON.stringify(pillMenu && { key: pillMenu.key, title: pillMenu.title, n: pillMenu.rows && pillMenu.rows.length }));
+    check('底栏胶囊菜单：role=menu + aria-label 跟着组名，行都是 role=menuitem',
+      !!pillMenu && pillMenu.role === 'menu' && pillMenu.label === '正在播放' &&
+        Array.isArray(pillMenu.itemRoles) && pillMenu.itemRoles.length === 6 &&
+        pillMenu.itemRoles.every(r => r === 'menuitem'),
+      JSON.stringify({ role: pillMenu && pillMenu.role, label: pillMenu && pillMenu.label, items: pillMenu && pillMenu.itemRoles }));
+    const pillSleep = (pillMenu.rows || []).find(r => r.act === 'pcs' && r.pcs === 'sleep') || {};
+    const pillRate = (pillMenu.rows || []).find(r => r.act === 'pcs' && r.pcs === 'rate') || {};
+    const pillFav = (pillMenu.rows || []).find(r => r.act === 'fav') || {};
+    check('底栏胶囊菜单：睡眠 / 倍速带真实当前值',
+      !!pillSleep.val && !!pillRate.val && /×$/.test(pillRate.val) && /收藏这一集/.test(pillFav.label || ''),
+      JSON.stringify({ sleep: pillSleep.val, rate: pillRate.val, fav: pillFav.label }));
+    await tapOk('底栏胶囊菜单：「睡眠定时」行可点', '#mtCtMenu [data-dm-act="pcs"][data-dm-pcs="sleep"]');
+    await sleep(650);
+    const sleepSheet = await evalJS(`(() => {
+      const s = document.getElementById('mtPcSheet');
+      return { open: !!s, title: s ? ((s.querySelector('.mt-pcs-head h3') || {}).textContent || '') : '' };
+    })()`);
+    check('底栏胶囊菜单：睡眠定时在首页也能开浮层（原来点了没反应）',
+      !!sleepSheet && sleepSheet.open === true && /睡眠/.test(sleepSheet.title), JSON.stringify(sleepSheet));
+    await evalJS("(() => { const s = document.querySelector('#mtPcSheet [data-pcs-close]'); if (s) s.click(); return 1; })()");
+    await sleep(400);
+    /* 收藏：直接翻转并写库（原来只弹「收藏入口要先打开播放页」）。 */
+    const favSavedStr = await evalJS("localStorage.getItem('myt-favorites')");
+    const favHad = !!favSavedStr && favSavedStr.indexOf(EP_ID) >= 0;
+    await holdAtSel('#dockPill');
+    await tapOk('底栏胶囊菜单：「收藏这一集」行可点', '#mtCtMenu [data-dm-act="fav"]');
+    await sleep(600);
+    const favAfter = await evalJS(`(() => {
+      let saved = null; try { saved = JSON.parse(localStorage.getItem('myt-favorites') || '[]'); } catch (e) { saved = null; }
+      return { saved, toast: (document.getElementById('toast') || {}).textContent || '' };
+    })()`);
+    const favHas = Array.isArray(favAfter.saved) && favAfter.saved.some(k => String(k).indexOf(EP_ID) >= 0);
+    check('底栏胶囊菜单：收藏在首页直接翻转并写库',
+      favHas !== favHad && /收藏/.test(favAfter.toast), JSON.stringify({ had: favHad, has: favHas, toast: favAfter.toast }));
+    await holdAtSel('#dockPill');
+    const favLabel2 = await evalJS(`(() => { const r = document.querySelector('#mtCtMenu [data-dm-act="fav"]'); return r ? (r.innerText || '') : ''; })()`);
+    check('底栏胶囊菜单：已收藏后那行写成「取消收藏这一集」',
+      favHas ? /取消收藏这一集/.test(favLabel2) : /收藏这一集/.test(favLabel2), String(favLabel2).replace(/\s+/g, ' ').slice(0, 60));
+    await tapOk('底栏胶囊菜单：再点一次取消收藏（数据还原）', '#mtCtMenu [data-dm-act="fav"]');
+    await sleep(500);
+    const favBack = await evalJS(`(() => {
+      let saved = null; try { saved = JSON.parse(localStorage.getItem('myt-favorites') || '[]'); } catch (e) { saved = null; }
+      return saved;
+    })()`);
+    const favHasBack = Array.isArray(favBack) && favBack.some(k => String(k).indexOf(EP_ID) >= 0);
+    check('底栏胶囊菜单：收藏可以再次取消（不会只加不减）', favHasBack === favHad, JSON.stringify({ had: favHad, back: favHasBack }));
+    await evalJS(favSavedStr === null || favSavedStr === undefined
+      ? "localStorage.removeItem('myt-favorites')"
+      : `localStorage.setItem('myt-favorites', ${JSON.stringify(favSavedStr)})`);
+    /* 清空最近搜索：真键是 myt-search-recent（原来写 myt-recent-search，清了个不存在的列表）。 */
+    const recentSaved = await evalJS("localStorage.getItem('myt-search-recent')");
+    await evalJS(`localStorage.setItem('myt-search-recent', ${JSON.stringify(JSON.stringify(['剧本', '排练']))})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1600);
+    await stubDialogs();
+    await sleep(500);
+    await holdAtSel('[data-mtct-dock="search"]');
+    const searchMenu = await evalJS(`(() => {
+      const m = document.getElementById('mtCtMenu');
+      if (!m || m.hidden) return { open: false };
+      const row = m.querySelector('[data-dm-act="searchclear"]');
+      return { open: true, key: m.dataset.menu || '', note: row ? ((row.querySelector('i') || {}).textContent || '') : '' };
+    })()`);
+    check('底栏搜索菜单：清空行带最近搜索条数',
+      !!searchMenu && searchMenu.open === true && searchMenu.key === 'search' && searchMenu.note === '2',
+      JSON.stringify(searchMenu));
+    await tapOk('底栏搜索菜单：「清空最近搜索」行可点', '#mtCtMenu [data-dm-act="searchclear"]');
+    await sleep(650);
+    const cleared = await evalJS(`(() => {
+      let saved = null; try { saved = JSON.parse(localStorage.getItem('myt-search-recent') || 'null'); } catch (e) { saved = 'parse-error'; }
+      const m = document.getElementById('mtCtMenu');
+      return { saved, menu: !!(m && !m.hidden), toast: (document.getElementById('toast') || {}).textContent || '' };
+    })()`);
+    await evalJS(hashForce('#/search'));
+    await sleep(650);
+    const clearedRows = await evalJS("document.querySelectorAll('#mtSearchBody [data-ms-del]').length");
+    check('底栏搜索菜单：清空最近搜索真的写空（键名 myt-search-recent）',
+      Array.isArray(cleared.saved) && cleared.saved.length === 0 && cleared.menu === false && clearedRows === 0,
+      JSON.stringify({ cleared, clearedRows }));
+    check('底栏搜索菜单：清空后给出「最近搜索已清空」', /最近搜索已清空/.test(cleared.toast), `toast=${cleared.toast}`);
+    if (recentSaved === null || recentSaved === undefined) await evalJS("localStorage.removeItem('myt-search-recent')");
+    else await evalJS(`localStorage.setItem('myt-search-recent', ${JSON.stringify(recentSaved)})`);
+
+    /* 直播态的胶囊菜单：原型 dockMenuHTML 的 isLive 分支——标题「正在直播」，
+       行换成 电台详情 / 排行榜 / 分享（睡眠 / 倍速 / 收藏是单集播放页的动作，
+       在直播里点了也只会作用到那条伪 current）。
+       门禁主题下电台页是一面墙：墙格 → 台详情 → 「收听直播」（真起 state.stream）。 */
+    await load('#/radio');
+    await sleep(1400);
+    /* 墙是第一格起排的，个别格心可能落在视口外；挑一个点得到自己的格来点。 */
+    const radioPt = await evalJS(`(() => {
+      const cells = [...document.querySelectorAll('#mtRadioWall [data-radio-row]')];
+      for (const c of cells) {
+        const r = c.getBoundingClientRect();
+        const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+        if (r.width < 20 || y < 200 || y > window.innerHeight - 170) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && c.contains(hit)) return { x, y, id: c.dataset.radioRow, n: cells.length };
+      }
+      return { n: cells.length, miss: true, geo: cells[0] ? cells[0].getBoundingClientRect().toJSON() : null };
+    })()`);
+    if (radioPt && radioPt.x) await touchAt(radioPt.x, radioPt.y);
+    else await evalJS("(() => { const c = document.querySelector('#mtRadioWall [data-radio-row]'); if (c) c.click(); return 1; })()");
+    await sleep(700);
+    await tapOk('底栏胶囊菜单·直播：台详情「收听直播」可命中', '#mtStation [data-st-play]');
+    await sleep(1600);
+    await evalJS("(() => { const b = document.querySelector('#mtLive [data-lv-close]'); if (b) b.click(); return 1; })()");
+    await sleep(400);
+    await evalJS("(() => { const b = document.querySelector('#mtStation [data-st-close]'); if (b) b.click(); return 1; })()");
+    await sleep(400);
+    const liveOn = await evalJS("({ live: document.body.classList.contains('live-stream'), pillLive: (document.getElementById('pillTitle') || {}).textContent || '' })");
+    await holdAtSel('#dockPill');
+    const liveMenu = await evalJS(`(() => {
+      const m = document.getElementById('mtCtMenu');
+      if (!m || m.hidden) return { open: false };
+      const rows = [...m.querySelectorAll('[data-dm-act]')].map(el => {
+        const spans = el.querySelectorAll('span');
+        return { act: el.dataset.dmAct, label: ((spans[1] || {}).textContent || '').trim() };
+      });
+      return { open: true, key: m.dataset.menu || '', title: ((m.querySelector('.dm-h span') || {}).textContent || '').trim(),
+        label: m.getAttribute('aria-label') || '', rows };
+    })()`);
+    check('底栏胶囊菜单：在听直播时标题「正在直播」+ 三行（电台详情 / 排行榜 / 分享）',
+      !!liveOn && liveOn.live === true && /Gate Radio/.test(liveOn.pillLive) && !!liveMenu && liveMenu.open === true &&
+        liveMenu.key === 'pill' && liveMenu.title === '正在直播' && liveMenu.label === '正在直播' &&
+        (liveMenu.rows || []).map(r => r.act).join(',') === 'station,chart,share',
+      JSON.stringify({ liveOn, liveMenu }));
+    await tapOk('底栏胶囊菜单·直播：「分享」行可点', '#mtCtMenu [data-dm-act="share"]');
+    await sleep(650);
+    const liveShare = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      return { open: !!s, title: s ? ((s.querySelector('.mt-sht-head h3') || {}).textContent || '') : '' };
+    })()`);
+    check('底栏胶囊菜单·直播：直播态「分享」也能开抽屉（不再按单集算）',
+      !!liveShare && liveShare.open === true && /分享/.test(liveShare.title), JSON.stringify(liveShare));
+    await evalJS("(() => { const s = document.querySelector('.mt-sht [data-mt-sht-close]'); if (s) s.click(); return 1; })()");
+    await sleep(400);
+    /* 直播态点胶囊本体：原型 openPlayer → 进直播页（不是某一集的播放页）。 */
+    await tapOk('底栏胶囊菜单·直播：胶囊本体可命中', '#dockPill');
+    await sleep(700);
+    const livePage = await evalJS(`(() => { const l = document.getElementById('mtLive'); return { open: !!l && !l.hidden, hash: location.hash }; })()`);
+    check('底栏胶囊菜单·直播：点胶囊进直播页（原型 openPlayer 的 isLive 分支）',
+      !!livePage && livePage.open === true, JSON.stringify(livePage));
+    await evalJS("(() => { const b = document.querySelector('#mtLive [data-lv-close]'); if (b) b.click(); return 1; })()");
+    await sleep(400);
+
+    if (dpSavedTheme === null || dpSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+    else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(dpSavedTheme)})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
   }
 
   /* ---------- 第七轮死键：修完之后必须真有点击效果 ---------- */
@@ -1179,6 +1885,23 @@ try {
       return { n: btns.length, on: on ? on.dataset.discchip : '', rows };
     })()`);
     check('发现页：八枚分类 chip 都在', cats.n === 8, `n=${cats.n}`);
+    /* 原型首屏就预选「科技」：白胶囊是这一屏唯一的视觉锚点。旧阈值要求这一档
+       至少两个节目才预选，真机目录里「科技」恰好只有一个，于是首屏是八枚灰胶囊
+       一片——和原型右上那张白块完全不是一回事。 */
+    check('发现页：默认预选「科技」（白胶囊锚点，不再八枚全灰）', cats.on === '科技', `on=${cats.on}`);
+    /* 原型发现页顶栏右上是搜索圆钮（下面才是搜索框）；这里守它真的在、且与大标题同一行。 */
+    const discHead = await evalJS(`(() => {
+      const btn = document.querySelector('#mtHomeActions [data-route="search"]');
+      const title = document.getElementById('mtHomeGreet');
+      const b = btn && btn.getBoundingClientRect();
+      const t = title && title.getBoundingClientRect();
+      return b && t ? { bw: Math.round(b.width), bh: Math.round(b.height),
+        by: Math.round(b.y), ty: Math.round(t.y), th: Math.round(t.height),
+        sameRow: Math.abs((b.y + b.height / 2) - (t.y + t.height / 2)) <= 20 } : null;
+    })()`);
+    check('发现页：顶栏右上是搜索圆钮（38+ 圆钮，点了进搜索页）',
+      !!discHead && discHead.bw >= 36 && discHead.bh >= 36,
+      JSON.stringify(discHead));
     await tapOk('发现页：「音乐」chip 可命中', '[data-discchip="音乐"]');
     await sleep(420);
     const disc = await evalJS(`(() => {
@@ -1272,7 +1995,7 @@ try {
     await evalJS(`(() => {
       const el = document.getElementById('mtDiscQ');
       el.focus();
-      el.value = '科技';
+      el.value = 'Daily';
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return 1;
     })()`);
@@ -1284,6 +2007,68 @@ try {
     await sleep(900);
     const sh = await hashNow();
     check('发现页：回车把关键词带进搜索页', /#\/search\/.+/.test(sh), `hash=${sh}`);
+    /* 搜索页原来 dataset.built=1 就永久 return：hash 变了、结果也画了，
+       用户眼前仍是「最近搜索 + 试试搜索」。这里断言首帧就是结果页。 */
+    await sleep(500);
+    const srch = await evalJS(`(() => {
+      const box = document.getElementById('mtSearchResults');
+      return {
+        hash: location.hash,
+        box: !!box,
+        rows: box ? box.querySelectorAll('.ep-row').length : 0,
+        recentHidden: !!document.querySelector('.ms-recent')?.hidden,
+        q: document.getElementById('mtSearchQ')?.value || '',
+      };
+    })()`);
+    check('搜索页：带关键词进来直接显示结果（不再停在最近搜索）',
+      !!srch && srch.box && srch.recentHidden && srch.q === 'Daily',
+      JSON.stringify(srch));
+    check('搜索页：结果容器挂在手机壳里且有条目', !!srch && srch.rows >= 1,
+      JSON.stringify({ rows: srch && srch.rows }));
+    /* 封面兜底字母原来和 img 各占一行：48pt 方图被压成「S + 一条封面」。
+       有图时必须同格叠放，img 撑满容器。 */
+    const srchArt = await evalJS(`(() => {
+      const art = document.querySelector('.ms-results .ep-art');
+      if (!art) return { art: false };
+      const img = art.querySelector('img');
+      const span = art.querySelector(':scope > span');
+      const ar = art.getBoundingClientRect();
+      return {
+        art: true, hasImg: !!img, artH: Math.round(ar.height),
+        imgH: img ? Math.round(img.getBoundingClientRect().height) : 0,
+        spanH: span ? Math.round(span.getBoundingClientRect().height) : 0,
+        sameCell: img ? Math.abs(img.getBoundingClientRect().top - ar.top) < 1 : false,
+      };
+    })()`);
+    check('搜索页：封面图撑满方图（首字母不再单独占一行）',
+      !!srchArt && srchArt.art && srchArt.hasImg && srchArt.imgH === srchArt.artH &&
+      srchArt.spanH === srchArt.artH && srchArt.sameCell === true,
+      JSON.stringify(srchArt));
+
+    /* 手打路径：输入 → hash → 重画。重画时如果 host.innerHTML 把已经挪进来的
+       #searchResults 销毁，屏幕会只剩顶部搜索条（真机实测整片空白）。 */
+    await evalJS("location.hash = '#/search'");
+    await sleep(700);
+    await evalJS(`(() => {
+      const el = document.getElementById('mtSearchQ');
+      el.focus();
+      el.value = 'Daily';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(900);
+    const live = await evalJS(`(() => {
+      const box = document.getElementById('mtSearchResults');
+      return {
+        hash: location.hash,
+        box: !!box,
+        rows: box ? box.querySelectorAll('.ep-row').length : 0,
+        results: !!document.getElementById('searchResults'),
+      };
+    })()`);
+    check('搜索页：手打关键词后结果仍在（重画不销毁结果节点）',
+      !!live && /#\/search\/Daily/.test(live.hash) && live.box && live.results && live.rows >= 1,
+      JSON.stringify(live));
   }
 
   /* 第十九轮补的「同类型」：点了落错页不能悄悄发生。三条静态入口各留一条状态断言。 */
@@ -1314,7 +2099,7 @@ try {
     })()`);
     await load('#/history');
     await sleep(700);
-    const histRows = await evalJS(`document.querySelectorAll('#page-history .mp-lrow').length`);
+    const histRows = await evalJS(`document.querySelectorAll('#page-history .mp-row, #page-history .mp-lrow').length`);
     check('我的 · 历史 数字 = 历史页条数（同一数据源 progress）',
       !!histBadge && histBadge.txt === String(histRows) && histRows === 2,
       JSON.stringify({ histBadge, histRows }));
@@ -1464,19 +2249,274 @@ try {
     })()`);
     check('设置：点「AI 接口」进自己的分组', setStudy.pane === 'study' && setStudy.active === 'pane-study', JSON.stringify(setStudy));
 
+    /* 原型设置分组里的下拉不是行内控件，而是「点行 → 二级详情」。
+       这里在播放组的第一行（默认播放速度）验证抽屉、选项和写回。 */
+    await load('#/settings');
+    await sleep(700);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="play"]'); if (r) r.click(); return 1; })()`);
+    await sleep(700);
+    const setDetailOpen = await evalJS(`(() => {
+      const row = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-link');
+      if (!row) return { row: false };
+      const sel = row.querySelector('select');
+      const before = sel ? sel.selectedIndex : -1;
+      row.click();
+      const sheet = document.querySelector('.mt-sht');
+      const opts = sheet ? [...sheet.querySelectorAll('[data-mt-set-opt]')].map(b => b.textContent.trim()) : [];
+      return {
+        row: true, before, sheet: !!sheet,
+        title: sheet ? (sheet.querySelector('h3') || {}).textContent.trim() : '',
+        opts, count: opts.length,
+      };
+    })()`);
+    check('设置：下拉行是点行进二级详情（不再行内摊 select）',
+      setDetailOpen.row === true && setDetailOpen.sheet === true &&
+      setDetailOpen.title === '默认播放速度' && setDetailOpen.count >= 6,
+      JSON.stringify(setDetailOpen));
+    const setDetailPick = await evalJS(`(() => {
+      const sel = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-link select');
+      if (!sel) return { ok: false };
+      const before = sel.selectedIndex;
+      const next = (before + 1) % sel.options.length;
+      const btn = document.querySelector('.mt-sht [data-mt-set-opt="' + next + '"]');
+      if (!btn) return { ok: false, before, next };
+      const label = btn.textContent.trim();
+      btn.click();
+      const row = sel.closest('.setting-row');
+      const val = row && row.querySelector('.mp-setside .mp-setval');
+      const after = sel.selectedIndex;
+      return { ok: true, before, next, after, value: sel.options[after] && sel.options[after].textContent.trim(), label };
+    })()`);
+    await sleep(400);
+    const setDetailAfter = await evalJS(`(() => {
+      const sel = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-link select');
+      const row = sel && sel.closest('.setting-row');
+      const val = row && row.querySelector('.mp-setside .mp-setval');
+      return { rowVal: val ? val.textContent.trim() : '', closed: !document.querySelector('.mt-sht') };
+    })()`);
+    await evalJS(`(() => {
+      const sel = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-link select');
+      if (!sel || sel.selectedIndex === ${Number(setDetailPick.before)}) return 1;
+      sel.selectedIndex = ${Number(setDetailPick.before)};
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(250);
+    check('设置：抽屉里选一项写回原 select 并更新行右值',
+      setDetailPick.ok === true && setDetailPick.after === setDetailPick.next &&
+      setDetailAfter.closed === true && setDetailAfter.rowVal === setDetailPick.label,
+      JSON.stringify({ ...setDetailPick, ...setDetailAfter }));
+
+    /* 文本字段：AI 接口地址（原 input 藏起来，点行开抽屉，保存写回原 input）。 */
+    await load('#/settings');
+    await sleep(700);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="study"]'); if (r) r.click(); return 1; })()`);
+    await sleep(700);
+    const setFieldOpen = await evalJS(`(() => {
+      const row = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-field');
+      if (!row) return { row: false };
+      const field = row.querySelector('input');
+      row.click();
+      const sheet = document.querySelector('.mt-sht');
+      return {
+        row: true, sheet: !!sheet,
+        title: sheet ? (sheet.querySelector('h3') || {}).textContent.trim() : '',
+        hasCopy: !!(sheet && sheet.querySelector('.mt-sht-input')),
+        fieldHidden: field ? getComputedStyle(field).display === 'none' : false,
+      };
+    })()`);
+    check('设置：文本字段点行进详情（原 input 收起、抽屉带输入框）',
+      setFieldOpen.row === true && setFieldOpen.sheet === true &&
+      setFieldOpen.title === 'AI 接口地址' && setFieldOpen.hasCopy === true && setFieldOpen.fieldHidden === true,
+      JSON.stringify(setFieldOpen));
+    const setFieldSave = await evalJS(`(() => {
+      const field = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-field input');
+      const before = field ? field.value : '';
+      const copy = document.querySelector('.mt-sht .mt-sht-input');
+      const save = document.querySelector('.mt-sht [data-mt-set-save]');
+      if (!field || !copy || !save) return { ok: false };
+      copy.value = 'https://example.com/v1';
+      save.click();
+      const row = field.closest('.setting-row');
+      const val = row && row.querySelector('.mp-setside .mp-setval');
+      return { ok: true, before, after: field.value, rowVal: val ? val.textContent.trim() : '' };
+    })()`);
+    await sleep(400);
+    const setFieldAfter = await evalJS(`(() => {
+      const field = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-field input');
+      const row = field && field.closest('.setting-row');
+      const val = row && row.querySelector('.mp-setside .mp-setval');
+      return { closed: !document.querySelector('.mt-sht'), after: field ? field.value : '', rowVal: val ? val.textContent.trim() : '' };
+    })()`);
+    const fieldRestored = await evalJS(`(() => {
+      const field = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-field input');
+      if (!field) return false;
+      field.value = ${JSON.stringify(setFieldSave.before)};
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    check('设置：文本字段保存写回原 input、右值显示主机名并关抽屉',
+      setFieldSave.ok === true && setFieldAfter.after === 'https://example.com/v1' &&
+      setFieldAfter.rowVal === 'example.com' && setFieldAfter.closed === true && fieldRestored === true,
+      JSON.stringify({ ...setFieldSave, ...setFieldAfter }));
+
+    /* 滑块：字号（抽屉里拖动实时写回原 range，完成收起）。 */
+    await load('#/settings');
+    await sleep(700);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="reader"]'); if (r) r.click(); return 1; })()`);
+    await sleep(700);
+    const setRangeOpen = await evalJS(`(() => {
+      const row = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-range');
+      if (!row) return { row: false };
+      const range = row.querySelector('input[type=range]');
+      const before = range ? range.value : '';
+      row.click();
+      const sheet = document.querySelector('.mt-sht');
+      return {
+        row: true, before, sheet: !!sheet,
+        title: sheet ? (sheet.querySelector('h3') || {}).textContent.trim() : '',
+        hasCopy: !!(sheet && sheet.querySelector('.mt-sht-range')),
+        rangeHidden: range ? getComputedStyle(range).display === 'none' : false,
+      };
+    })()`);
+    check('设置：滑块点行进详情（原 range 收起、抽屉带 range）',
+      setRangeOpen.row === true && setRangeOpen.sheet === true && setRangeOpen.hasCopy === true &&
+      setRangeOpen.rangeHidden === true,
+      JSON.stringify(setRangeOpen));
+    const setRangeMove = await evalJS(`(() => {
+      const range = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-range input[type=range]');
+      const copy = document.querySelector('.mt-sht .mt-sht-range');
+      if (!range || !copy) return { ok: false };
+      const before = range.value;
+      copy.value = '120';
+      copy.dispatchEvent(new Event('input', { bubbles: true }));
+      const out = document.querySelector('.mt-sht [data-mt-range-out]');
+      return { ok: true, before, after: range.value, out: out ? out.textContent.trim() : '' };
+    })()`);
+    const setRangeDone = await evalJS(`(() => {
+      const done = document.querySelector('.mt-sht [data-mt-set-done]');
+      if (done) done.click();
+      return true;
+    })()`);
+    await sleep(400);
+    const setRangeAfter = await evalJS(`(() => {
+      const range = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-range input[type=range]');
+      const row = range && range.closest('.setting-row');
+      const val = row && row.querySelector('.mp-setside .mp-setval');
+      return { after: range ? range.value : '', rowVal: val ? val.textContent.trim() : '', closed: !document.querySelector('.mt-sht') };
+    })()`);
+    await evalJS(`(() => {
+      const range = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-range input[type=range]');
+      if (!range) return false;
+      range.value = ${JSON.stringify(setRangeOpen.before)};
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      range.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    check('设置：滑块拖动写回原 range、完成关抽屉',
+      setRangeMove.ok === true && setRangeAfter.after === '120' && setRangeAfter.closed === true && setRangeDone === true,
+      JSON.stringify({ ...setRangeMove, ...setRangeAfter }));
+
+    /* 按钮组：插件页「本机插件」四个动作，点行开抽屉列出四个动作。 */
+    await load('#/settings');
+    await sleep(700);
+    await evalJS(`(() => { const r = document.querySelector('#mtSettingsBody [data-setpane="plugins"]'); if (r) r.click(); return 1; })()`);
+    await sleep(700);
+    const setActionsOpen = await evalJS(`(() => {
+      const row = document.querySelector('#page-settings .settings-pane.active .setting-row.mt-set-actions');
+      if (!row) return { row: false };
+      const group = [...row.querySelectorAll(':scope > div')].find(g => g.querySelector('.btn'));
+      row.click();
+      const sheet = document.querySelector('.mt-sht');
+      const acts = sheet ? [...sheet.querySelectorAll('[data-mt-set-run]')].map(b => b.textContent.trim()) : [];
+      return {
+        row: true, sheet: !!sheet, count: acts.length, acts,
+        groupHidden: group ? getComputedStyle(group).display === 'none' : false,
+        title: sheet ? (sheet.querySelector('h3') || {}).textContent.trim() : '',
+      };
+    })()`);
+    check('设置：按钮组点行进详情（原按钮组收起、抽屉列出四个动作）',
+      setActionsOpen.row === true && setActionsOpen.sheet === true &&
+      setActionsOpen.groupHidden === true && setActionsOpen.count === 4,
+      JSON.stringify(setActionsOpen));
+    await evalJS(`(() => { const x = document.querySelector('.mt-sht [data-mt-sht-close]'); if (x) x.click(); return 1; })()`);
+    await sleep(400);
+
+    /* 11 组芯片横滑：插件是第 8 组，原来芯片条不跟当前组走，屏内只剩「模块开」半个，
+       当前组在右侧看不见，像没选中。重建后应把 on 那颗滚进可视区。 */
+    await sleep(300);
+    const setChipView = await evalJS(`(() => {
+      const bar = document.getElementById('mtSetChips');
+      const on = bar && bar.querySelector('.mp-setanc.on');
+      if (!bar || !on) return { ok: false, bar: !!bar, on: !!on };
+      const br = bar.getBoundingClientRect(), ar = on.getBoundingClientRect();
+      return {
+        ok: true, label: on.textContent.trim(), scrollLeft: Math.round(bar.scrollLeft),
+        count: bar.querySelectorAll('.mp-setanc').length,
+        desktopOnly: !!bar.querySelector('[data-mt-setkey="sidebar"], [data-mt-setkey="nav"]'),
+        left: Math.round(ar.left - br.left), right: Math.round(br.right - ar.right),
+        visible: ar.left >= br.left - 1 && ar.right <= br.right + 1,
+      };
+    })()`);
+    check('设置：切到深分组后当前芯片自动滚进可视区（不是只剩半个「模块开」）',
+      setChipView.ok === true && setChipView.visible === true && setChipView.scrollLeft > 0,
+      JSON.stringify(setChipView));
+    check('设置：手机芯片只给 11 组，不带桌面侧栏/底栏（否则点开是空页）',
+      setChipView.ok === true && setChipView.count === 11 && setChipView.desktopOnly === false,
+      JSON.stringify(setChipView));
+
     /* 返回条按钮原本是 inline-flex（只有文字那么宽），点条带右侧空白什么都不会发生
        （设备实测 (180,111) 命中 .settings-backbar 而不是里面的 button），像死键。 */
-    const backBar = await tap('.settings-backbar', { fx: 0.88, verify: false });
+    /* 新版设置二级页照原型用顶部圆形返回键（旧「‹ 返回设置列表」条已隐藏）；
+       有旧条时仍验整条可点，没有就点圆键，验证同样回得到列表。 */
+    const setBackMode = await evalJS(`(() => {
+      const bar = document.querySelector('#page-settings .settings-backbar');
+      const circle = document.getElementById('mtBack');
+      return { barHidden: !!(bar && bar.hidden), circle: !!circle && circle.offsetParent !== null };
+    })()`);
+    const backSel = setBackMode.barHidden ? '#mtBack' : '.settings-backbar';
+    const backBar = await tap(backSel, { fx: setBackMode.barHidden ? 0.5 : 0.88, verify: false });
     await sleep(800);
     const backState = await evalJS(`(() => {
       const p = document.getElementById('page-settings');
       const row = document.querySelector('#mtSettingsBody [data-setpane="reader"]');
       const r = row ? row.getBoundingClientRect() : null;
+      const listH = [...document.querySelectorAll('#page-settings .settings-row, #mtSettingsBody .mp-setrow')]
+        .reduce((m, el) => Math.max(m, Math.round(el.getBoundingClientRect().height)), 0);
       const bar = p && p.querySelector('.settings-backbar');
-      return { pane: (p && p.dataset.mtPane) || '', barHidden: !!(bar && bar.hidden), rowH: r ? Math.round(r.height) : 0 };
+      return { pane: (p && p.dataset.mtPane) || '', barHidden: !!(bar && bar.hidden), rowH: r ? Math.round(r.height) : 0, listH: listH };
     })()`);
     check('设置：返回条整条都能点（点文字右侧空白也回列表）',
-      !backBar.missing && backState.pane === '' && backState.barHidden && backState.rowH > 20, JSON.stringify(backState));
+      !backBar.missing && backState.pane === '' && backState.barHidden && backState.listH > 20,
+      JSON.stringify({ ...backState, sel: backSel, mode: setBackMode }));
+
+    /* 列表态返回（不在分组里）：从「我的」齿轮进设置，圆钮必须回到「我的」。
+       设置列表里 .settings-pane.active 也一直挂着（默认 pane-play），23 若拿它当
+       「已在分组」，点按只会 setSettingsMode(page, '')（空键 = 什么都不变）——
+       真机实测连点两次返回都停在设置页（08/09 两张截图一模一样）。 */
+    await load('#/me');
+    await sleep(900);
+    /* .me-settings 在壳里有隐藏副本（0×0），真触摸要点可见那颗 */
+    const meGear = await evalJS(`(() => {
+      const els = [...document.querySelectorAll('#mtHomeActions [data-route="settings"], #mtMeHead [data-route="settings"], #page-me .me-settings')];
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 8 && r.height > 8 && r.top >= 0 && r.bottom <= innerHeight) {
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2, cls: String(el.className) };
+        }
+      }
+      return null;
+    })()`);
+    if (meGear) await touchAt(meGear.x, meGear.y);
+    await sleep(1000);
+    const listHash = await evalJS('location.hash');
+    await tap('#mtBack', { verify: false });
+    await sleep(1000);
+    const listBack = await evalJS(`(() => ({ hash: location.hash, active: (document.querySelector('.page.active') || {}).id || '' }))()`);
+    check('我的：设置列表没进分组时，圆钮返回要回到来路（不是死键）',
+      !!meGear && listHash === '#/settings' && listBack.hash === '#/me' && listBack.active === 'page-me',
+      JSON.stringify({ meGear, listHash, listBack }));
 
     /* 电台「添加 ›」原来调 radioOpen()，等于把本页重画一遍：没有浮层、没有 toast。 */
     const mineBefore = await evalJS(`localStorage.getItem('myt-radio-mine')`);
@@ -1525,6 +2565,49 @@ try {
     await sleep(900);
     const dlAria = await evalJS(`(() => { const b = document.getElementById('mtDlRefresh'); return b ? b.getAttribute('aria-label') : null; })()`);
     check('下载页：顶栏刷新键的读屏标签是中文', dlAria === '刷新下载', `aria-label=${dlAria}`);
+
+    /* 下载页在浏览器里没有原生文件，用 app.offline / downloadProgress 造 2 完成 + 1 进行中，
+       断行高 48 封面、汇总 0.09 GB / 3 集、「全部删除」是左对齐小软钮（不是通栏）。 */
+    const dlProbe = await evalJS(`(() => {
+      const app = window.__mtShell.app;
+      const oldOff = [...app.offline.entries()];
+      const oldProg = [...(app.downloadProgress || new Map()).entries()];
+      try {
+        const a = 'smartless-a1', b = 'how-we-made-your-mother-b1', c = 'hidden-brain-c1';
+        app.offline.set(a, { key: a, size: 51.2 * 1024 * 1024, at: Date.now() - 60000, hasTranscript: true, path: a });
+        app.offline.set(b, { key: b, size: 38.4 * 1024 * 1024, at: Date.now() - 120000, hasTranscript: true, path: b });
+        app.downloadProgress = app.downloadProgress || new Map();
+        app.downloadProgress.set(c, { key: c, pct: 62, got: 17 * 1024 * 1024, total: 28 * 1024 * 1024, at: Date.now(), phase: 'audio' });
+        window.__mtShell.syncMobileShell('downloads');
+        const rows = [...document.querySelectorAll('.mp-rows .mp-row')];
+        const art = rows[0] && rows[0].querySelector('.mp-art');
+        const foot = document.querySelector('.mp-dl-foot .mp-btn');
+        const footRect = foot ? foot.getBoundingClientRect() : null;
+        return {
+          count: rows.length,
+          big: (document.querySelector('.mp-store-big') || {}).textContent || '',
+          sub: (document.querySelector('.mp-store-sub') || {}).textContent || '',
+          art: art ? art.getBoundingClientRect().width : 0,
+          footW: footRect ? footRect.width : 0,
+          footX: footRect ? footRect.x : 0,
+          note: !!document.querySelector('.mp-qnote'),
+        };
+      } finally {
+        app.offline.clear();
+        oldOff.forEach(([k, v]) => app.offline.set(k, v));
+        app.downloadProgress = app.downloadProgress || new Map();
+        app.downloadProgress.clear();
+        oldProg.forEach(([k, v]) => app.downloadProgress.set(k, v));
+        window.__mtShell.syncMobileShell('downloads');
+      }
+    })()`);
+    check('下载页：完成项 / 进行中项都用 48 封面 mp-row',
+      dlProbe.count === 3 && dlProbe.art === 48, JSON.stringify(dlProbe));
+    check('下载页：汇总写 0.09 GB / 3 集 · 文字稿随单集一起存',
+      dlProbe.big === '0.09 GB' && dlProbe.sub === '3 集 · 文字稿随单集一起存', JSON.stringify(dlProbe));
+    check('下载页：「全部删除」是左对齐小软钮，不是通栏',
+      dlProbe.footW > 60 && dlProbe.footW < 120, JSON.stringify(dlProbe));
+    check('下载页：列表下方保留信息卡', dlProbe.note === true, JSON.stringify(dlProbe));
     await load('#/notes');
     await sleep(900);
     const noteAria = await evalJS(`(() => { const b = document.getElementById('mtNoteNew'); return b ? b.getAttribute('aria-label') : null; })()`);
@@ -1546,16 +2629,9 @@ try {
   }
 
   if (!ONLY || 'listen'.includes(ONLY)) {
-    /* 收听模式：桌面五张卡（界面 / 播完之后 / 睡眠 / 播放列表 / 离线单集）在手机上一张都没重画，
-       applyRoute 也没有 listening 分支。这里补的是原型 modes() 那套：四张模式卡 + 三个单项。
-       卡片高亮由 app.appearance / app.cont / 睡眠三项反推，不新增存储键。 */
-    for (const key of ['myt-appearance', 'myt-continue', 'myt-sleep']) {
-      seededKeys.push({ key, was: await evalJS(`localStorage.getItem('${key}')`) });
-    }
-    await evalJS(`(() => { localStorage.removeItem('myt-sleep'); localStorage.setItem('myt-appearance','default'); localStorage.setItem('myt-continue','single'); return 1; })()`);
-    await send('Page.reload', { ignoreCache: true });
-    await sleep(DEVICE ? 2600 : 1600);
-    await stubDialogs();
+    /* 收听模式：原型 listeningScreen() 只有一张说明卡 + 一枚居中「回到播客」。
+       早先这里摆的是四张模式卡（专注 / 通勤 / 睡眠 / 连听），和原型根本不是一屏；
+       模式选择本身仍在设置「播放」与播放页芯片里，功能没有删。 */
     await load('#/listening');
     await sleep(900);
     const lsShape = await evalJS(`(() => {
@@ -1563,140 +2639,34 @@ try {
       const host = document.getElementById('mtListeningBody');
       if (!pg || !host) return { missing: true };
       const cards = [...pg.querySelectorAll(':scope > .card')];
-      const modes = [...host.querySelectorAll('.mp-mode')];
       const head = pg.querySelector('.page-head');
-      const radio = host.querySelector('.mp-mode .mm-r');
+      const note = host.querySelector('.mp-qnote');
+      const btn = host.querySelector('.ct-listen-acts .mp-btn');
       return {
         native: pg.classList.contains('mt-native'),
         deskCards: cards.map(c => c.offsetWidth + 'x' + c.offsetHeight).join(','),
         head: head ? head.offsetWidth + 'x' + head.offsetHeight : 'none',
-        modes: modes.length,
-        names: modes.map(m => m.querySelector('.mm-n').textContent.trim()).join('/'),
-        iconH: modes.map(m => Math.round(m.querySelector('.mm-ic').getBoundingClientRect().height)).join(','),
-        radioW: radio ? Math.round(radio.getBoundingClientRect().width) : -1,
-        on: (host.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
-        chips: host.querySelectorAll('[data-mtsleep]').length,
+        note: note ? note.textContent.trim() : '',
+        btn: btn ? btn.textContent.trim() : '',
+        btnW: btn ? Math.round(btn.getBoundingClientRect().width) : -1,
+        modes: host.querySelectorAll('.mp-mode').length,
       };
     })()`);
-    check('收听模式：手机版画出四张模式卡，图标块 46、单选圈 22',
-      lsShape.native === true && lsShape.modes === 4 && lsShape.iconH === '46,46,46,46' && lsShape.radioW === 22,
-      JSON.stringify(lsShape));
+    check('收听模式：只有一张说明卡 + 居中「回到播客」，不再摆四张模式卡',
+      lsShape.native === true && lsShape.modes === 0 && /只留播放键与进度/.test(lsShape.note) &&
+      lsShape.btn === '回到播客' && lsShape.btnW > 0 && lsShape.btnW < 160, JSON.stringify(lsShape));
     check('收听模式：桌面五张卡与页头全收起（不是桌面卡直接摆上来）',
       lsShape.deskCards === '0x0,0x0,0x0,0x0' && (lsShape.head === 'none' || lsShape.head === '0x0'), JSON.stringify(lsShape));
-    check('收听模式：默认设置命中「专注」卡', lsShape.on === 'focus' && lsShape.chips === 6, JSON.stringify({ on: lsShape.on, chips: lsShape.chips }));
+    const listenBack = await tap('.ct-listen-acts .mp-btn');
+    await sleep(900);
+    check('收听模式：「回到播客」真的落在播客库', !listenBack.missing && (await hashNow()) === '#/library', await hashNow());
 
-    const sleepTap = await tap('[data-mtmode="sleep"]');
+    /* 收听模式不再承担模式切换；但「睡眠定时 / 简洁驾驶」的能力本身还在设置与播放器里，
+       这条只钉住「从这一屏已经没有任何模式卡可点」。 */
+    const modesGone = await evalJS(`document.querySelectorAll('[data-mtmode]').length`);
+    check('收听模式：这一屏没有残留的模式卡入口', modesGone === 0, String(modesGone));
+    await load('#/home');
     await sleep(800);
-    const sleepState = await evalJS(`(() => {
-      let sl = null; try { sl = JSON.parse(localStorage.getItem('myt-sleep') || 'null'); } catch (e) {}
-      return {
-        on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
-        sleepOn: !!(sl && sl.until),
-        chip: (document.querySelector('[data-mtsleep].on') || {}).dataset?.mtsleep || '',
-        hint: (document.getElementById('mtSleepHint') || {}).textContent.trim(),
-        apOn: (document.querySelector('.mp-opt.on[data-mtappearance]') || {}).dataset?.mtappearance || '',
-        ctOn: (document.querySelector('.mp-opt.on[data-mtcont]') || {}).dataset?.mtcont || '',
-      };
-    })()`);
-    check('收听模式：点「睡眠」= 默认界面 + 播完即停 + 30 分钟定时',
-      !sleepTap.missing && sleepState.on === 'sleep' && sleepState.sleepOn && sleepState.apOn === 'default' &&
-      sleepState.ctOn === 'single' && sleepState.chip === '30', JSON.stringify(sleepState));
-    check('睡眠定时：状态行写着「将在 HH:MM 暂停」', /将在 \d{1,2}:\d{2} 暂停/.test(sleepState.hint), sleepState.hint);
-
-    const carTap = await tap('[data-mtmode="commute"]');
-    await sleep(900);
-    const carState = await evalJS(`(() => ({
-      on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
-      ap: localStorage.getItem('myt-appearance'), ct: localStorage.getItem('myt-continue'),
-      car: document.body.classList.contains('car-mode'),
-    }))()`);
-    check('收听模式：点「通勤」= 简洁驾驶 + 连续播放（car-mode 真开）',
-      !carTap.missing && carState.on === 'commute' && carState.ap === 'car' && carState.ct === 'continuous' && carState.car,
-      JSON.stringify(carState));
-
-    /* 「简洁驾驶」的文案是「收起封面和芯片、放大播放键」。桌面那版 car-mode 只改了
-       .reader / .dock，手机上播放器是另一套结构 —— 不补就是「卡片说了做不到的事」。
-       封面不能整块删（删了像坏页、也认不出是哪一集），要小一号：96 左右。 */
-    await load(`#/player/local-files/${EP_ID}`);
-    await sleep(1400);
-    const carCover = await evalJS(`(() => {
-      const el = document.getElementById('mtPlayerCover');
-      const art = el && el.querySelector('.mt-pc-artbox');
-      const chips = el && el.querySelector('.mt-pc-chips');
-      const play = document.getElementById('mtPcPlay');
-      return {
-        open: document.body.classList.contains('player-open'),
-        art: art ? Math.round(art.getBoundingClientRect().height) : -1,
-        chips: chips ? Math.round(chips.getBoundingClientRect().height) : -1,
-        play: play ? Math.round(play.getBoundingClientRect().width) : -1,
-      };
-    })()`);
-    check('简洁驾驶：封面缩到 96 左右、芯片收起、播放键放大到 84（不是整块删封面）',
-      carCover.open && carCover.art >= 84 && carCover.art <= 110 && carCover.chips === 0 && carCover.play >= 80, JSON.stringify(carCover));
-
-    await load('#/listening');
-    await sleep(900);
-    const backTap = await tap('[data-mtmode="focus"]');
-    await sleep(900);
-    const focusState = await evalJS(`(() => ({
-      on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
-      ap: localStorage.getItem('myt-appearance'), car: document.body.classList.contains('car-mode'),
-    }))()`);
-    check('收听模式：点「专注」回到默认界面（car-mode 撤掉）',
-      !backTap.missing && focusState.on === 'focus' && focusState.ap === 'default' && !focusState.car,
-      JSON.stringify(focusState));
-    await load(`#/player/local-files/${EP_ID}`);
-    await sleep(1200);
-    const defCover = await evalJS(`(() => {
-      const el = document.getElementById('mtPlayerCover');
-      const art = el && el.querySelector('.mt-pc-artbox');
-      const chips = el && el.querySelector('.mt-pc-chips');
-      const play = document.getElementById('mtPcPlay');
-      return {
-        art: art ? Math.round(art.getBoundingClientRect().height) : -1,
-        chips: chips ? Math.round(chips.getBoundingClientRect().height) : -1,
-        play: play ? Math.round(play.getBoundingClientRect().width) : -1,
-      };
-    })()`);
-    check('默认界面：封面与芯片回来，播放键回到 66', defCover.art > 200 && defCover.chips > 20 && defCover.play < 80, JSON.stringify(defCover));
-
-    /* 三项对不上任何一张卡时不假装选中：四张全灭 + 一句「不对应任何一种模式」 */
-    await load('#/listening');
-    await sleep(900);
-    await tap('[data-mtcont="continuous"]');
-    await sleep(500);
-    await tap('[data-mtsleep="15"]');
-    await sleep(700);
-    const customState = await evalJS(`(() => {
-      const host = document.getElementById('mtListeningBody');
-      const note = host && host.querySelector('.mp-note');
-      return {
-        on: (document.querySelector('.mp-mode.on') || {}).dataset?.mtmode || '',
-        note: note ? note.textContent.trim() : '',
-        chip: (document.querySelector('[data-mtsleep].on') || {}).dataset?.mtsleep || '',
-      };
-    })()`);
-    check('收听模式：自定义组合时四张卡全灭并说明原因',
-      customState.on === '' && /不对应任何一种模式/.test(customState.note) && customState.chip === '15',
-      JSON.stringify(customState));
-
-    /* 按压反馈：手机上没 hover，按住必须立刻有回应（缩 0.96 + 压暗） */
-    const bounce = await rectOf('[data-mtmode="binge"]');
-    if (bounce) {
-      const bx = bounce.x + bounce.w / 2, by = bounce.y + bounce.h / 2;
-      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: bx, y: by, button: 'left', clickCount: 1 });
-      await sleep(220);
-      const pressed = await evalJS(`(() => { const b=document.querySelector('[data-mtmode="binge"]'); const cs=getComputedStyle(b); return { t: cs.transform, o: cs.opacity }; })()`);
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: bx, y: by, button: 'left', clickCount: 1 });
-      await sleep(700);
-      const released = await evalJS(`(() => { const b=document.querySelector('[data-mtmode="binge"]'); const cs=getComputedStyle(b); return { t: cs.transform, o: cs.opacity }; })()`);
-      check('按压反馈：按住模式卡缩到 0.96 并压暗，松手立刻还原',
-        /matrix\(0\.9\d/.test(pressed.t) && Number(pressed.o) < 0.95 && released.t === 'none' && Number(released.o) === 1,
-        JSON.stringify({ pressed, released }));
-    } else {
-      check('按压反馈：按住模式卡缩到 0.96 并压暗，松手立刻还原', false, '没量到 [data-mtmode="binge"]');
-    }
-
     /* 榜单空态：页面上摆的是「本站 · 按集数」那 8 张，浮层不能回一句「还没有数据」 */
     await load('#/discover');
     await sleep(1400);
@@ -1714,13 +2684,18 @@ try {
       const list = document.getElementById('mtChartList');
       const sub = list && list.querySelector('.mt-chart-subhead');
       return {
-        rows: list ? list.querySelectorAll('.mp-lrow').length : 0,
+        /* 回落行现在跟真榜单行同构（序号 + 封面 + 标题 + 分类·集数 + 订阅键），
+           不是当初的通用 mp-lrow，所以按 .chart-rows .online-row 数。 */
+        rows: list ? list.querySelectorAll('.chart-rows .online-row').length : 0,
+        pills: list ? list.querySelectorAll('.chart-rows .online-actions button').length : 0,
+        ranks: list ? list.querySelectorAll('.chart-rows .chart-rank').length : 0,
         sub: sub ? sub.textContent.trim() : '',
         text: list ? list.innerText.replace(/\\s+/g, ' ').slice(0, 120) : '',
       };
     })()`);
     check('榜单空态：浮层补出与页面同一批「本站 · 按集数」的 8 档',
-      /本站 · 按集数/.test(chartLabel) && chartEmpty.rows === 8 && /本站按集数/.test(chartEmpty.sub),
+      /本站 · 按集数/.test(chartLabel) && chartEmpty.rows === 8 && /本站按集数/.test(chartEmpty.sub) &&
+      chartEmpty.ranks === 8 && chartEmpty.pills === 8,
       JSON.stringify({ chartLabel, chartEmpty }));
 
     await evalJS(`(() => {
@@ -1781,6 +2756,14 @@ try {
     })()`);
     if (before.length < 3) check('队列：找到 3 条测试行', false, `n=${before.length}`);
     else {
+      /* 队列行原来只拿 key/show 画首字母色块，旁边播放卡有真封面、行里没有。
+         第一条 fixture 是 SmartLess，应能通过 showByKey 拿到封面图。 */
+      const qArts = await evalJS(`(() => [...document.querySelectorAll('#mtQueueBody .mp-qrow')].map(r => ({
+        name: (r.querySelector('.mp-qname') || {}).textContent || '',
+        img: !!r.querySelector('.mp-ql-art img'),
+      })))()`);
+      check('队列：行封面用节目真封面（不是首字母色块）',
+        qArts.length >= 3 && qArts[0].img === true, JSON.stringify(qArts));
       await dragBy('#mtQueueBody .mp-qrow .mp-qdrag', 90);
       const after = await evalJS(`(() => JSON.parse(localStorage.getItem('myt-queue') || '[]').map(i => i.title))()`);
       const dom = await evalJS(`(() => [...document.querySelectorAll('#mtQueueBody .mp-qrow')].map(r => (r.querySelector('.mp-qname') || {}).textContent || ''))()`);
@@ -1891,7 +2874,7 @@ try {
     })()`);
     check('首页·本周收听：7 根柱都在', Array.isArray(week) && week.length === 7, JSON.stringify(week));
     check('首页·本周收听：有数据的那天才是强调色（今天 0 秒不再是一根红柱）',
-      Array.isArray(week) && week.every(d => (d.h > 5) === d.on), JSON.stringify(week.map(d => [d.on, d.h])));
+      Array.isArray(week) && week.every(d => d.on === !d.zero), JSON.stringify(week.map(d => [d.on, d.zero, d.h])));
     check('首页·本周收听：没听的那天画成 6×4 小圆点（不是一条 30 宽横杠）',
       Array.isArray(week) && week.filter(d => d.zero && (d.bgSize !== '6px 4px' || !d.bg)).length === 0,
       JSON.stringify(week.map(d => [d.zero, d.bgSize])));
@@ -1899,22 +2882,24 @@ try {
       Array.isArray(week) && week.length === 7 && week[6].bold === '700',
       JSON.stringify(week.map(d => d.bold)));
 
-    /* 「我的」页的本月收听卡是同一套柱状，口径也必须一致（同一条 .on=今天 的老 bug） */
+    /* 「我的」页的本月收听卡是同一套柱状，口径也必须一致（同一条 .on=今天 的老 bug）。
+       2026-12-07：柱改成「列 + 星期字」（.mm-bcol 里一根 <i> + 一个字），
+       所以这里读列上的 .on、柱高和星期字，没听的柱是 4px 扁条。 */
     await evalJS(hashForce('#/me'));
     await sleep(700);
     const meBars = await evalJS(`(() => {
-      const els = [...document.querySelectorAll('.mm-bars i')];
-      return els.map(i => {
-        const r = i.getBoundingClientRect();
-        const cs = getComputedStyle(i);
-        return { on: i.classList.contains('on'), zero: i.hasAttribute('data-zero'), h: Math.round(r.height),
-          bgSize: cs.backgroundSize, bg: cs.backgroundImage === 'none' ? '' : cs.backgroundImage.slice(0, 18) };
+      const els = [...document.querySelectorAll('.mm-bars .mm-bcol')];
+      return els.map(col => {
+        const i = col.querySelector('i');
+        const r = i ? i.getBoundingClientRect() : { height: 0 };
+        const label = (col.querySelector('small') || {}).textContent || '';
+        return { on: col.classList.contains('on'), h: Math.round(r.height), label };
       });
     })()`);
-    check('我的·本月收听：柱色跟「有没有听」走、没听的是 6×4 小圆点',
+    check('我的·本月收听：柱色跟「有没有听」走，每根柱带星期字，没听的是 4px 扁条',
       Array.isArray(meBars) && meBars.length === 7 &&
-        meBars.every(b => (b.h > 5) === b.on && (!b.zero || (b.bgSize === '6px 4px' && !!b.bg))),
-      JSON.stringify(meBars.map(b => [b.on, b.zero, b.h, b.bgSize])));
+        meBars.every(b => (b.h > 6) === b.on && b.label.trim().length === 1),
+      JSON.stringify(meBars.map(b => [b.on, b.h, b.label])));
   }
 
   /* ---------- 动效层（移植自 prototypes/android-redesign-2026/motion-check.mjs） ----------
@@ -2024,13 +3009,25 @@ try {
         const vis = [...document.querySelectorAll('.page')]
           .filter(n => getComputedStyle(n).display !== 'none')
           .map(n => +getComputedStyle(n).opacity);
-        frames.push(vis.length ? Math.max(...vis) : 0);
+        const top = vis.length ? Math.max(...vis) : 0;
+        frames.push(top);
+        if (top < 0.06) {
+          /* 只在真出现空帧时留证：一眼能看出是「两页都 0」还是「一页都没有」 */
+          window.__blankDbg = window.__blankDbg || [];
+          window.__blankDbg.push({
+            t: Math.round(performance.now() - t0),
+            shown: vis.map(v => +v.toFixed(3)),
+            pages: [...document.querySelectorAll('.page')]
+              .map(n => n.id.replace('page-', '') + '[' + String(n.className).replace(/\s+/g, ' ').trim() + ']'),
+          });
+        }
       }
       let worst = 0, run = 0;
       for (const op of frames) { if (op < 0.06) { run += 1; worst = Math.max(worst, run); } else run = 0; }
       return {
         leaveAnim, frames: frames.length, worstBlankRun: worst,
         blankMs: Math.round(worst * 1000 / 60),
+        blankDbg: window.__blankDbg || [],
       };
     })()`);
     check('动效·转场：退场页不播进场关键帧（当前页不会先闪一下再切页）',
@@ -2184,7 +3181,9 @@ try {
     })()`);
     if (!geo || !geo.n) check('设置页：找到 .mp-setval 行', false);
     else {
-      check('设置页：9 行灰字都在', geo.n === 9, `n=${geo.n}`);
+      /* 9 行主分组 + 末尾 3 行「更多分组」（模块开关 / 本地模型 / 自动刷新）= 12。
+         断言的是「每一行都带灰字值」，不是钉死编号：新增分组不算回归。 */
+      check('设置页：9 行主分组 + 3 行更多分组都有灰字值', geo.n === 12, `n=${geo.n}`);
       check('设置页：右边缘差值 ≤1px', geo.spread <= 1,
         `spread=${geo.spread.toFixed(2)}px  right=[${geo.right.map(v => v.toFixed(1)).join(', ')}]`);
       // 值盒子必须撑满剩余宽度，而不是被 max-width 钉成定宽（就是那次 bug 的形态）
@@ -2204,6 +3203,687 @@ try {
       fs.writeFileSync(SHOT, Buffer.from(shot.result.data, 'base64'));
       console.log(`shot ${SHOT}`);
     }
+  }
+
+  /* ---------- 外观 · 封面墙镜头档位（cover-tint 包专属的一组） ----------
+     原型 app.js SHEETS.wallcols：外观分组里一行「封面墙镜头档位 · 8/6/5/4/3/2 栏」，
+     点开六档抽屉（每行右边「49pt / 格」这类值，当前档打勾）。本版原来只有双指缩放，
+     设置页没有入口、档位也不落盘；这一组守「入口在 / 六行齐 / 选中落盘 / 重开还在」。 */
+  if (!ONLY || 'wallzoom'.includes(ONLY)) {
+    await evalJS(`(() => {
+      localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+      localStorage.removeItem('myt-wall-zoom');
+      /* 封面墙要有内容才铺砖：一集订阅都没有时 paintLibraryMobile 走空态，
+         墙上自然一个格子都没有（不是档位没生效）。 */
+      const cur = JSON.parse(localStorage.getItem('myt-subs') || '[]');
+      if (!Array.isArray(cur) || !cur.length) localStorage.setItem('myt-subs', JSON.stringify([{ key: 'smartless' }]));
+      return 1;
+    })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1800);
+    await stubDialogs();
+    await load('#/settings');
+    await sleep(600);
+    await evalJS(`(() => {
+      const chip = [...document.querySelectorAll('[data-settings-anchor]')].find(c => c.dataset.settingsAnchor === 'theme');
+      if (chip) chip.click();
+      return 1;
+    })()`);
+    await sleep(600);
+    const wallRow = await evalJS(`(() => {
+      const row = document.querySelector('#pane-theme [data-mt-wallzoom]');
+      return row ? { name: (row.querySelector('.mp-setname') || {}).textContent, val: (row.querySelector('.mp-setval') || {}).textContent, w: Math.round(row.getBoundingClientRect().width) } : null;
+    })()`);
+    check('外观：封面墙镜头档位那一行在（名称 + 六档值）',
+      !!wallRow && wallRow.name === '封面墙镜头档位' && /8\/6\/5\/4\/3\/2 栏/.test(wallRow.val || ''),
+      JSON.stringify(wallRow));
+    await tapOk('外观：点开「封面墙镜头档位」抽屉', '#pane-theme [data-mt-wallzoom]');
+    await sleep(600);
+    const wallSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      const rows = [...s.querySelectorAll('[data-mt-wallcol]')];
+      return {
+        title: (s.querySelector('h3') || {}).textContent,
+        cols: rows.map(r => r.dataset.mtWallcol),
+        vals: rows.map(r => (r.querySelector('.mt-sht-v') || {}).textContent),
+        on: rows.filter(r => r.classList.contains('on')).map(r => r.dataset.mtWallcol),
+      };
+    })()`);
+    check('外观：抽屉标题「封面墙镜头」+ 六档 8/6/5/4/3/2 栏 + 每格 pt',
+      !!wallSheet && wallSheet.title === '封面墙镜头' && wallSheet.cols.join('/') === '8/6/5/4/3/2' &&
+      wallSheet.vals.join('|') === '49pt / 格|65pt / 格|78pt / 格|98pt / 格|130pt / 格|195pt / 格' &&
+      wallSheet.on.length === 1,
+      JSON.stringify(wallSheet && { title: wallSheet.title, cols: wallSheet.cols, vals: wallSheet.vals, on: wallSheet.on }));
+    await evalJS(`(() => {
+      const b = [...document.querySelectorAll('[data-mt-wallcol]')].find(x => x.dataset.mtWallcol === '5');
+      if (b) b.click();
+      return 1;
+    })()`);
+    await sleep(700);
+    const wallPick = await evalJS(`(() => {
+      let stored = null;
+      try { stored = localStorage.getItem('myt-wall-zoom'); } catch (e) {}
+      const ct = window.__mtCoverTint || {};
+      return { stored, cols: ct.wallCols ? ct.wallCols() : null, sheetOpen: !!document.querySelector('.mt-sht') };
+    })()`);
+    check('外观：选 5 栏后落盘、读回 5、抽屉收起',
+      wallPick.stored === '5' && wallPick.cols === 5 && wallPick.sheetOpen === false, JSON.stringify(wallPick));
+    await load('#/library');
+    await sleep(900);
+    await evalJS(`(() => { const ct = window.__mtCoverTint || {}; if (ct.setLibView) ct.setLibView('wall', { force: true }); return 1; })()`);
+    await sleep(900);
+    const wallNow = await evalJS(`(() => {
+      const ct = window.__mtCoverTint || {};
+      /* 拼贴里有 2 格宽的字卡（宽度翻倍），量 1 格宽的那些才代表一格 */
+      const cells = [...document.querySelectorAll('.wall-cells .mp-pcell[data-sp="1"]')];
+      const first = cells.find(c => c.getBoundingClientRect().width > 0) || cells[0];
+      const libBody = document.getElementById('mtLibraryBody');
+      /* 2×2 大格要按格子像素向 CDN 要图：data-px 是 wallArt 传下去的尺寸。 */
+      const big = document.querySelector('.wall-cells .mp-pcell[data-sp="2"] .mp-cell-art img');
+      /* 编辑卡 2026-12-11 下线：墙上每格都得是封面格（.mp-cell-art），
+         不能再出现一张纯色文字卡，用户会当成「这档节目丢了封面」。 */
+      const all = [...document.querySelectorAll('.wall-cells .mp-pcell')];
+      return {
+        view: ct.libViewOf ? ct.libViewOf() : '',
+        n: cells.length,
+        cellW: first ? Math.round(first.getBoundingClientRect().width) : 0,
+        vw: window.innerWidth,
+        wall: !!document.getElementById('mtWall'),
+        body: !!libBody,
+        bodyH: libBody ? Math.round(libBody.getBoundingClientRect().height) : 0,
+        hash: location.hash,
+        flag: document.documentElement.dataset.mtLibView || '',
+        bigPx: big ? Number(big.getAttribute('data-px')) : 0,
+        bigSrc: big ? !!big.getAttribute('src') : false,
+        allCells: all.length,
+        cards: all.filter(c => c.classList.contains('mp-pcard') || c.dataset.card === '1').length,
+        artCells: all.filter(c => !!c.querySelector('.mp-cell-art')).length,
+      };
+    })()`);
+    /* 5 栏：格子宽约 (视口宽 - 4 缝) / 5；这里只守「真的按 5 栏排」这个量级 */
+    check('外观：进封面墙后按 5 栏排布（格子宽度约为视口 1/5）',
+      wallNow.view === 'wall' && wallNow.cellW > 0 && Math.abs(wallNow.cellW - wallNow.vw / 5) <= 8,
+      JSON.stringify(wallNow));
+    check('封面墙：2×2 大格按格子像素要图（data-px ≥ 400）',
+      wallNow.bigPx >= 400 && wallNow.bigSrc,
+      JSON.stringify(wallNow));
+    /* 用户原话「封面墙同样的节目有的有封面有的没」：卡是按坐标取模插的，跟内容无关，
+       同一档节目的卡和封面格挨着排，看着像丢了图。现在一格不剩，全铺封面。 */
+    check('封面墙：整面墙没有编辑卡，每格都铺封面',
+      wallNow.allCells > 20 && wallNow.cards === 0 && wallNow.artCells === wallNow.allCells,
+      JSON.stringify({ cards: wallNow.cards, all: wallNow.allCells, art: wallNow.artCells }));
+    /* 原型 wallScreen：三段里**只有「节目」段走 wallHTML**，单集 / 主播是同一顶栏下的
+       epRows / showRows 行列表（app.js:678「单集 / 主播是同一顶栏下的纵向列表，不是墙，
+       也就不浮」）。以前把单集塞进墙里，同一档节目的三集是同一张封面，只能靠底部标题分辨。 */
+    const segList = await evalJS(`(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const epsBtn = document.querySelector('[data-libseg="episodes"]');
+      if (!epsBtn) return null;
+      epsBtn.click();
+      await wait(700);
+      const rows = [...document.querySelectorAll('#mtLibraryBody .mp-rows .mp-row')];
+      const head = document.getElementById('mtHomeHead');
+      const out = {
+        wall: !!document.querySelector('#mtLibraryBody .mp-wall'),
+        cells: document.querySelectorAll('#mtLibraryBody .wall-cells .mp-pcell').length,
+        glass: !!(head && head.dataset.ctWall),
+        rows: rows.length,
+        epRows: rows.filter(r => r.hasAttribute('data-open-episode')).length,
+        title: rows[0] ? rows[0].querySelector('.mp-row-t').textContent.trim().slice(0, 18) : '',
+        meta: rows[0] ? rows[0].querySelector('.mp-row-s').textContent.trim().slice(0, 26) : '',
+        dur: rows[0] ? rows[0].querySelector('.mp-rowsep').textContent.trim() : '',
+        firstTop: rows[0] ? Math.round(rows[0].getBoundingClientRect().top) : 0,
+      };
+      const showsBtn = document.querySelector('[data-libseg="shows"]');
+      if (showsBtn) showsBtn.click();
+      await wait(700);
+      out.backWall = !!document.querySelector('#mtLibraryBody .mp-wall');
+      return out;
+    })()`);
+    check('封面墙：单集段是行列表不是墙（原型 epRows）',
+      !!segList && !segList.wall && !segList.glass && segList.cells === 0
+        && segList.rows > 3 && segList.epRows === segList.rows
+        && !!segList.title && !!segList.meta && !!segList.dur
+        && segList.firstTop > 100 && segList.backWall,
+      JSON.stringify(segList));
+    /* 原型 showRows() 的副行是 `s.host + ' · ' + s.freq`。这一段标题叫「主播」，
+       副行换成「N 集 · M 集未读」就等于把主播名藏了——那正是上一轮「单集塞进墙」同一类错。 */
+    const segHosts = await evalJS(`(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const btn = document.querySelector('[data-libseg="hosts"]');
+      if (!btn) return null;
+      btn.click();
+      await wait(700);
+      const app = (window.__mtShell && window.__mtShell.app) || {};
+      const catalog = await (await fetch('shows.json', { cache: 'no-store' })).json().catch(() => []);
+      const bySlug = new Map((Array.isArray(catalog) ? catalog : []).map(s => [s.slug, s]));
+      const rows = [...document.querySelectorAll('#mtLibraryBody .mp-rows .mp-row')].map(r => {
+        const slug = r.getAttribute('data-open-podcast') || '';
+        const feed = app.feedCache && app.feedCache.get ? app.feedCache.get(slug) : null;
+        const f = (feed && feed.feed) || {};
+        const meta = bySlug.get(slug) || {};
+        return { slug, sub: (r.querySelector('.mp-row-s') || {}).textContent?.trim() || '',
+                 author: String(meta.author || f.author || '').trim(), freq: String(meta.frequency || f.frequency || '').trim() };
+      });
+      const withHost = rows.filter(r => r.author);
+      /* 列表段的滚动模型（原型 shell：.hdr 静态 + .body 自己滚）：
+         顶栏不能跟着走，外层 .shell-main 不能再滚，否则拉到一半标题就没了。 */
+      const head = document.querySelector('#mtHomeHead');
+      const libPage = document.querySelector('#page-library');
+      const body = document.querySelector('#mtLibraryBody');
+      const main = document.querySelector('.shell-main');
+      const headTop0 = head ? Math.round(head.getBoundingClientRect().top) : -999;
+      /* 这几个量必须在切回「节目」之前取：切回去之后页面属性与 seg 都变了。 */
+      const pageList = libPage ? libPage.dataset.ctList || '' : '';
+      const segAt = document.documentElement.dataset.ctSeg || '';
+      const mainOv = main ? getComputedStyle(main).overflowY : '';
+      const bodyH = Math.round(body.clientHeight);
+      const scrollH = Math.round(body.scrollHeight);
+      body.scrollTop = 400;
+      await wait(150);
+      const scrolled = {
+        bodyTop: Math.round(body.scrollTop),
+        headTop: head ? Math.round(head.getBoundingClientRect().top) : -999,
+        mainTop: main ? Math.round(main.scrollTop) : -1,
+      };
+      body.scrollTop = 0;
+      const showsBtn = document.querySelector('[data-libseg="shows"]');
+      if (showsBtn) showsBtn.click();
+      await wait(600);
+      return { rows: rows.length, withHost: withHost.length,
+               pool: Array.isArray(catalog) ? catalog.length : 0,
+               subs: ((app && app.subs) || []).length,
+               bodyH, scrollH, pageList, headTop0, scrolled,
+               hash: location.hash, seg: segAt, mainOv,
+               bad: withHost.filter(r => !r.sub.includes(r.author)).map(r => r.slug + '→' + r.sub).slice(0, 3),
+               sample: withHost.length ? withHost[0].author + ' · ' + withHost[0].sub.slice(0, 30) : '',
+               backWall: !!document.querySelector('#mtLibraryBody .mp-wall') };
+    })()`);
+    /* 这一段标题叫「主播」，副行照原型 showRows 取 `host · freq`；换成「N 集 · 已听完」
+       等于把主播名藏了——和「单集塞进墙」是同一类错。没 author 的源（少数 feed 没写
+       itunes:author）允许退回集数，但有 author 的行必须把主播名写在副行里。 */
+    check('封面墙：主播段副行是「主播 · 频率」而不是集数（原型 showRows）',
+      !!segHosts && segHosts.rows > 0 && segHosts.backWall
+        && (segHosts.withHost === 0 || segHosts.bad.length === 0),
+      JSON.stringify(segHosts));
+    /* 原型 showRows(SHOWS) 的数据池是**目录全部节目**，不是「我订阅的那几个」；
+       只列订阅的话这一段永远只有 4 行，和原型 14 行对不上。 */
+    check('封面墙：主播段列目录全部节目（原型 showRows(SHOWS)），不只订阅',
+      !!segHosts && segHosts.pool > 0 && segHosts.rows === segHosts.pool && segHosts.pool > segHosts.subs,
+      JSON.stringify(segHosts && { rows: segHosts.rows, pool: segHosts.pool, subs: segHosts.subs }));
+    /* 原型 shell 是 `.hdr`（静态）+ `.body`（自己滚）。我们原来是整页跟着
+       `.shell-main` 滚，滚到一半「播客 / 4 个新单集 / 分段条」全被推出屏幕。 */
+    check('封面墙：列表段顶栏静态、只有列表自己滚（原型 shell 的 .hdr / .body）',
+      !!segHosts && segHosts.pageList === '1' && segHosts.scrolled.bodyTop > 0
+        && segHosts.scrolled.headTop === segHosts.headTop0 && segHosts.scrolled.mainTop === 0
+        && segHosts.scrollH > segHosts.bodyH,
+      JSON.stringify(segHosts && segHosts.scrolled));
+    /* 首页「新 N」的 N：原型是 `unreadShows.length`（有更新的节目数），顶栏副行里才写集数。
+       取成 inbox.length 的话，一档节目进来三集就会写成「新 3」，跟副行的「1 个节目有更新」对不上。 */
+    const newChip = await evalJS(`(async () => {
+      location.hash = '#/home';
+      await new Promise(r => setTimeout(r, 700));
+      const chip = document.querySelector('#mtHomeHead [data-libseg="new"]');
+      const inbox = (window.__mtShell && window.__mtShell.app && window.__mtShell.app.inbox) || [];
+      return { chip: chip ? chip.textContent.trim() : '', items: inbox.length,
+               shows: new Set(inbox.map(i => i.showKey)).size };
+    })()`);
+    check('封面墙：新 N 的 N 是有更新的节目数，不是单集数',
+      !newChip.items || (!newChip.chip.includes('新') && newChip.shows === 0) ||
+        newChip.chip === '新 ' + newChip.shows,
+      JSON.stringify(newChip));
+    /* 锁滚动的规则原来写成 `.shell-main:has(.mp-wall)`：墙面是常驻节点，进「我的」后墙还在
+       DOM 里，于是全站每一页都 overflow:hidden、收藏/下载那排被迷你条压着又滑不上来。 */
+    const meScroll = await evalJS(`(async () => {
+      location.hash = '#/me';
+      await new Promise(r => setTimeout(r, 500));
+      const sc = document.querySelector('.shell-main');
+      const ov = sc ? getComputedStyle(sc).overflowY : '';
+      if (sc) sc.scrollBy(0, 300);
+      await new Promise(r => setTimeout(r, 300));
+      return { ov, top: sc ? Math.round(sc.scrollTop) : -1,
+        wallInDom: !!document.querySelector('.mp-wall'),
+        meActive: !!document.getElementById('page-me') && document.getElementById('page-me').classList.contains('active') };
+    })()`);
+    check('外观：墙面还在 DOM 里也不锁别的页滚动（我的页能滑）',
+      meScroll.meActive && meScroll.ov !== 'hidden' && meScroll.top > 0,
+      JSON.stringify(meScroll));
+    /* 原型每一屏的 `.hdr` 都静止在 `.body` 之上（shell():671），内容从它下面滚过去。
+       应用原来整页跟 `.shell-main` 一起滚，滚一下标题就没了；现在顶栏 sticky + 底色画在
+       自身 background 上（画在 ::before 里会被提到内容之上盖掉标题）。三个坑都要一起守：
+       ① 顶栏 top 恒 0 且不小于原型 110 高；② 不能透明（透字）；③ 不能又挂回 mt-scrolled
+       （那会把大标题收成 0 高，`#mtHomeBarTitle` 手机形态 display:none，收完是空条）。 */
+    const stickyHead = await evalJS(`(async () => {
+      const out = {};
+      for (const h of ['#/me', '#/discover']) {
+        location.hash = h;
+        await new Promise(r => setTimeout(r, 420));
+        const sc = document.querySelector('.shell-main');
+        const head = document.getElementById('mtHomeHead');
+        if (sc) sc.scrollBy(0, 320);
+        await new Promise(r => setTimeout(r, 320));
+        const cs = getComputedStyle(head);
+        const r = head.getBoundingClientRect();
+        const big = head.querySelector('.mt-tb-big');
+        out[h] = { hash: location.hash, pos: cs.position, top: Math.round(r.top), h: Math.round(r.height),
+          bg: cs.backgroundImage !== 'none' ? 'gradient' : cs.backgroundColor,
+          scrolled: document.body.classList.contains('mt-scrolled'),
+          bigH: big ? Math.round(big.getBoundingClientRect().height) : -1,
+          scroll: sc ? Math.round(sc.scrollTop) : -1 };
+      }
+      return out;
+    })()`);
+    for (const [hash, s] of Object.entries(stickyHead)) {
+      check('外观：' + hash + ' 滚动时顶栏静止（原型 .hdr 不跟 .body 滚）',
+        s.scroll > 0 && s.pos === 'sticky' && s.top === 0 && s.h >= 100 && s.bigH > 40 &&
+          !s.scrolled && s.bg !== 'rgba(0, 0, 0, 0)' && s.bg !== 'transparent',
+        JSON.stringify(s));
+    }
+    /* 收尾还原，别把门禁挑的档位 / 视图留给后面的组 / 真机 */
+    await evalJS(`(() => {
+      localStorage.removeItem('myt-wall-zoom');
+      try { const ct = window.__mtCoverTint || {}; if (ct.setLibView) ct.setLibView('grid', { force: true }); } catch (e) {}
+      return 1;
+    })()`);
+  }
+
+  /* ---------- 收藏页：行尾 × 真的能取消收藏（原型收藏卡右边一颗 ×） ----------
+     下载页的行尾 × 只在 Tauri 壳里有真实文件可删（浏览器 `removeOffline` 直接 return），
+     这里守收藏这条真回路；下载那条由 tests/test_mobile_shell_guards.py 静态守。 */
+  if (!ONLY || 'favdel'.includes(ONLY)) {
+    const favSaved = await evalJS("localStorage.getItem('myt-favorites')");
+    try {
+      await evalJS(`(() => {
+        /* 行尾 × 只在 cover-tint 皮肤里排版（基线手机壳的列表行没有这颗钮），
+           不换肤量出来是 0 宽——点了也落在 wrapper 上。 */
+        localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+        localStorage.setItem('myt-favorites', ${JSON.stringify(JSON.stringify(['hidden-brain:71e560a4-8dd4-44a6-9dce-4dab1372a9f8']))});
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await load('#/favorites');
+      await sleep(700);
+      const favBefore = await evalJS(`(() => {
+        const host = document.getElementById('mtFavBody');
+        const row = host ? host.querySelector('[data-fav-del]') : null;
+        const line = row ? row.closest('.mp-row, .mp-lrowwrap, .mp-lrow') : null;
+        const art = line ? line.querySelector('.mp-art, .mp-lart') : null;
+        return { n: host ? host.querySelectorAll('[data-fav-del]').length : -1,
+          rows: host ? host.querySelectorAll('.mp-lrow, .mp-lrowwrap, [data-play-episode]').length : -1,
+          lineCls: line ? line.className : '',
+          artW: art ? Math.round(art.getBoundingClientRect().width) : -1 };
+      })()`);
+      check('收藏页：一条收藏渲染成带 × 的行', favBefore.n === 1, JSON.stringify(favBefore));
+      /* 原型 favoritesScreen() 的行是首页那种 .mp-row（48 封面），和下载页同一套；
+         以前这里用列表页 .mp-lrow（96 封面 + 整条删除钮），收藏页比原型胖一倍。 */
+      check('收藏页：行是首页那种 .mp-row（48 封面），不是 96 的列表行',
+        /\bmp-row\b/.test(favBefore.lineCls) && favBefore.artW > 36 && favBefore.artW < 64,
+        JSON.stringify({ lineCls: favBefore.lineCls, artW: favBefore.artW }));
+      await clearToast();
+      await tapOk('收藏页：行尾 × 可命中', '#mtFavBody [data-fav-del]');
+      await sleep(700);
+      const favAfter = await evalJS(`(() => {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem('myt-favorites') || '[]'); } catch (e) { saved = null; }
+        const host = document.getElementById('mtFavBody');
+        return { n: host ? host.querySelectorAll('[data-fav-del]').length : -1, saved };
+      })()`);
+      const favToast = await toastText();
+      check('收藏页：点 × 后行消失、库清空、给出「已取消收藏」',
+        favAfter.n === 0 && Array.isArray(favAfter.saved) && favAfter.saved.length === 0 && /取消收藏/.test(favToast),
+        JSON.stringify({ favAfter, favToast }));
+      /* 空态要说得清怎么再加回来，不能只剩一页白 */
+      const favEmpty = await evalJS("(document.getElementById('mtFavBody') || {}).innerText || ''");
+      check('收藏页：删完给空态文案', /还没有收藏的单集/.test(String(favEmpty)), String(favEmpty).slice(0, 60));
+    } finally {
+      /* 收藏是用户的真实数据：种进去的那一条要还原（原来是什么就写回什么） */
+      if (favSaved === null || favSaved === undefined) await evalJS("localStorage.removeItem('myt-favorites')");
+      else await evalJS(`localStorage.setItem('myt-favorites', ${JSON.stringify(favSaved)})`);
+    }
+  }
+
+  /* ---------- 本地文件：两颗 chip + 文件行 + 说明卡（原型 local()） ---------- */
+  if (!ONLY || 'localrows'.includes(ONLY)) {
+    const locSaved = await evalJS("localStorage.getItem('myt-local')");
+    try {
+      await evalJS(`(() => {
+        localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+        localStorage.setItem('myt-local', JSON.stringify([
+          { id: 'local-a', title: '录音 2026-12-05 20.14', name: 'a.m4a', localPath: '/sdcard/a.m4a', size: 1200000, duration: 1824, kind: 'audio', transcript: { url: 'x' } },
+          { id: 'local-b', title: '车间例会', name: 'b.m4a', localPath: '/sdcard/b.m4a', size: 900000, duration: 2740, kind: 'audio', transcript: null },
+          { id: 'local-c', title: '通勤随手记', name: 'c.m4a', localPath: '/sdcard/c.m4a', size: 260000, duration: 611, kind: 'audio', transcript: null },
+        ]));
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await load('#/local');
+      await sleep(800);
+      const locView = await evalJS(`(() => {
+        const host = document.getElementById('mtLocalBody');
+        const chips = host ? host.querySelectorAll('.mp-local-acts .mp-btn') : [];
+        const rows = host ? host.querySelectorAll('.mp-row .mp-row-t') : [];
+        const subs = host ? host.querySelectorAll('.mp-row .mp-row-s') : [];
+        return {
+          chips: Array.from(chips).map(x => x.textContent.trim()),
+          rows: Array.from(rows).map(x => x.textContent.trim()),
+          subs: Array.from(subs).map(x => x.textContent.trim()),
+          note: /本地文件不经过服务器/.test(host ? host.innerText : ''),
+          topact: !!document.querySelector('#page-local [data-topact="local"]'),
+        };
+      })()`);
+      check('本地页：两颗 chip「导入音频 / 批量转写」',
+        locView.chips.length === 2 && /导入音频/.test(locView.chips[0]) && /批量转写/.test(locView.chips[1]),
+        JSON.stringify(locView.chips));
+      check('本地页：文件行顺序与「时长 · 转写状态」',
+        locView.rows.length === 3 && /录音/.test(locView.rows[0]) &&
+        /30 分钟 · 已转写/.test(locView.subs[0]) && /46 分钟 · 待转写/.test(locView.subs[1]) &&
+        /10 分钟 · 待转写/.test(locView.subs[2]),
+        JSON.stringify({ rows: locView.rows, subs: locView.subs }));
+      check('本地页：说明卡写明不出本机', locView.note, '');
+      check('本地页：顶栏不再放「＋导入」（入口是 chip）', !locView.topact, '');
+      await clearToast();
+      await tapOk('本地页：行尾 × 可命中', '#mtLocalBody .mp-qx');
+      await sleep(900);
+      const locAfter = await evalJS(`(() => {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem('myt-local') || '[]'); } catch (e) {}
+        const host = document.getElementById('mtLocalBody');
+        return { rows: host ? host.querySelectorAll('.mp-row').length : -1,
+          saved: Array.isArray(saved) ? saved.map(x => x.id) : saved };
+      })()`);
+      check('本地页：点 × 后行消失且 myt-local 落盘',
+        locAfter.rows === 2 && Array.isArray(locAfter.saved) && locAfter.saved.length === 2 &&
+        locAfter.saved[0] === 'local-b' && locAfter.saved[1] === 'local-c', JSON.stringify(locAfter));
+    } finally {
+      if (locSaved === null || locSaved === undefined) await evalJS("localStorage.removeItem('myt-local')");
+      else await evalJS(`localStorage.setItem('myt-local', ${JSON.stringify(locSaved)})`);
+    }
+  }
+
+  /* ---------- 视频单集：原型 video() 的 16:9 舞台 + 标题/meta/三芯片 + 无卡片字幕 ----------
+     宿主页原来是桌面壳（VIDEO EPISODE + 红色返回 + card-pad 包 video）；上次记录指向的
+     本地文件被删后还会停在「Studio Session / 文件不见了」。这一组先验失效记录被清掉，
+     再种一条无源但有元数据的视频，量结构（不依赖网络 MP4）。 */
+  if (!ONLY || 'videopage'.includes(ONLY)) {
+    const vidSavedEp = await evalJS("localStorage.getItem('myt-video-ep')");
+    const vidSavedLocal = await evalJS("localStorage.getItem('myt-local')");
+    try {
+      await evalJS(`(() => {
+        localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+        localStorage.removeItem('myt-local');
+        localStorage.setItem('myt-video-ep', JSON.stringify({
+          id: 'stale-video', title: 'Studio Session', showName: 'Studio Session',
+          localPath: '/sdcard/missing.mp4',
+        }));
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await load('#/video');
+      await sleep(900);
+      const vidStale = await evalJS(`(() => {
+        const t = document.getElementById('mtVidTitle');
+        const head = document.querySelector('#page-video > .page-head');
+        return {
+          title: t ? t.textContent.trim() : '',
+          headShown: head ? getComputedStyle(head).display !== 'none' : false,
+          shell: !!document.getElementById('mtVideoBody'),
+        };
+      })()`);
+      check('视频页：本地文件失效后不再拿旧标题硬播',
+        vidStale.shell && /没有可播放的视频/.test(vidStale.title) && !/Studio Session/.test(vidStale.title),
+        JSON.stringify(vidStale));
+      check('视频页：桌面 page-head 在手机端收起', !vidStale.headShown, JSON.stringify(vidStale));
+
+      await evalJS(`(() => {
+        localStorage.setItem('myt-video-ep', JSON.stringify({
+          id: 'gate-video', title: 'S4E6 现场版：把台词说顺', showName: 'SmartLess',
+          showKey: 'smartless', date: new Date(Date.now() - 18 * 86400000).toISOString(),
+          duration: 3720, videoUrl: '',
+          lines: [
+            { en: 'We started with a very bad idea.', zh: '我们一开始想了个很糟的主意。' },
+            { en: 'And then it got worse.', zh: '然后就越来越糟。' },
+            { en: 'That is the whole episode.', zh: '整集就是这样。' },
+          ],
+        }));
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await load('#/video');
+      await sleep(900);
+      const vidView = await evalJS(`(() => {
+        const host = document.getElementById('mtVideoBody');
+        const stage = document.getElementById('mtVidStage');
+        const title = document.getElementById('mtVidTitle');
+        const sub = document.getElementById('mtVidSub');
+        const chips = document.getElementById('mtVidChips');
+        const tx = document.querySelector('.vid-tx');
+        const video = stage && stage.querySelector('video');
+        const badge = host && host.querySelector('.vid-badge');
+        const sr = stage ? stage.getBoundingClientRect() : null;
+        return {
+          body: !!host,
+          title: title ? title.textContent.trim() : '',
+          sub: sub ? sub.textContent.trim() : '',
+          chips: chips ? Array.from(chips.querySelectorAll('.mp-chip')).map(x => x.textContent.trim()) : [],
+          lines: document.querySelectorAll('.vid-tx .mp-txline').length,
+          videoInStage: !!video,
+          badgeShown: badge ? getComputedStyle(badge).display !== 'none' && badge.getBoundingClientRect().width > 0 : false,
+          ratio: sr && sr.height ? sr.width / sr.height : 0,
+          txBg: tx ? getComputedStyle(tx).backgroundColor : '',
+          txBorder: tx ? getComputedStyle(tx).borderTopWidth : '',
+          headShown: (() => { const h = document.querySelector('#page-video > .page-head'); return h ? getComputedStyle(h).display !== 'none' : false; })(),
+          overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      })()`);
+      check('视频页：16:9 舞台里就是真实 video', vidView.body && vidView.videoInStage && Math.abs(vidView.ratio - 16 / 9) < 0.03,
+        JSON.stringify({ hasBody: vidView.body, video: vidView.videoInStage, ratio: vidView.ratio }));
+      check('视频页：标题与「节目 · 时间 · 时长」',
+        /S4E6 现场版/.test(vidView.title) && /SmartLess/.test(vidView.sub) && /62 分钟/.test(vidView.sub),
+        JSON.stringify({ title: vidView.title, sub: vidView.sub }));
+      check('视频页：三颗芯片「分享 / 下载视频 / 字幕样式」',
+        vidView.chips.length === 3 && /分享/.test(vidView.chips[0]) &&
+        /下载视频/.test(vidView.chips[1]) && /字幕样式/.test(vidView.chips[2]),
+        JSON.stringify(vidView.chips));
+      check('视频页：字幕三行且不是宿主那张圆角卡',
+        vidView.lines === 3 && /rgba\(0, 0, 0, 0\)|transparent/.test(vidView.txBg) && vidView.txBorder === '0px',
+        JSON.stringify({ lines: vidView.lines, bg: vidView.txBg, border: vidView.txBorder }));
+      check('视频页：视频徽章可见、桌面头收起、无横向溢出',
+        vidView.badgeShown && !vidView.headShown && vidView.overflowX === 0,
+        JSON.stringify({ badge: vidView.badgeShown, head: vidView.headShown, overflowX: vidView.overflowX }));
+    } finally {
+      if (vidSavedEp === null || vidSavedEp === undefined) await evalJS("localStorage.removeItem('myt-video-ep')");
+      else await evalJS(`localStorage.setItem('myt-video-ep', ${JSON.stringify(vidSavedEp)})`);
+      if (vidSavedLocal === null || vidSavedLocal === undefined) await evalJS("localStorage.removeItem('myt-local')");
+      else await evalJS(`localStorage.setItem('myt-local', ${JSON.stringify(vidSavedLocal)})`);
+    }
+  }
+
+  /* ---------- 「添加订阅」抽屉：手机所有添加入口只留这一扇门（cover-tint） ----------
+     原型 SHEETS.addrss：地址框 + 订阅这个地址 / 从 OPML 导入 / 推荐 The Daily /
+     推荐 Hidden Brain + 页脚说明。本版设置·订阅与 RSS 的「添加 RSS」、以及散落的
+     data-action="add-feed"，原来直通桌面三段式模态（RSS 链接 / 粘贴内容 / OPML 文件），
+     手机上变成另一套长相。这一组守「点哪个入口都弹抽屉，且抽屉是原型那四行」。 */
+  if (!ONLY || 'addrss'.includes(ONLY)) {
+    const addrsSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    try {
+      await evalJS(`(() => {
+        localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await load('#/settings');
+      await sleep(700);
+      await tapOk('设置·订阅与 RSS：行可点开', '[data-setpane="rss"]');
+      await sleep(700);
+      await tapOk('订阅与 RSS：面板里「添加 RSS」可命中', '#rssAddBtn');
+      await sleep(500);
+      const addr = await evalJS(`(() => {
+        const host = document.querySelector('.mt-sht');
+        if (!host) return { open: false };
+        const rows = host.querySelectorAll('[data-mt-sht-row] .mt-sht-t');
+        const input = document.getElementById('mtAddrssInput');
+        return {
+          open: true,
+          title: (host.querySelector('.mt-sht-head h3') || {}).textContent || '',
+          rows: Array.from(rows).map(x => x.textContent.trim()),
+          hasInput: !!input,
+          foot: host.innerText.indexOf('支持 RSS / Atom / Apple 播客链接') >= 0,
+          baseModal: !!document.querySelector('.modal-head h3'),
+        };
+      })()`);
+      check('添加订阅：入口弹的是抽屉而不是桌面模态', addr.open && !addr.baseModal,
+        JSON.stringify({ open: addr.open, baseModal: addr.baseModal }));
+      check('添加订阅：标题与地址框', /添加订阅/.test(addr.title || '') && addr.hasInput,
+        JSON.stringify({ title: addr.title, hasInput: addr.hasInput }));
+      check('添加订阅：原型四行（订阅地址 / OPML / 两条推荐）',
+        Array.isArray(addr.rows) && addr.rows.length === 4 &&
+        /订阅这个地址/.test(addr.rows[0]) && /从 OPML 导入/.test(addr.rows[1]) &&
+        /The Daily/.test(addr.rows[2]) && /Hidden Brain/.test(addr.rows[3]),
+        JSON.stringify(addr.rows));
+      check('添加订阅：页脚说明在', addr.foot, '');
+      await evalJS(`(() => { const c = document.querySelector('.mt-sht [data-mt-sht-close]'); if (c) c.click(); return 1; })()`);
+      await sleep(400);
+      const addrClosed = await evalJS("!document.querySelector('.mt-sht')");
+      check('添加订阅：抽屉可关闭', addrClosed, '');
+    } finally {
+      if (addrsSavedTheme === null || addrsSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+      else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(addrsSavedTheme)})`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+    }
+  }
+
+  /* ---------- 单集页「下载」：四行抽屉（原型 SHEETS.download） ----------
+     原型点下载先开抽屉：下载这一集（右侧时长）/ 连文字稿一起存（开关）/
+     只在 Wi-Fi 下下载（开关）/ 下载队列（N 集 · 体积 → 下载页）。
+     本版原来直接开始下载，没有这层，两个开关也无处落盘。 */
+  if (!ONLY || 'dlsheet'.includes(ONLY)) {
+    const dlSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    const dlSavedPrefs = await evalJS("localStorage.getItem('myt-prefs')");
+    const dlSavedSub = await evalJS("localStorage.getItem('myt-dl-with-transcript')");
+    try {
+      await evalJS(`(() => {
+        localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+        /* 原型默认勾上；这里先置成关，点一下才验证「翻面 + 落盘」。 */
+        localStorage.setItem('myt-dl-with-transcript', 'false');
+        return 1;
+      })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await load('#/episode/smartless/5ed092a1-9148-4653-9112-288ddb9007da');
+      await sleep(700);
+      await tapOk('单集页：下载 chip 可命中', '[data-offline-episode]');
+      await sleep(600);
+      const dlView = await evalJS(`(() => {
+        const host = document.querySelector('.mt-sht');
+        if (!host) return { open: false };
+        const rows = [...host.querySelectorAll('[data-mt-sht-row]')];
+        return {
+          open: true,
+          title: (host.querySelector('.mt-sht-head h3') || {}).textContent || '',
+          rows: rows.map(r => (r.querySelector('.mt-sht-t') || {}).textContent || ''),
+          values: rows.map(r => (r.querySelector('.mt-sht-v') || {}).textContent || ''),
+          sws: rows.map(r => !!r.querySelector('.mt-sht-sw')),
+        };
+      })()`);
+      check('下载：点 chip 先开抽屉（不直接开始下载）', dlView.open && /下载/.test(dlView.title || ''),
+        JSON.stringify({ open: dlView.open, title: dlView.title }));
+      check('下载：四行顺序对（这一集 / 连文字稿 / 仅 Wi-Fi / 队列）',
+        Array.isArray(dlView.rows) && dlView.rows.length === 4 &&
+        /下载这一集/.test(dlView.rows[0]) && /连文字稿一起存/.test(dlView.rows[1]) &&
+        /只在 Wi-Fi 下下载/.test(dlView.rows[2]) && /下载队列/.test(dlView.rows[3]),
+        JSON.stringify(dlView.rows));
+      check('下载：第 1 行右侧是这一集的时长（不是箭头）',
+        /[\d—]/.test(dlView.values[0] || '') && !dlView.sws[0], JSON.stringify(dlView.values[0]));
+      check('下载：第 2 / 3 行是开关，第 4 行有队列值',
+        dlView.sws[1] && dlView.sws[2] && !dlView.sws[3] && !!dlView.values[3],
+        JSON.stringify({ sws: dlView.sws, v3: dlView.values[3] }));
+      await tapOk('下载：连文字稿一起存可点', '.mt-sht [data-mt-sht-row="1"]');
+      await sleep(400);
+      const dlSub = await evalJS(`(() => {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem('myt-dl-with-transcript') || 'null'); } catch (e) {}
+        return {
+          saved,
+          on: !!document.querySelector('.mt-sht [data-mt-sht-row="1"] .mt-sht-sw.on'),
+          open: !!document.querySelector('.mt-sht'),
+        };
+      })()`);
+      check('下载：连文字稿开关落盘且抽屉不关', dlSub.saved === true && dlSub.on && dlSub.open, JSON.stringify(dlSub));
+      await tapOk('下载：只在 Wi-Fi 下下载可点', '.mt-sht [data-mt-sht-row="2"]');
+      await sleep(400);
+      const dlWifi = await evalJS(`(() => {
+        let p = null;
+        try { p = JSON.parse(localStorage.getItem('myt-prefs') || 'null'); } catch (e) {}
+        const on = !!document.querySelector('.mt-sht [data-mt-sht-row="2"] .mt-sht-sw.on');
+        const sheets = document.querySelectorAll('.mt-sht').length;
+        const classes = [...document.querySelectorAll('.mt-sht [data-mt-sht-row="2"] .mt-sht-sw')].map(e => e.className);
+        return { wifiOnly: p && p.wifiOnlyDownload, on, sheets, classes };
+      })()`);
+      check('下载：Wi-Fi 开关写回 myt-prefs 且开关跟着翻面',
+        dlWifi.wifiOnly === false && dlWifi.on === false, JSON.stringify(dlWifi));
+      await evalJS(`(() => { const c = document.querySelector('.mt-sht [data-mt-sht-close]'); if (c) c.click(); return 1; })()`);
+      await sleep(300);
+    } finally {
+      if (dlSavedPrefs === null || dlSavedPrefs === undefined) await evalJS("localStorage.removeItem('myt-prefs')");
+      else await evalJS(`localStorage.setItem('myt-prefs', ${JSON.stringify(dlSavedPrefs)})`);
+      if (dlSavedSub === null || dlSavedSub === undefined) await evalJS("localStorage.removeItem('myt-dl-with-transcript')");
+      else await evalJS(`localStorage.setItem('myt-dl-with-transcript', ${JSON.stringify(dlSavedSub)})`);
+      if (dlSavedTheme === null || dlSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+      else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(dlSavedTheme)})`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+    }
+  }
+
+  /* ---------- 播放页：小屏上长标题不能被压成 1.5 行 ----------
+     真机 360×640：整列比屏幕高，标题作为 flex 子项被压缩，第二行字横切一半。
+     这里直接量「盒子高度 == 内容高度」+ 两行都完整。 */
+  if (!ONLY || 'pctitle'.includes(ONLY)) {
+    const pcTitleSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    await evalJS(`(() => { localStorage.setItem('myt-theme', 'ct-pack-cover-tint'); return 1; })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load(playerHash);
+    await sleep(700);
+    const pcTitle = await evalJS(`(() => {
+      const el = document.getElementById('mtPcTitle');
+      if (!el) return { error: 'no title' };
+      el.textContent = '723. The Charge of the Light Brigade: Crushing the Russians (Part 3)';
+      const cs = getComputedStyle(el);
+      const lineH = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.2);
+      const rect = el.getBoundingClientRect();
+      return {
+        client: el.clientHeight,
+        scroll: el.scrollHeight,
+        lines: Math.round(el.clientHeight / lineH),
+        lh: Math.round(lineH),
+        flex: cs.flexShrink,
+        clamp: cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp') || '',
+      };
+    })()`);
+    check('播放页：长标题两行完整显示（盒子没有被压扁）',
+      !!pcTitle && !pcTitle.error && pcTitle.client >= pcTitle.lh * 2 - 1 && pcTitle.lines >= 2,
+      JSON.stringify(pcTitle));
+    check('播放页：标题不参与 flex 压缩', !!pcTitle && String(pcTitle.flex) === '0', `flex-shrink=${pcTitle && pcTitle.flex}`);
+    if (pcTitleSavedTheme === null || pcTitleSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+    else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(pcTitleSavedTheme)})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
   }
 
   /* ---------- 自定义主题 HTML 的三个挂载点（home / reader / player） ----------
@@ -2421,11 +4101,13 @@ try {
       !!simpleClose && !simpleClose.open && simpleClose.hash === '#/podcast/local-files',
       JSON.stringify(simpleClose));
 
-    // 再走一遍带单集页的绕路：节目页 → 播放器 →「…」进单集 → 系统返回回播放 → 收起。
-    // 这条路上 pageTrail 已经被消耗掉，旧的 goBack() 会退到 #/home。
+    // 再走一遍带单集页的绕路：节目页 → 播放器 →「⋯」开更多抽屉 →「查看节目」进单集
+    // → 系统返回回播放 → 收起。这条路上 pageTrail 已经被消耗掉，旧的 goBack() 会退到 #/home。
     await evalJS(hashForce(playerHash));
     await sleep(1300);
-    await tapOk('皮肤·播放器「…」进单集页', '[data-mtpc-more]');
+    await tapOk('皮肤·播放器「⋯」开更多抽屉', '[data-mtpc-more]');
+    await sleep(600);
+    await tapOk('皮肤·更多抽屉里「查看节目」可命中', '.mt-pcs-row');
     await sleep(1300);
     const episodeHash = await evalJS('location.hash');
     const epInk = await evalJS(`(() => {
@@ -2443,6 +4125,2394 @@ try {
         && afterClose.hash.startsWith('#/episode/local-files/'),
       JSON.stringify(afterClose) + ' episode=' + episodeHash);
     await load('#/library');
+  }
+
+  /* ---------- cover-tint「1:1 关键几何」回归钉 ----------
+     这一组不是通用门禁，而是把 A+B 里靠「原型截图 vs 预览截图」量出来、
+     已修好的几处结构差异钉死：标题 24pt、横滑卡左缘 20、圆钮与标题同一行、
+     列表标题两行截断、单集元信息带时长、胶囊播放键是真图标且会换暂停。
+     任何一条回退，都会重新变成「看着差不多、其实差一截」。 */
+  if (!ONLY || 'ctpar'.includes(ONLY)) {
+    const cpSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    await evalJS(`(() => { localStorage.setItem('myt-theme', 'ct-pack-cover-tint'); return 1; })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load('#/home');
+    await sleep(900);
+
+    const cp = await evalJS(`(() => {
+      const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+      const title = document.querySelector('.mt-home-title');
+      const search = document.querySelector('#mtHomeHead .mt-ib');
+      const small = document.querySelector('#mtHomeHead .mt-tb-title');
+      const pill = document.getElementById('dockPill');
+      const pillPlay = pill && pill.querySelector('[data-mtct-play]');
+      const hostPlay = pill && pill.querySelector('.playbtn');
+      /* 首页数据在门禁夹具里是空的（只有 local-files），所以版式探针自己造：
+         一个 .mp-sec > .mp-hscroll > .mp-hero，量左缘是否 20、宽是否 296；
+         一条 .mp-row-t，量两行截断。探针用完就摘，不污染页面。 */
+      const sec = document.createElement('div');
+      sec.className = 'mp-sec';
+      sec.style.padding = '0';
+      const sc = document.createElement('div');
+      sc.className = 'mp-hscroll';
+      const hero = document.createElement('div');
+      hero.className = 'mp-hero';
+      sc.appendChild(hero); sec.appendChild(sc); document.body.appendChild(sec);
+      const heroRect = r(hero); const secRect = r(sec);
+      const t = document.createElement('div');
+      t.className = 'mp-row-t';
+      document.body.appendChild(t);
+      const clamp = getComputedStyle(t).webkitLineClamp;
+      t.remove(); sec.remove();
+      /* 首页行右缘的时长：宿主把 .mp-rowsep 当 24px chevron 盒子画，
+         主题换成「63:29」后必须自然宽度 + 右侧 20 留白，不能溢出屏幕。 */
+      const rowProbe = document.createElement('div');
+      rowProbe.className = 'mp-row';
+      const filler = document.createElement('div');
+      filler.className = 'mp-row-main';
+      const sepProbe = document.createElement('span');
+      sepProbe.className = 'mp-rowsep';
+      sepProbe.textContent = '63:29';
+      rowProbe.appendChild(filler);
+      rowProbe.appendChild(sepProbe);
+      document.body.appendChild(rowProbe);
+      const sepRect = r(sepProbe);
+      const rowRect = r(rowProbe);
+      const sepBox = { w: sepRect && sepRect.w, right: sepRect && sepRect.x + sepRect.w,
+        rowRight: rowRect && rowRect.x + rowRect.w - 20,
+        scroll: sepProbe.scrollWidth, client: sepProbe.clientWidth,
+        display: getComputedStyle(sepProbe).display };
+      rowProbe.remove();
+      return {
+        titleFs: title && getComputedStyle(title).fontSize,
+        title: r(title), search: r(search),
+        smallDisplay: small && getComputedStyle(small).display,
+        heroLeft: heroRect && secRect ? Math.round(heroRect.x - secRect.x) : null,
+        heroW: heroRect && Math.round(heroRect.w),
+        rowTitleClamp: clamp,
+        rowsep: sepBox,
+        pillH: r(pill) && r(pill).h,
+        pillPlaySvg: !!(pillPlay && pillPlay.querySelector('svg')),
+        hostPlayDisplay: hostPlay && getComputedStyle(hostPlay).display,
+      };
+    })()`);
+    check('1:1·首页大标题是原型的 24pt', cp && cp.titleFs === '24px', JSON.stringify(cp && cp.titleFs));
+    check('1:1·顶栏里不再重复画一份小标题', cp && cp.smallDisplay === 'none', JSON.stringify(cp && cp.smallDisplay));
+    check('1:1·横滑卡左缘 20、宽 296（不再贴屏幕边）',
+      !!cp && cp.heroLeft === 20 && Math.abs(cp.heroW - 296) <= 1,
+      JSON.stringify({ left: cp && cp.heroLeft, w: cp && cp.heroW }));
+    check('1:1·搜索圆钮与大标题同一行（圆钮中心落在大标题到副标题之间）',
+      !!cp && !!cp.title && !!cp.search
+        && cp.search.y + cp.search.h / 2 >= cp.title.y + cp.title.h / 2 - 1
+        && cp.search.y + cp.search.h / 2 <= cp.title.y + cp.title.h / 2 + 46,
+      JSON.stringify({ title: cp && cp.title, search: cp && cp.search }));
+    check('1:1·列表标题按原型两行截断（不再单行硬切）',
+      !!cp && String(cp.rowTitleClamp) === '2',
+      JSON.stringify(cp && cp.rowTitleClamp));
+    check('1:1·首页行右缘时长用自然宽度、贴右 20（63:29 不溢出屏幕）',
+      !!cp && !!cp.rowsep && cp.rowsep.display === 'flex' && cp.rowsep.w > 24
+        && cp.rowsep.scroll <= cp.rowsep.client + 1
+        && Math.abs(cp.rowsep.right - cp.rowsep.rowRight) <= 1,
+      JSON.stringify(cp && cp.rowsep));
+    check('1:1·胶囊里是主题自己的播放键（宿主写死三角已收起）',
+      !!cp && cp.pillPlaySvg === true && cp.hostPlayDisplay === 'none',
+      JSON.stringify({ svg: cp && cp.pillPlaySvg, host: cp && cp.hostPlayDisplay, h: cp && cp.pillH }));
+    /* 「我的」：主题包的 .me-month / .me-sec 照原型写了 20 外边距，而宿主 #page-me
+       已经有 padding: 0 20px —— 两次叠加让卡片比四宫格窄 40、行图标右移 20，
+       用户看到的就是「有的选项一直没对齐」（2026-12-10 真机反馈）。 */
+    await load('#/me');
+    await sleep(700);
+    const cpMe = await evalJS(`(() => {
+      const rr = el => { if (!el) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right) }; };
+      const grid = rr(document.querySelector('#page-me .me-grid'));
+      const sec = document.querySelector('#page-me .me-sec');
+      const s = rr(sec);
+      const row = sec && sec.querySelector('.me-row');
+      const icon = row && rr(row.querySelector('svg, .mp-ic'));
+      const span = row && rr(row.querySelector('span'));
+      const chev = row && rr(row.querySelector('i'));
+      const month = document.getElementById('mtMeMonth');
+      const mcs = month ? getComputedStyle(month) : null;
+      return {
+        grid, sec: s,
+        monthMargin: mcs ? [mcs.marginLeft, mcs.marginRight, mcs.marginTop] : null,
+        iconOff: icon && s ? icon.l - s.l : null,
+        textOff: span && s ? span.l - s.l : null,
+        chevRight: chev && s ? s.r - chev.r : null,
+      };
+    })()`);
+    check('1:1·我的页月卡/分组卡与四宫格同宽（20..370，不再多缩 20）',
+      !!cpMe && cpMe.grid && cpMe.sec
+        && Math.abs(cpMe.sec.l - cpMe.grid.l) <= 1 && Math.abs(cpMe.sec.r - cpMe.grid.r) <= 1
+        && Array.isArray(cpMe.monthMargin) && cpMe.monthMargin.every(v => Math.abs(parseFloat(v)) < 0.5),
+      JSON.stringify(cpMe));
+    check('1:1·我的页分组行图标距左 14、文字 46、箭头离右缘 14（原型 .me-row）',
+      !!cpMe && Math.abs(cpMe.iconOff - 14) <= 1 && Math.abs(cpMe.textOff - 46) <= 1 && Math.abs(cpMe.chevRight - 14) <= 1,
+      JSON.stringify(cpMe));
+
+    /* 整屏染色的质感：原型是「c1 平铺 + 底部渐变到 c2」，不是把封面原图糊一屏。
+       2026-12-12 真机实测（右缘 10dp 取样）：主题旧版 .main::before 拿 --cover-art
+       模糊压暗铺满，把 #1E3E59 洗成 (38,53,61) 的灰绿（色相 207°→187°），整页发灰；
+       原型同屏 (27,58,83)。这条钉三件事：①没有封面图；②还是那条渐变；
+       ③c1/c2 从 --cover-tint/--accent-runtime-deep 来（内置节目用原型成对值）。 */
+    const cpTint = await evalJS(`(() => {
+      const root = document.documentElement;
+      const main = document.querySelector('.main');
+      const before = () => (main ? getComputedStyle(main, '::before') : null);
+      const b0 = before();
+      const saved = ['--cover-art', '--cover-tint', '--accent-runtime-deep']
+        .map(k => [k, root.style.getPropertyValue(k)]);
+      root.style.setProperty('--cover-art', 'url(https://example.com/probe.jpg)');
+      const bArt = before();
+      root.style.setProperty('--cover-tint', '#1E3E59');
+      root.style.setProperty('--accent-runtime-deep', '#0B1F2E');
+      const cfg = getComputedStyle(root);
+      const bTint = before();
+      const out = {
+        bg: b0 ? b0.backgroundImage : '',
+        artBg: bArt ? bArt.backgroundImage : '',
+        filter: b0 ? b0.filter : '',
+        opacity: b0 ? b0.opacity : '',
+        tint: cfg.getPropertyValue('--ct-tint').trim(),
+        deep: cfg.getPropertyValue('--ct-deep').trim(),
+        tintBg: bTint ? bTint.backgroundImage : '',
+      };
+      for (const [k, v] of saved) { if (v) root.style.setProperty(k, v); else root.style.removeProperty(k); }
+      return out;
+    })()`);
+    check('1:1·整屏染色不再铺封面原图（只有 c1→c2 渐变、没有 filter）',
+      !!cpTint && /^linear-gradient\(/.test(cpTint.bg) && cpTint.bg.indexOf('url(') < 0
+        && cpTint.filter === 'none' && cpTint.opacity === '0.55',
+      JSON.stringify(cpTint));
+    check('1:1·设了 --cover-art 也不影响整屏（糊图层已撤）',
+      !!cpTint && cpTint.artBg === cpTint.bg, JSON.stringify({ art: cpTint && cpTint.artBg, bg: cpTint && cpTint.bg }));
+    check('1:1·整屏 c1/c2 来自 --cover-tint / --accent-runtime-deep（底部是 c1 同族的深色）',
+      !!cpTint && cpTint.tint === '#1E3E59' && cpTint.deep === '#0B1F2E'
+        && /rgb\(11, 31, 46\)/.test(cpTint.tintBg),
+      JSON.stringify(cpTint));
+
+    /* 两处 `var(--ct-a-30)` 曾指向原型里不存在的档位（只有 .04/.06/.10/.14/.22/.28）：
+       整条声明在计算期静默作废，搜索框聚焦没有描边、分享卡封面块没有渐变，
+       控制台一句错都没有。这里现造两个节点量最终计算值。 */
+    const ctAlpha = await evalJS(`(() => {
+      const host = document.createElement('div');
+      host.innerHTML = '<div class="mt-sht-field"><input></div><div class="mt-share-art">HW</div>';
+      document.body.appendChild(host);
+      const field = host.querySelector('.mt-sht-field');
+      const input = host.querySelector('input');
+      input.focus();
+      const fs = getComputedStyle(field);
+      const artEl = host.querySelector('.mt-share-art');
+      const art = getComputedStyle(artEl);
+      const out = {
+        focusShadow: fs.boxShadow,
+        focusBg: fs.backgroundColor,
+        artBg: art.backgroundImage,
+        artW: art.width,
+      };
+      input.blur();
+      host.remove();
+      return out;
+    })()`);
+    check('1:1·搜索框聚焦有 1.5px 内描边（--ct-a-28；原写的 --ct-a-30 不存在会整条失效）',
+      !!ctAlpha && /1\.5px/.test(ctAlpha.focusShadow)
+        && ctAlpha.focusShadow !== 'none' && ctAlpha.focusShadow.indexOf('rgba(0, 0, 0, 0)') !== 0,
+      JSON.stringify(ctAlpha));
+    check('1:1·分享卡封面块有渐变底（--ct-a-28 档真实存在）',
+      !!ctAlpha && ctAlpha.artBg !== 'none' && /gradient/.test(ctAlpha.artBg),
+      JSON.stringify(ctAlpha));
+
+    /* 副标题左边曾被叠成双份 20：.mt-home-kicker 在 .mt-tb-big 里，而 .mt-tb-big 已经给了
+       左 20（原型 .hdr-sub 是 .hdr 的直接子元素，20 只吃一次）。真机实测墙态副标题左缘
+       40.3dp、原型 17.5–20dp（audit 8.12）。 */
+    const cpKicker = await evalJS(`(() => {
+      const t = document.querySelector('#mtHomeHead .mt-home-title');
+      const k = document.querySelector('#mtHomeHead .mt-home-kicker');
+      const L = el => el ? +el.getBoundingClientRect().left.toFixed(1) : null;
+      return { title: L(t), kicker: L(k), fs: k ? getComputedStyle(k).fontSize : null };
+    })()`);
+    check('1:1·一级页副标题与标题同一左缘 20（不再叠成 40）',
+      !!cpKicker && cpKicker.kicker !== null && cpKicker.title !== null
+        && Math.abs(cpKicker.kicker - cpKicker.title) <= 1 && Math.abs(cpKicker.kicker - 20) <= 1,
+      JSON.stringify(cpKicker));
+
+    /* 单集页「章节 / 文字稿 / 节目说明」三个标题曾比卡片右移 20：.mp-head 自带 20 内边距，
+       又被塞进已经有 20 的 .mp-sec-pad，等于缩进两遍（40 vs 卡片 20）。 */
+    await load('#/episode/local-files/fixture-ep');
+    await sleep(600);
+    const cpSecPad = await evalJS(`(() => {
+      const L = el => { const b = el.getBoundingClientRect(); const s = getComputedStyle(el); return +(b.left + parseFloat(s.paddingLeft)).toFixed(1); };
+      const heads = [...document.querySelectorAll('#mtEpisodeBody .mp-sec-pad > .mp-head')].filter(h => h.getClientRects().length);
+      const card = document.querySelector('#mtEpisodeBody .mp-sec-pad .mp-tx, #mtEpisodeBody .mp-sec-pad .mp-shownotes');
+      return { heads: heads.map(L), card: card ? +card.getBoundingClientRect().left.toFixed(1) : null };
+    })()`);
+    check('1:1·单集页小节标题与卡片同一条左缘（不再多缩 20）',
+      !!cpSecPad && cpSecPad.heads.length > 0 && cpSecPad.heads.every(v => Math.abs(v - 20) <= 1)
+        && (cpSecPad.card === null || Math.abs(cpSecPad.card - 20) <= 1),
+      JSON.stringify(cpSecPad));
+
+    /* 单集页按钮 / chips 曾整体低 16：宿主 .mp-epbig 有 margin-top:16，主题又给
+       padding-top:18，两轴叠加 34（原型只有 padding 18）。同时钉住章节行：
+       宿主的 `.empty, .empty-line{justify-content:center}` 曾命中 `.mp-chap.empty`，
+       把空态文案居中（实测 x=136.5），正常章节名也被挤成 column 布局。 */
+    const cpEpRow = await evalJS(`(() => {
+      const big = document.querySelector('#mtEpisodeBody .mp-epbig');
+      const chips = document.querySelector('#mtEpisodeBody .mp-epchips');
+      const row = document.querySelector('#mtEpisodeBody .mp-chap');
+      const name = row && row.querySelector('.mp-chap-name');
+      const bcs = big ? getComputedStyle(big) : null;
+      const rcs = row ? getComputedStyle(row) : null;
+      const ncs = name ? getComputedStyle(name) : null;
+      const rb = row ? row.getBoundingClientRect() : null;
+      const nb = name ? name.getBoundingClientRect() : null;
+      const bt = big ? big.getBoundingClientRect() : null;
+      const ct = chips ? chips.getBoundingClientRect() : null;
+      return {
+        mt: bcs && bcs.marginTop, pt: bcs && bcs.paddingTop,
+        bigToChips: bt && ct ? +(ct.top - bt.top).toFixed(1) : null,
+        chap: row && {
+          empty: row.classList.contains('empty'), dir: rcs.flexDirection, jc: rcs.justifyContent,
+          off: nb && rb ? +(nb.left - rb.left).toFixed(1) : null,
+          fs: ncs.fontSize, fw: ncs.fontWeight,
+        },
+      };
+    })()`);
+    check('1:1·单集页按钮组只吃 padding 18（宿主 margin-top 16 归零）',
+      !!cpEpRow && cpEpRow.mt === '0px' && cpEpRow.pt === '18px'
+        && cpEpRow.bigToChips !== null && Math.abs(cpEpRow.bigToChips - 64) <= 2,
+      JSON.stringify({ mt: cpEpRow && cpEpRow.mt, pt: cpEpRow && cpEpRow.pt, d: cpEpRow && cpEpRow.bigToChips }));
+    check('1:1·章节行（含空态）是 row 布局、名字列 36/空态 0、15px/400',
+      !!cpEpRow && !!cpEpRow.chap
+        && cpEpRow.chap.dir === 'row'
+        && (cpEpRow.chap.empty ? Math.abs(cpEpRow.chap.off) <= 1 : Math.abs(cpEpRow.chap.off - 36) <= 1)
+        && cpEpRow.chap.fs === '15px' && cpEpRow.chap.fw === '400',
+      JSON.stringify(cpEpRow && cpEpRow.chap));
+
+    /* 搜索顶行：主题曾在 gap:8 之上再给 .ms-cancel 一个 margin-left:8，字段被挤窄 8
+       （右缘 320，比原型少 8）。终态几何：back 16..54、field 62..(W-62) → gap 8 →
+       cancel 右缘 W-16（原型 390dp 下就是 62..328 / 336..374，audit 8.12）。 */
+    await load('#/search');
+    await sleep(900);
+    const sTop = await evalJS(`(() => {
+      const r = el => { if (!el) return null; const b = el.getBoundingClientRect(); return [+b.left.toFixed(1), +b.right.toFixed(1)]; };
+      return { back: r(document.querySelector('.ms-back')), field: r(document.querySelector('.ms-field')),
+        cancel: r(document.querySelector('.ms-cancel')), w: innerWidth };
+    })()`);
+    check('1:1·搜索顶行 back 16..54 / field 62..W-62 / cancel 右缘 W-16（间距 8）',
+      !!sTop && !!sTop.field && !!sTop.cancel && !!sTop.back
+        && Math.abs(sTop.back[0] - 16) <= 1 && Math.abs(sTop.back[1] - 54) <= 1
+        && Math.abs(sTop.field[0] - 62) <= 1 && Math.abs(sTop.field[1] - (sTop.w - 62)) <= 1
+        && Math.abs(sTop.cancel[0] - sTop.field[1] - 8) <= 1
+        && Math.abs(sTop.cancel[1] - (sTop.w - 16)) <= 1,
+      JSON.stringify(sTop));
+
+    /* 设置二级页：分组标题曾被主题的 `margin: 2px 20px 8px` 推成 54（卡片内缘 34），
+       外观分组里的「封面墙镜头档位」又被通用 .mp-setlist 的 20 边距推成 55（同面板 35）。 */
+    await load('#/settings');
+    await sleep(500);
+    await evalJS("(() => { const b = document.querySelector('[data-setpane=\"play\"]'); if (b) b.click(); return 1; })()");
+    await sleep(500);
+    const cpSetTitle = await evalJS(`(() => {
+      const t = document.getElementById('mtSetPaneTitle');
+      const pane = document.querySelector('.settings-pane.active');
+      const card = pane && pane.closest('.card');
+      return { title: t ? +t.getBoundingClientRect().left.toFixed(1) : null, card: card ? +card.getBoundingClientRect().left.toFixed(1) : null };
+    })()`);
+    check('1:1·设置分组标题与卡片左缘同线（不再右移 20）',
+      !!cpSetTitle && cpSetTitle.title !== null && cpSetTitle.card !== null && Math.abs(cpSetTitle.title - cpSetTitle.card) <= 1,
+      JSON.stringify(cpSetTitle));
+
+    await load('#/settings');
+    await sleep(400);
+    await evalJS("(() => { const b = document.querySelector('[data-setpane=\"theme\"]'); if (b) b.click(); return 1; })()");
+    await sleep(500);
+    const cpWallRow = await evalJS(`(() => {
+      const bx = el => el ? +el.getBoundingClientRect().left.toFixed(1) : null;
+      return { wall: bx(document.querySelector('#pane-theme .mt-wallzoom')), grid: bx(document.querySelector('#pane-theme .theme-grid')) };
+    })()`);
+    check('1:1·外观页「封面墙镜头档位」与主题网格左缘同线（不再多缩 20）',
+      !!cpWallRow && cpWallRow.wall !== null && cpWallRow.grid !== null && Math.abs(cpWallRow.wall - cpWallRow.grid) <= 1,
+      JSON.stringify(cpWallRow));
+    /* 上面进了二级分组，收尾必须退回设置列表：下一段「短屏滚到底」量的是
+       #mtSettingsBody .mp-setrow，停在分组里时那一组行是 0 条（实测 rows:0 假红）。 */
+    await evalJS("(() => { const b = document.querySelector('[data-settings-back]') || document.querySelector('.settings-backbar'); if (b) b.click(); return 1; })()");
+    await sleep(400);
+    /* 播放页封面是整屏主图：lazy 在这层永远不触发（实测 naturalWidth 恒 0，只见首字母块）。
+       门禁夹具里的 local-files 单集本身没有封面（字母块是正确渲染），所以这里不量图，
+       由 test_mobile_shell_guards.py 静态守 eager + 回落。 */
+
+    /* 播放封面页的底：原型只有「染色 + .screen::before 屏幕渐变 + 自身黑纱」三层，
+       没有任何封面图。旧版在这里拿 --cover-art 糊满一屏，顶部从 (21,44,63) 偏成
+       (30,39,29)。这里钉住伪元素栈：::before 是渐变、无 url()、无 blur。 */
+    await load(playerHash);
+    await sleep(1200);
+    const cpPcover = await evalJS(`(() => {
+      const p = document.querySelector('.mt-pcover');
+      if (!p) return { err: 'no player cover' };
+      const b = getComputedStyle(p, '::before');
+      const a = getComputedStyle(p, '::after');
+      const root = document.documentElement;
+      const saved = root.style.getPropertyValue('--cover-art');
+      root.style.setProperty('--cover-art', 'url(https://example.com/probe.jpg)');
+      const bArt = getComputedStyle(p, '::before');
+      const out = {
+        beforeBg: b.backgroundImage,
+        beforeFilter: b.filter,
+        beforeOpacity: b.opacity,
+        afterBg: a.backgroundImage,
+        afterOpacity: a.opacity,
+        artInjectedBg: bArt.backgroundImage,
+        bgImage: getComputedStyle(p).backgroundImage,
+      };
+      if (saved) root.style.setProperty('--cover-art', saved); else root.style.removeProperty('--cover-art');
+      return out;
+    })()`);
+    check('1:1·播放封面页底是屏幕渐变（不是封面原图、没有 blur）',
+      !!cpPcover && !cpPcover.err && /^linear-gradient\(/.test(cpPcover.beforeBg)
+        && cpPcover.beforeBg.indexOf('url(') < 0 && cpPcover.beforeFilter === 'none'
+        && cpPcover.bgImage === 'none',
+      JSON.stringify(cpPcover));
+    check('1:1·播放封面页叠的是黑纱（.18→.42，原型的第二层）',
+      !!cpPcover && !cpPcover.err && /rgba\(0, 0, 0, 0\.18\)/.test(cpPcover.afterBg)
+        && /rgba\(0, 0, 0, 0\.42\)/.test(cpPcover.afterBg) && cpPcover.afterOpacity === '1',
+      JSON.stringify(cpPcover));
+    check('1:1·设了 --cover-art 也不影响播放封面页（糊图层已撤）',
+      !!cpPcover && !cpPcover.err && cpPcover.artInjectedBg === cpPcover.beforeBg,
+      JSON.stringify({ injected: cpPcover && cpPcover.artInjectedBg, bg: cpPcover && cpPcover.beforeBg }));
+
+    /* 短屏 + 展开三格是最坏组合：胶囊和下排标签一起抬高，设置页九行必须在
+       滚到底时整行露在底栏上方。360×640 是这台真机等效的短屏尺寸。 */
+    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true });
+    await load('#/settings');
+    await sleep(600);
+    await evalJS("(() => { const b = document.querySelector('[data-mtct-dock=\"library\"]'); if (b) b.click(); return 1; })()");
+    await sleep(500);
+    const cpShort = await evalJS(`(() => new Promise(resolve => {
+      const sm = document.querySelector('.shell-main');
+      if (!sm) return resolve({ err: 'no shell-main' });
+      sm.scrollTop = sm.scrollHeight;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const rows = [...document.querySelectorAll('#mtSettingsBody .mp-setrow')]
+          .filter(el => el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none');
+        const last = rows[rows.length - 1];
+        const dock = document.getElementById('mtCtDock');
+        const lb = last && last.getBoundingClientRect();
+        const db = dock && dock.getBoundingClientRect();
+        resolve({
+          rows: rows.length,
+          dock: dock && dock.dataset.dock,
+          lastBottom: lb && Math.round(lb.bottom),
+          dockTop: db && Math.round(db.top),
+          pad: getComputedStyle(sm).paddingBottom,
+          reachedEnd: sm.scrollTop + sm.clientHeight >= sm.scrollHeight - 2,
+        });
+      }));
+    }))()`);
+    check('1:1·短屏展开态滚到底，设置页最后一行不被底栏吃掉',
+      !!cpShort && cpShort.rows > 0 && cpShort.dock === 'tabs' && cpShort.reachedEnd === true
+        && cpShort.lastBottom <= cpShort.dockTop - 6,
+      JSON.stringify(cpShort));
+
+    /* 设置行右侧一列：宿主把 .mp-setname 封顶 55%，短值行会空出 8px、值/箭头
+       整体左移；`.mp-setval` / `.mp-setname` 还被宿主写成 500 字重（原型 400）。
+       这些都不改变文字内容，只看右侧列与字重就能钉住。 */
+    const cpSetRow = await evalJS(`(() => {
+      const row = [...document.querySelectorAll('#mtSettingsBody .mp-setrow')]
+        .find(el => el.getClientRects().length && el.querySelector('.mp-setval') && el.querySelector('.mp-setchev'));
+      if (!row) return { err: 'no setrow' };
+      const b = el => el.getBoundingClientRect();
+      const cs = el => getComputedStyle(el);
+      const name = row.querySelector('.mp-setname');
+      const val = row.querySelector('.mp-setval');
+      const chev = row.querySelector('.mp-setchev');
+      return {
+        rowR: +b(row).right.toFixed(1),
+        chevR: +b(chev).right.toFixed(1),
+        chevL: +b(chev).left.toFixed(1),
+        valR: +b(val).right.toFixed(1),
+        nameFw: cs(name).fontWeight, valFw: cs(val).fontWeight,
+        nameMax: cs(name).maxWidth,
+      };
+    })()`);
+    check('1:1设置行值/箭头贴内容区右缘（箭头右缘=行右-14，值右缘=箭头左-12）',
+      !!cpSetRow && !cpSetRow.err
+        && Math.abs(cpSetRow.chevR - (cpSetRow.rowR - 14)) <= 1
+        && Math.abs(cpSetRow.valR - (cpSetRow.chevL - 12)) <= 1,
+      JSON.stringify(cpSetRow));
+    check('1:1设置行名称/值 400 字重、名称不再被 55% 封顶（原型同名）',
+      !!cpSetRow && !cpSetRow.err
+        && cpSetRow.nameFw === '400' && cpSetRow.valFw === '400' && cpSetRow.nameMax === 'none',
+      JSON.stringify(cpSetRow));
+
+    /* 单集元信息里的小标签：主题曾自己补 margin-left:6px，与 `.mp-epmeta`
+       的 gap:6 叠成 12；原型标签紧跟在 gap 之后。 */
+    const cpEpflag = await evalJS(`(() => {
+      const meta = document.createElement('div');
+      meta.className = 'mp-epmeta';
+      const flag = document.createElement('span');
+      flag.className = 'mp-epflag';
+      flag.textContent = '有文字稿';
+      meta.appendChild(flag);
+      document.body.appendChild(meta);
+      const cs = getComputedStyle(flag);
+      const out = { ml: cs.marginLeft, fs: cs.fontSize, fw: cs.fontWeight };
+      meta.remove();
+      return out;
+    })()`);
+    check('1:1单集标签不再自带 6px 左边距（原型只靠 .mp-epmeta 的 gap）',
+      !!cpEpflag && parseFloat(cpEpflag.ml) === 0,
+      JSON.stringify(cpEpflag));
+
+    /* 搜索页：宿主 `.ms-recent` / `.ms-tries` 各自带 20 内边距，里面的
+       `.ms-label` 再带一遍，标题文字左缘变 40（原型 20）。 */
+    await load('#/search');
+    await sleep(700);
+    const cpSearchBox = await evalJS(`(() => {
+      const recent = document.querySelector('.ms-recent');
+      const label = recent && recent.querySelector('.ms-label');
+      if (!recent || !label) return { err: 'no recent' };
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const tb = range.getBoundingClientRect();
+      const rb = recent.getBoundingClientRect();
+      const tries = document.querySelector('.ms-tries');
+      const tr = tries && tries.getBoundingClientRect();
+      return {
+        recentPad: getComputedStyle(recent).paddingLeft,
+        textLeft: +(tb.left - rb.left).toFixed(1),
+        triesPad: tries ? getComputedStyle(tries).paddingLeft : null,
+        triesX: tr ? +tr.left.toFixed(1) : null,
+      };
+    })()`);
+    check('1:1搜索页最近标题文字左缘 20（容器不再叠第二层 20 内边距）',
+      !!cpSearchBox && !cpSearchBox.err && cpSearchBox.textLeft >= 19 && cpSearchBox.textLeft <= 21
+        && cpSearchBox.recentPad === '0px'
+        && (cpSearchBox.triesPad === null || cpSearchBox.triesPad === '0px'),
+      JSON.stringify(cpSearchBox));
+
+    /* 发现页排行榜入口是右对齐胶囊：文字长度不同可以差左缘，但右缘必须贴
+       内容区右缘（head.right-20），且 400 字重（宿主给了 500）。 */
+    await load('#/discover');
+    await sleep(900);
+    const cpMore = await evalJS(`(() => {
+      const more = [...document.querySelectorAll('#mtDiscoverBody .mp-more, #mtChartsBody .mp-more, .mp-more')].find(el => el.getClientRects().length);
+      if (!more) return { err: 'no more' };
+      const head = more.closest('.mp-head') || more.parentElement;
+      const b = el => el.getBoundingClientRect();
+      return {
+        right: +b(more).right.toFixed(1),
+        headRight: +(b(head).right - 20).toFixed(1),
+        fw: getComputedStyle(more).fontWeight,
+        mr: getComputedStyle(more).marginRight,
+      };
+    })()`);
+    check('1:1发现页排行榜入口右缘贴内容区（头部右缘-20）、400 字重',
+      !!cpMore && !cpMore.err && Math.abs(cpMore.right - cpMore.headRight) <= 1
+        && cpMore.fw === '400' && parseFloat(cpMore.mr) === 0,
+      JSON.stringify(cpMore));
+
+    /* 本地文件页动作按钮：原型的 36 高、0 15 内边距、14pt/600、按钮间距 6。 */
+    await load('#/local');
+    await sleep(700);
+    const cpLocalBtn = await evalJS(`(() => {
+      const acts = document.querySelector('#page-local .mp-podacts');
+      const btn = acts && acts.querySelector('.mp-btn');
+      if (!acts) return { err: 'no acts' };
+      const cs = getComputedStyle(btn);
+      return {
+        h: Math.round(btn.getBoundingClientRect().height),
+        padL: cs.paddingLeft, padR: cs.paddingRight,
+        fs: cs.fontSize, fw: cs.fontWeight, ls: cs.letterSpacing,
+        gap: acts ? getComputedStyle(acts).gap : null,
+      };
+    })()`);
+    check('1:1本地文件动作按钮 36 高 / 左右 15 / 14pt·600 / 按钮间距 6',
+      !!cpLocalBtn && !cpLocalBtn.err && cpLocalBtn.h === 36
+        && cpLocalBtn.padL === '15px' && cpLocalBtn.padR === '15px'
+        && cpLocalBtn.fs === '14px' && cpLocalBtn.fw === '600'
+        && (cpLocalBtn.ls === 'normal' || parseFloat(cpLocalBtn.ls) === 0)
+        && cpLocalBtn.gap === '6px',
+      JSON.stringify(cpLocalBtn));
+
+    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: true });
+
+    /* 墙态顶栏：原型是「大标题 + 我的/设置两枚圆钮 + 通栏三等分」，不是「无名小标题行 + 小胶囊」。
+       先把播客库三形态钉到 wall（这会同时决定顶栏动作与通栏分段条），否则上一组留下的
+       list/grid 形态下量到的是「列表视图 / 添加播客」两颗，断言会随机红。 */
+    await evalJS("document.documentElement.dataset.mtLibView = 'wall'; 1");
+    await load('#/library');
+    await sleep(800);
+    const cpWall = await evalJS(`(() => {
+      const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; };
+      const body = document.querySelector('#page-library .mt-home-body');
+      let made = false;
+      if (body && !body.querySelector(':scope > .mp-wall')) {
+        const w = document.createElement('div'); w.className = 'mp-wall'; body.appendChild(w); made = true;
+      }
+      /* 新版分段条画在顶栏里（#mtWallSeg）：页面层的 .mt-home-body 会被顶栏玻璃压住。 */
+      const bar = document.getElementById('mtWallSeg');
+      const chips = bar ? [...bar.querySelectorAll('.mp-chip')] : [];
+      const acts = [...document.querySelectorAll('#mtHomeHead .mt-tb-actions button')];
+      const out = {
+        bar: r(bar), chipW: chips.map(c => r(c).w), activeW: chips[0] ? r(chips[0]).w : 0,
+        acts: acts.map(a => a.dataset.route || a.getAttribute('aria-label') || a.getAttribute('title') || ''),
+        actPos: r(document.querySelector('#mtHomeHead .mt-tb-actions')),
+        title: r(document.querySelector('.mt-home-title')),
+        head: r(document.querySelector('#mtHomeHead')),
+      };
+      if (made) body.querySelector(':scope > .mp-wall').remove();
+      return out;
+    })()`);
+    check('1:1·播客墙分段条 16 外边距、通栏等分（不是小胶囊）',
+      !!cpWall && cpWall.bar && cpWall.head && cpWall.bar.x === 16 && cpWall.bar.w === W - 32
+        && Math.abs(cpWall.bar.y - (cpWall.head.y + 107)) <= 1
+        && cpWall.chipW.length >= 3 && Math.max(...cpWall.chipW) - Math.min(...cpWall.chipW) <= 1
+        && cpWall.activeW >= 60,
+      JSON.stringify(cpWall && { bar: cpWall.bar, head: cpWall.head, chipW: cpWall.chipW }));
+    const cpActNames = (cpWall && cpWall.acts ? cpWall.acts : []).map(n => ({ me: 'me', settings: 'settings', '我的': 'me', '设置': 'settings' }[n] || n));
+    check('1:1·播客墙顶栏右侧是「我的 / 设置」两枚圆钮',
+      !!cpWall && cpActNames.join(',') === 'me,settings' && !!cpWall.actPos
+        && cpWall.actPos.y + cpWall.actPos.h / 2 >= cpWall.title.y + cpWall.title.h / 2 - 8
+        && cpWall.actPos.y + cpWall.actPos.h / 2 <= cpWall.title.y + cpWall.title.h / 2 + 8,
+      JSON.stringify(cpWall && { acts: cpWall.acts, act: cpWall.actPos, title: cpWall.title }));
+
+    /* 分段条不能只在「有墙」时成立：切到没有结果的分类（收藏空态 / 谈话没台）、
+       或整库没订阅时墙容器会消失，旧 CSS 会让这一排退回宿主的小胶囊
+       （选中白胶囊 + 其余蓝胶囊、宽度和间距全换一套）。把墙临时摘掉量真实 DOM：
+       仍然是 16 外边距、W-32 宽、38 高的暗底条，选中项是 22% 白底、10 圆角。 */
+    const cpSegFlat = await evalJS(`(() => {
+      const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; };
+      const body = document.querySelector('#page-library .mt-home-body');
+      if (!body) return { err: 'no body' };
+      const wall = body.querySelector(':scope > .mp-wall');
+      const bar = document.getElementById('mtWallSeg');
+      if (!bar) return { err: 'no mp-seg' };
+      if (wall) wall.remove();
+      const chips = [...bar.querySelectorAll('.mp-chip')];
+      const active = chips.find(c => c.classList.contains('on')) || chips[0];
+      const other = chips.find(c => c !== active);
+      const out = {
+        bar: r(bar), n: chips.length,
+        chipW: chips.map(c => r(c).w),
+        radius: active ? getComputedStyle(active).borderRadius : '',
+        activeBg: active ? getComputedStyle(active).backgroundColor : '',
+        activeColor: active ? getComputedStyle(active).color : '',
+        otherBg: other ? getComputedStyle(other).backgroundColor : '',
+      };
+      if (wall) body.appendChild(wall);
+      return out;
+    })()`);
+    check('1:1·分段条无墙（空态/空分类）仍是暗底等分，不退回宿主胶囊',
+      !!cpSegFlat && !cpSegFlat.err && cpSegFlat.bar && cpSegFlat.bar.x === 16
+        && cpSegFlat.bar.w === W - 32 && cpSegFlat.bar.h === 38
+        && cpSegFlat.n >= 3 && Math.max(...cpSegFlat.chipW) - Math.min(...cpSegFlat.chipW) <= 1
+        && cpSegFlat.radius === '10px'
+        && cpSegFlat.activeBg === 'rgba(255, 255, 255, 0.22)'
+        && cpSegFlat.activeColor === 'rgb(255, 255, 255)'
+        && cpSegFlat.otherBg === 'rgba(0, 0, 0, 0)',
+      JSON.stringify(cpSegFlat));
+
+    /* 节目页：原型芯片行 38 高（30 声明 + min-height 36，再带 2 底距）、
+       首张单集卡紧贴芯片行、整屏 bleed 只有 210 高且挂在 body 上。
+       门禁夹具没有真节目，探针就按主题的 DOM 契约自己拼这三个节点量。 */
+    const cpShow = await evalJS(`(() => {
+      const r = (el) => { const b = el.getBoundingClientRect(); return { y: Math.round(b.top), h: Math.round(b.height) }; };
+      const chips = document.createElement('div');
+      chips.className = 'mp-podchips';
+      chips.innerHTML = '<button class="mp-chip">最新</button><button class="mp-chip">最早</button><button class="mp-chip">未听</button>';
+      const card = document.createElement('div');
+      card.className = 'mp-epcard';
+      card.style.height = '40px';
+      document.body.appendChild(chips); document.body.appendChild(card);
+      const bleed = document.createElement('div');
+      bleed.className = 'mp-podbleed';
+      document.body.appendChild(bleed);
+      const out = {
+        chips: r(chips), chipH: Math.round(chips.firstElementChild.getBoundingClientRect().height),
+        chipCss: (() => { const c = getComputedStyle(chips.firstElementChild); return { min: c.minHeight, h: c.height, box: c.boxSizing, pad: c.padding, border: c.borderTopWidth, tf: c.transform, zoom: c.zoom, scale: c.scale }; })(),
+        card: r(card), cardGap: Math.round(card.getBoundingClientRect().top - chips.getBoundingClientRect().bottom),
+        bleed: r(bleed),
+      };
+      bleed.remove(); card.remove(); chips.remove();
+      return out;
+    })()`);
+    check('1:1·节目页芯片行 38 高（芯片本体 36，不再被基础层 14 上距撑高）',
+      !!cpShow && cpShow.chips.h === 38 && cpShow.chipH === 36,
+      JSON.stringify(cpShow && { chips: cpShow.chips, chipH: cpShow.chipH, css: cpShow.chipCss }));
+    check('1:1·节目页首张单集卡紧贴芯片行（无额外间隙）',
+      !!cpShow && Math.abs(cpShow.cardGap) <= 1,
+      JSON.stringify(cpShow && { gap: cpShow.cardGap }));
+    check('1:1·节目页整屏 bleed 210 高、从 body 顶上铺下',
+      !!cpShow && cpShow.bleed.h === 210 && cpShow.bleed.y === 0,
+      JSON.stringify(cpShow && cpShow.bleed));
+
+    /* 队列行：宿主给每行铺了一层 --bg 挡左滑红块，整列会变成一块比页面亮的方卡；
+       主题要求行透明、红块只在滑开后显形。 */
+    await load('#/queue');
+    await sleep(700);
+    const cpQueue = await evalJS(`(() => new Promise(resolve => {
+      const row = document.querySelector('#mtQueueBody .mp-swipe .mp-qrow');
+      const act = row && row.parentElement.querySelector('.mt-swipe-act');
+      if (!row || !act) return resolve({ missing: true });
+      const before = { bg: getComputedStyle(row).backgroundColor, act: getComputedStyle(act).opacity };
+      row.dataset.swiped = '1';
+      setTimeout(() => {
+        const peak = getComputedStyle(act).opacity;
+        row.removeAttribute('data-swiped');
+        setTimeout(() => resolve({ before, peak, reset: getComputedStyle(act).opacity }), 240);
+      }, 240);
+    }))()`);
+    check('1:1·队列行透明、左滑红块滑开前不显形',
+      !!cpQueue && !cpQueue.missing
+        && /rgba\(0, 0, 0, 0\)|transparent/.test(cpQueue.before.bg)
+        && parseFloat(cpQueue.before.act) < 0.05,
+      JSON.stringify(cpQueue && cpQueue.before));
+    check('1:1·队列滑开后红块才显形（滑回即收起）',
+      !!cpQueue && !cpQueue.missing && parseFloat(cpQueue.peak) > 0.95
+        && parseFloat(cpQueue.reset) < 0.05,
+      JSON.stringify(cpQueue && { peak: cpQueue.peak, reset: cpQueue.reset }));
+
+    /* ---------- 原型规格探针：不依赖数据，现造原型类名的 DOM，量计算值 ----------
+       这一组把「像不像」变成可断言：原型的 hero 162 / 封面 56 / 按钮 36、
+       格子 54、单集封面 132、节目页封面 84、队列行 9 20 + 手柄 32、章节行 11 0。 */
+    const spec = await evalJS(`(() => {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:-9999px;top:0;width:390px;z-index:-1';
+      box.innerHTML = [
+        '<div class="mp-hero"><div class="mp-hero-top"><div class="mp-hero-art"></div>',
+        '<div class="mp-hero-txt"><span class="mp-hero-show">Show</span><div class="mp-hero-title">Title</div></div></div>',
+        '<div class="mp-hero-prog"><span>x</span></div>',
+        '<div class="mp-hero-act"><button class="mp-btn primary">A</button></div></div>',
+        '<div class="mp-pcell"><div class="mp-cell-wrap"><div class="mp-cell-art"></div></div></div>',
+        '<div class="mp-collect-row"><div class="mp-collect-cell"></div></div>',
+        '<div class="mp-epart"></div><div class="mp-podart"></div>',
+        '<div class="mp-qrow"><div class="mp-qdrag"></div><div class="mp-ql-art"></div>',
+        '<div class="mp-qtext"><span class="mp-qname">Q</span></div></div>',
+        '<div class="mp-chapters"><button class="mp-chap"><span class="mp-chap-num">1</span>',
+        '<span class="mp-chap-name">N</span></button></div>'
+      ].join('');
+      document.body.appendChild(box);
+      const c = e => getComputedStyle(e);
+      const r = e => e.getBoundingClientRect();
+      const q = s => box.querySelector(s);
+      const out = {
+        hero: { w: Math.round(r(q('.mp-hero')).width), h: Math.round(r(q('.mp-hero')).height),
+          pad: c(q('.mp-hero')).padding, gap: c(q('.mp-hero')).gap },
+        heroArt: { w: Math.round(r(q('.mp-hero-art')).width), h: Math.round(r(q('.mp-hero-art')).height) },
+        prog: { h: Math.round(r(q('.mp-hero-prog')).height) },
+        btn: { h: Math.round(r(q('.mp-hero-act .mp-btn')).height) },
+        pcell: { display: c(q('.mp-pcell')).display, gap: c(q('.mp-pcell')).gap, pad: c(q('.mp-pcell')).padding },
+        collect: { w: Math.round(r(q('.mp-collect-cell')).width), h: Math.round(r(q('.mp-collect-cell')).height) },
+        epart: { w: Math.round(r(q('.mp-epart')).width), h: Math.round(r(q('.mp-epart')).height) },
+        podart: { w: Math.round(r(q('.mp-podart')).width), h: Math.round(r(q('.mp-podart')).height) },
+        qrow: { pad: c(q('.mp-qrow')).padding, gap: c(q('.mp-qrow')).gap },
+        qdrag: { w: Math.round(r(q('.mp-qdrag')).width), h: Math.round(r(q('.mp-qdrag')).height) },
+        qlArt: { w: Math.round(r(q('.mp-ql-art')).width), h: Math.round(r(q('.mp-ql-art')).height) },
+        chap: { pad: c(q('.mp-chap')).padding, gap: c(q('.mp-chap')).gap }
+      };
+      box.remove();
+      return out;
+    })()`);
+    check('原型规格·首页 hero 162 高 / 封面 56 / 按钮 36',
+      !!spec && spec.hero.w === 296 && Math.abs(spec.hero.h - 162) <= 2
+        && spec.heroArt.w === 56 && spec.heroArt.h === 56 && spec.btn.h === 36
+        && spec.hero.pad === '14px' && spec.hero.gap === '12px' && spec.prog.h >= 16,
+      JSON.stringify(spec && { hero: spec.hero, art: spec.heroArt, prog: spec.prog, btn: spec.btn }));
+    check('原型规格·格子 54、网格卡纵向 gap 6',
+      !!spec && spec.collect.w === 54 && spec.collect.h === 54
+        && spec.pcell.display === 'flex' && spec.pcell.gap === '6px' && spec.pcell.pad === '0px',
+      JSON.stringify(spec && { collect: spec.collect, pcell: spec.pcell }));
+    check('原型规格·单集封面 132、节目页封面 84',
+      !!spec && spec.epart.w === 132 && spec.epart.h === 132
+        && spec.podart.w === 84 && spec.podart.h === 84,
+      JSON.stringify(spec && { epart: spec.epart, podart: spec.podart }));
+    /* 编辑卡的第四层（最新一集）只在 big 档出现：1 格 89pt 高塞四层会把节目名压成
+       半行字 + 两道灰线（原型 screens.css:358 原话）。这里现造一张卡，量 mid 与 big 两档。 */
+    const cardEp = await evalJS(`(() => {
+      const wall = document.createElement('div');
+      wall.className = 'mp-wall';
+      const cells = document.createElement('div');
+      cells.className = 'wall-cells';
+      cells.dataset.density = 'mid';
+      const card = document.createElement('button');
+      card.className = 'mp-pcell mp-pcard';
+      card.dataset.wall = '1'; card.dataset.card = '1';
+      card.innerHTML = '<div class="mp-cell-wrap"><span class="mp-card-kicker">Comedy</span>'
+        + '<span class="mp-card-name">How We Made Your Mother</span>'
+        + '<span class="mp-card-ep">How We Met Under the Table</span>'
+        + '<span class="mp-card-meta">49:54</span></div>';
+      cells.appendChild(card); wall.appendChild(cells); document.body.appendChild(wall);
+      const ep = card.querySelector('.mp-card-ep');
+      const name = card.querySelector('.mp-card-name');
+      const midEp = getComputedStyle(ep).display;
+      const midName = { clamp: getComputedStyle(name).webkitLineClamp, h: name.getBoundingClientRect().height };
+      cells.dataset.density = 'big';
+      const bigEp = getComputedStyle(ep).display;
+      const bigName = { clamp: getComputedStyle(name).webkitLineClamp, h: name.getBoundingClientRect().height };
+      wall.remove();
+      return { midEp, midName, bigEp, bigName };
+    })()`);
+    check('原型规格·编辑卡最新一集只在 big 档出现（1 格不压成两道灰线）',
+      !!cardEp && cardEp.midEp === 'none'
+        && Number(cardEp.midName.clamp) === 2
+        && cardEp.bigEp !== 'none' && Number(cardEp.bigName.clamp) === 3,
+      JSON.stringify(cardEp));
+    check('原型规格·队列行 9/20 + 手柄 32 + 封面 44，章节行 11/0',
+      !!spec && spec.qrow.pad === '9px 20px' && spec.qrow.gap === '10px'
+        && spec.qdrag.w === 32 && spec.qdrag.h === 32
+        && spec.qlArt.w === 44 && spec.chap.pad === '11px 0px' && spec.chap.gap === '12px',
+      JSON.stringify(spec && { qrow: spec.qrow, qdrag: spec.qdrag, ql: spec.qlArt, chap: spec.chap }));
+
+    /* 电台墙：原型只有 big 档才画「现在播的那档」，mid/small 格只留台名；
+       之前主题把 .mp-rnow 默认 block，整面墙每格都挂一行 `aac · information`。 */
+    await load('#/radio');
+    await sleep(900);
+    const cpRadio = await evalJS(`(() => {
+      const cells = document.querySelector('#mtRadioWall .wall-cells');
+      const row = cells && cells.querySelector('.mp-rrow[data-wall]');
+      const now = row && row.querySelector('.mp-rnow');
+      const name = row && row.querySelector('.mp-rname');
+      const sub = document.getElementById('mtHomeDate');
+      return cells ? {
+        density: cells.dataset.density,
+        rows: cells.querySelectorAll('.mp-rrow[data-wall]').length,
+        now: now && getComputedStyle(now).display,
+        name: name && name.textContent,
+        sub: sub ? sub.textContent.trim() : '',
+        subHidden: sub ? !!(sub.parentElement && sub.parentElement.hidden) : null,
+      } : null;
+    })()`);
+    check('原型规格·电台 mid/small 格不画第二行（big 才露现在播）',
+      !!cpRadio && cpRadio.rows > 0
+        && (cpRadio.density === 'big' ? cpRadio.now === 'block' : cpRadio.now === 'none'),
+      JSON.stringify(cpRadio));
+    /* 电台墙不挂副标题行：原型 radioScreen 传的是 `sub: ''`，墙态顶栏只留
+       「电台 + 分类 chip」两行。旧断言要求「N 个台 · M 个收藏」，那行会把
+       分段条压到 y≈134（参考图 92）。这条仍在防「墙铺满了、标题却写 0 个台」，
+       只是把正确形态从「数字对齐」改成「整行收起」——数字不再有机会打架。 */
+    check('电台墙不挂副标题行（原型 sub 为空，台数不与墙打架）',
+      !!cpRadio && cpRadio.sub === '' && cpRadio.subHidden === true,
+      JSON.stringify(cpRadio));
+
+    if (cpSavedTheme === null || cpSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+    else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(cpSavedTheme)})`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+  }
+
+  /* ---------- 触屏焦点环（安卓点按后的「大白框」） ----------
+     安卓 WebView 的 :focus-visible 判定和桌面不同：文本输入一获得焦点就命中，关闭浮层时
+     脚本 .focus() 还原焦点也可能命中，2px 白描边就会在手指点过的搜索框 / 按钮外留一圈
+     「白框」。手机壳改成「只有键盘导航才画环」（21 层 mtBindFocusModality →
+     <html data-mt-kbd="1">，player-mobile.css 第 54 节据此收环），这里把三条都钉住：
+     键盘态仍有环、触摸一按摘环、搜索框触摸聚焦不留白框。 */
+  if (!ONLY || 'focus'.includes(ONLY)) {
+    const keyTab = async () => {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+      await sleep(220);
+    };
+    await load('#/home');
+    await sleep(600);
+    await keyTab();
+    const focusKbd = await evalJS(`(() => {
+      const b = document.querySelector('#mtHomeHead .mt-ib');
+      if (!b) return { err: 'no button' };
+      b.focus();
+      const cs = getComputedStyle(b);
+      return { flag: document.documentElement.dataset.mtKbd || '', fv: b.matches(':focus-visible'),
+        style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) };
+    })()`);
+    check('触屏焦点环·键盘 Tab 后按钮仍有 2px 焦点环（可达性不被牺牲）',
+      !!focusKbd && !focusKbd.err && focusKbd.flag === '1' && focusKbd.fv === true
+        && focusKbd.style === 'solid' && focusKbd.w >= 2,
+      JSON.stringify(focusKbd));
+
+    /* 焦点与 :focus-visible 都不动，只摘 data-mt-kbd（等价于 pointerdown）——
+       这样能单独量「触摸态收环」这条规则，而不是靠触摸把焦点也带走。 */
+    const focusTouch = await evalJS(`(() => {
+      const b = document.querySelector('#mtHomeHead .mt-ib');
+      if (!b) return { err: 'no button' };
+      b.focus();
+      delete document.documentElement.dataset.mtKbd;
+      const cs = getComputedStyle(b);
+      return { flag: document.documentElement.dataset.mtKbd || '', fv: b.matches(':focus-visible'),
+        style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) };
+    })()`);
+    check('触屏焦点环·触摸态（无 data-mt-kbd）按钮不再画白描边',
+      !!focusTouch && !focusTouch.err && focusTouch.flag === '' && focusTouch.fv === true
+        && focusTouch.style === 'none',
+      JSON.stringify(focusTouch));
+
+    await keyTab();
+    const flagBeforeTouch = await evalJS("document.documentElement.dataset.mtKbd || ''");
+    await touchAt(8, 300);
+    await sleep(200);
+    const flagAfterTouch = await evalJS("document.documentElement.dataset.mtKbd || ''");
+    check('触屏焦点环·真触摸一按就摘掉键盘态',
+      flagBeforeTouch === '1' && flagAfterTouch === '',
+      JSON.stringify({ before: flagBeforeTouch, after: flagAfterTouch }));
+
+    /* 软键盘打字只发字符 keydown，不该被当成键盘导航——否则「输入完关浮层」
+       又会把白框闪回来。 */
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65 });
+    await sleep(150);
+    const flagAfterTyping = await evalJS("document.documentElement.dataset.mtKbd || ''");
+    check('触屏焦点环·字符键（软键盘打字）不点亮键盘态',
+      flagAfterTyping === '',
+      JSON.stringify({ flag: flagAfterTyping }));
+
+    await load('#/discover');
+    await sleep(500);
+    const focusInput = await evalJS(`(() => {
+      const i = document.getElementById('mtDiscQ');
+      if (!i) return { err: 'no input' };
+      i.focus();
+      const cs = getComputedStyle(i);
+      const bar = i.closest('.mp-field');
+      return { flag: document.documentElement.dataset.mtKbd || '', fv: i.matches(':focus-visible'),
+        style: cs.outlineStyle, w: parseFloat(cs.outlineWidth),
+        fieldShadow: bar ? getComputedStyle(bar).boxShadow : '' };
+    })()`);
+    check('触屏焦点环·搜索框触摸聚焦不留白框（字段自身高亮仍在）',
+      !!focusInput && !focusInput.err && focusInput.flag === '' && focusInput.fv === true
+        && focusInput.style === 'none',
+      JSON.stringify(focusInput));
+  }
+
+  /* ---------- 返回键 / Esc：先收主题自己的浮层，再谈退页 ----------
+     原型 app.js 2640-2651：Esc 依次收 dockMenu → lineMenu → sheet2 → sheet → chart。
+     本版 21 画的浮层（分享 / 睡眠 / 榜单 / 台详情 / 直播 / 笔记 / 添加电台）都不在 17 的
+     OVERLAY_IDS 里：以前按返回会把整页退掉、浮层还挂在 body 上（实测分享抽屉：返回后
+     hash 从 #/player/… 变 #/home，`.mt-sht` 仍在）。现在统一走 21 的 mtCloseTopSheet。 */
+  if (!ONLY || 'backsheet'.includes(ONLY)) {
+    const bsSavedTheme = await evalJS("localStorage.getItem('myt-theme')");
+    const bsSavedSubs = await evalJS("localStorage.getItem('myt-subs')");
+    try {
+      await evalJS(`(() => { localStorage.setItem('myt-theme', 'ct-pack-cover-tint'); return 1; })()`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      const backFn = () => evalJS("(() => { if (typeof window.__mtAndroidBack !== 'function') return 'no-fn'; return window.__mtAndroidBack(); })()");
+      const escKey = async () => {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+        await sleep(450);
+      };
+      const bsProbe = async (name, hash, openSel, visSel, { useEsc = false } = {}) => {
+        await load(hash);
+        await clearToast();
+        const opened = await tapOk(name + '：入口可命中', openSel);
+        await sleep(650);
+        const vis = await evalJS(`!!document.querySelector(${JSON.stringify(visSel)})`);
+        check(name + '：浮层已打开', opened && vis, JSON.stringify({ opened, vis }));
+        if (useEsc) await escKey(); else await backFn();
+        await sleep(550);
+        const after = await evalJS(`(() => ({ hash: location.hash, still: !!document.querySelector(${JSON.stringify(visSel)}) }))()`);
+        check(name + '：' + (useEsc ? 'Esc' : '返回键') + '只收浮层、不退页',
+          after.still === false && after.hash === hash, JSON.stringify(after));
+      };
+      await bsProbe('分享抽屉', playerHash, '[data-mtpc-action="share"]', '.mt-sht');
+      await bsProbe('睡眠浮层', playerHash, '[data-mtpc-action="sleep"]', '#mtPcSheet:not(.mt-pcs-out)');
+      await bsProbe('榜单浮层', '#/discover', '[data-mtchart="open"]', '#mtChartSheet.on', { useEsc: true });
+      await bsProbe('笔记浮层', '#/notes', '#mtNoteNew', '#mtNoteSheet.on');
+
+      /* 电台详情 / 直播是叠起来的两层：返回一次收一层，hash 一直停在 #/radio。
+         墙格是无限画布里的定位元素（点中心未必命中），这里点卡片自己的 click 入口，
+         其余照真触摸验；末态仍按 hash / 可见层断言。 */
+      await load('#/radio');
+      const wallCell = await evalJS(`(() => {
+        const el = document.querySelector('#mtRadioWall .wall-cells > *, #mtRadioBody [data-radio-row]');
+        if (!el) return { found: false };
+        el.click();
+        return { found: true, cls: String(el.className || '').slice(0, 40) };
+      })()`);
+      check('台详情层：墙格可点（打开详情）', !!wallCell && wallCell.found, JSON.stringify(wallCell));
+      await sleep(650);
+      const stOpen = await evalJS("(() => { const s = document.getElementById('mtStation'); return !!s && s.classList.contains('open'); })()");
+      check('台详情层：已打开', stOpen, JSON.stringify({ stOpen }));
+      await tapOk('直播层：详情页「收听直播」可命中', '#mtStation [data-st-play]');
+      await sleep(700);
+      const liveOpen = await evalJS("(() => { const l = document.getElementById('mtLive'); return !!l && !l.hidden && l.classList.contains('open'); })()");
+      check('直播层：已打开', liveOpen, JSON.stringify({ liveOpen }));
+      await backFn();
+      await sleep(500);
+      const liveGone = await evalJS("(() => { const l = document.getElementById('mtLive'); const s = document.getElementById('mtStation'); return { hash: location.hash, live: !!l && l.classList.contains('open'), station: !!s && s.classList.contains('open') }; })()");
+      check('直播层：第一次返回只收直播、台详情还在',
+        liveGone.live === false && liveGone.station === true && liveGone.hash === '#/radio',
+        JSON.stringify(liveGone));
+      await backFn();
+      await sleep(500);
+      const stGone = await evalJS("(() => { const s = document.getElementById('mtStation'); return { hash: location.hash, station: !!s && s.classList.contains('open') }; })()");
+      check('台详情层：第二次返回收详情、仍停在电台页',
+        stGone.station === false && stGone.hash === '#/radio', JSON.stringify(stGone));
+
+      /* discover「已订阅」：手机不弹 confirm（WebView 会冻住渲染线程），点一下立刻退订。
+         门禁把 confirm 桩成 false 正好当反证：还弹确认这条路就不会有变化。
+         本地榜单前八档随目录排序变，所以先读第一格的 slug 再种订阅，别赌某个节目在榜上。 */
+      await load('#/discover');
+      const firstSubSlug = await evalJS(`(() => { const b = document.querySelector('#page-discover [data-sub-toggle]'); return b ? b.dataset.subToggle : ''; })()`);
+      if (firstSubSlug) {
+        await evalJS(`(() => { localStorage.setItem('myt-subs', JSON.stringify([{ key: ${JSON.stringify(firstSubSlug)} }])); return 1; })()`);
+        /* 种完必须整页重载：只换 hash（同一 URL）是 same-document 导航，app.subs 还停在旧值。 */
+        await send('Page.reload', { ignoreCache: true });
+        await sleep(DEVICE ? 2400 : 1500);
+        await stubDialogs();
+      }
+      await load('#/discover');
+      const subTarget = await evalJS(`(() => {
+        const b = [...document.querySelectorAll('#page-discover [data-sub-toggle]')].find(x => (x.textContent || '').trim() === '已订阅');
+        return b ? b.dataset.subToggle : '';
+      })()`);
+      if (subTarget) {
+        await tapOk('发现页「已订阅」可命中', `#page-discover [data-sub-toggle="${subTarget}"]`);
+        await sleep(700);
+        const subAfter = await evalJS(`(() => {
+          const b = document.querySelector('#page-discover [data-sub-toggle="${subTarget}"]');
+          let n = -1;
+          try { n = JSON.parse(localStorage.getItem('myt-subs') || '[]').length; } catch (e) { n = -1; }
+          return { label: b ? (b.textContent || '').trim() : '(gone)', n, toast: (document.getElementById('toast') || {}).textContent || '' };
+        })()`);
+        check('发现页「已订阅」：手机点一下直接退订（不弹原生 confirm）',
+          subAfter.label === '订阅' && subAfter.n === 0,
+          JSON.stringify(subAfter));
+        check('发现页「已订阅」：退订后给出「撤销」提示',
+          /取消订阅/.test(subAfter.toast) && /撤销/.test(subAfter.toast),
+          JSON.stringify({ toast: subAfter.toast }));
+
+        /* 「撤销」必须真的能点。手机上整条 toast 是 pointer-events:none（它浮在播放页
+           芯片上时点击要能穿透），旧版 .toast-act 既没样式、也没单独放开命中：
+           真机上是 26×18 的裸文字、换到第二行，点下去一点反应都没有。 */
+        const undoBtn = await rectOf('.toast-act');
+        check('发现页退订提示：「撤销」是颗有尺寸的真按钮',
+          !!undoBtn && undoBtn.w >= 40 && undoBtn.h >= 28, JSON.stringify(undoBtn));
+        if (undoBtn) {
+          const ux = undoBtn.x + undoBtn.w / 2;
+          const uy = undoBtn.y + undoBtn.h / 2;
+          const undoHit = await hitsAt('.toast-act', ux, uy);
+          check('发现页退订提示：「撤销」不被遮挡（命中点就在按钮上）', undoHit,
+            JSON.stringify({ rect: undoBtn, at: await evalJS(`(() => {
+              const n = document.elementFromPoint(${ux}, ${uy});
+              return n ? (n.id || n.className || n.tagName) : null;
+            })()`) }));
+          if (undoHit) {
+            await touchAt(ux, uy);
+            await sleep(900);
+            const undoAfter = await evalJS(`(() => {
+              let n = -1, subs = '';
+              try { subs = localStorage.getItem('myt-subs') || '[]'; n = JSON.parse(subs).length; } catch (e) { n = -1; }
+              return { hash: location.hash, n, subs,
+                toast: (document.getElementById('toast') || {}).textContent || '' };
+            })()`);
+            /* 重画发现页会把榜单列表重新拉一遍（首屏那张卡可能暂时不在），
+               但订阅记录必须当场写回存储、并给出「已恢复订阅」的回执。 */
+            check('发现页退订提示：点「撤销」真的把订阅加回来',
+              undoAfter.n === 1 && undoAfter.subs.indexOf('"key":"' + subTarget + '"') >= 0
+                && /已恢复订阅/.test(undoAfter.toast || '') && undoAfter.hash === '#/discover',
+              JSON.stringify(undoAfter));
+          }
+        }
+      } else {
+        check('发现页「已订阅」：榜单卡上没有可点的已订阅格', false, '本地榜单前八档里没有已订阅的节目，没法验');
+      }
+
+      /* 下载页「刷新下载」：桌面那颗只是 `refreshOffline()`，没有反馈；
+         手机上按下去如果列表没变就像死键。这里要求一定有 toast。 */
+      await load('#/downloads');
+      await clearToast();
+      const dlTop = await evalJS("(() => { const b = document.querySelector('.topbar .mt-topact'); return b ? { id: b.id, hidden: !!b.hidden, label: b.getAttribute('aria-label') || '' } : null; })()");
+      check('下载页：顶栏刷新按钮就是「刷新下载」',
+        !!dlTop && dlTop.id === 'mtDlRefresh' && !dlTop.hidden && /刷新下载/.test(dlTop.label),
+        JSON.stringify(dlTop));
+      await tapOk('下载页：刷新下载可命中', '.topbar .mt-topact');
+      await sleep(900);
+      const dlToast = await toastText();
+      check('下载页：刷新有反馈（toast 报结果，不是静默重画）',
+        /刷新|下载/.test(dlToast || ''), JSON.stringify({ toast: dlToast }));
+    } finally {
+      if (bsSavedSubs === null || bsSavedSubs === undefined) await evalJS("localStorage.removeItem('myt-subs')");
+      else await evalJS(`localStorage.setItem('myt-subs', ${JSON.stringify(bsSavedSubs)})`);
+      if (bsSavedTheme === null || bsSavedTheme === undefined) await evalJS("localStorage.removeItem('myt-theme')");
+      else await evalJS(`localStorage.setItem('myt-theme', ${JSON.stringify(bsSavedTheme)})`);
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await evalJS(hashForce('#/home'));
+      await sleep(400);
+    }
+  }
+
+  /* ---------- 空态 / 错误态：空态必须有出口，错误态必须看得见、能重试 ----------
+     以前首页/播客库没订阅时只剩一行 14px 灰字「还没有订阅；去发现页挑几个节目。」，
+     而「发现」在这套底栏里没有独立标签——看完这句话没有任何可点的东西。电台目录失败
+     时 20 层会把失败写进 radioStore.error 并回落到公共台，桌面 #radioStatus 会显示，
+     手机壳一个字都不画：用户看到几个公共台，以为加载完了，也没处重试。 */
+  if (!ONLY || 'empty'.includes(ONLY) || 'radioerr'.includes(ONLY)) {
+    const esSaved = {
+      subs: await evalJS("localStorage.getItem('myt-subs')"),
+      prog: await evalJS("localStorage.getItem('myt-progress')"),
+      favs: await evalJS("localStorage.getItem('myt-favorites')"),
+      theme: await evalJS("localStorage.getItem('myt-theme')"),
+      onboard: await evalJS("localStorage.getItem('myt-onboard-done')"),
+      tour: await evalJS("localStorage.getItem('myt-onboard-tour')"),
+      view: await evalJS("localStorage.getItem('myt-lib-view')"),
+    };
+    let esSeedId = '', radioStubId = '', radioOkId = '';
+    try {
+      /* 空订阅 + 空进度：文档级注入，避免被 pagehide 的 saveProgress 用旧内存覆盖。
+         同时把「新手三步」标记成已完成：首次启动没订阅时首页画的是 onboard 卡
+         （03 层 renderHomeOnboard），不是订阅空态；门禁量的是「已过引导的零订阅」，
+         不能赌这台机器的 profile 之前跳过过引导（全量跑到这里时它可能是全新 profile）。 */
+      const esSeed = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { try {
+          localStorage.setItem('myt-subs', '[]');
+          localStorage.setItem('myt-progress', '{}');
+          localStorage.setItem('myt-favorites', '[]');
+          localStorage.setItem('myt-theme', 'ct-pack-cover-tint');
+          localStorage.setItem('myt-onboard-done', '1');
+          localStorage.setItem('myt-onboard-tour', '0');
+          // 首页空态有两套形态：wall 是订阅空态 hero，list/grid 是新手三步卡。
+          // 上一组可能把播客库形态切到 list 并落盘，这里钉回 wall 再量。
+          localStorage.setItem('myt-lib-view', JSON.stringify('wall'));
+          for (const k of Object.keys(localStorage)) if (k.indexOf('myt-radio') === 0) localStorage.removeItem(k);
+        } catch (e) {} })();`,
+      });
+      esSeedId = esSeed.result.identifier;
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + '#/home' });
+      await sleep(DEVICE ? 2600 : 1700);
+      await stubDialogs();
+
+      const readHomeHero = () => evalJS(`(() => {
+        const hero = document.querySelector('#mtHomeBody .mp-empty-hero');
+        const btns = hero ? [...hero.querySelectorAll('.mp-empty-act button')] : [];
+        return {
+          hero: !!hero,
+          title: ((hero && hero.querySelector('h4')) || {}).textContent || '',
+          btns: btns.map(b => (b.textContent || '').trim()),
+          discover: btns.some(b => b.dataset.route === 'discover'),
+          rss: btns.some(b => b.dataset.mtOnboard === 'rss'),
+          h: hero ? Math.round(hero.getBoundingClientRect().height) : 0,
+        };
+      })()`);
+      /* 全量跑到这里机器已经跑了几十分钟，整页导航后首屏要 3-4 秒才画完
+         （--only=empty 单跑 1.7s 就绪）；等 hero 出现再断言，别把「等多久」当契约。
+         等不到时把当时的真实状态一起报出来（订阅数 / 首页 DOM），免得只剩 hero:false。 */
+      let homeHero = await readHomeHero();
+      const heroT0 = Date.now();
+      for (let i = 0; i < 24 && !(homeHero && homeHero.hero); i++) {
+        await sleep(300);
+        homeHero = await readHomeHero();
+      }
+      const heroWaited = Date.now() - heroT0;
+      const heroDiag = homeHero && homeHero.hero ? '' : await evalJS(`(() => {
+        const host = document.getElementById('mtHomeBody');
+        let subs = -1;
+        try { const v = JSON.parse(localStorage.getItem('myt-subs') || '[]'); subs = Array.isArray(v) ? v.length : String(v); } catch (e) { subs = -1; }
+        return {
+          hash: location.hash, ui: document.documentElement.dataset.ui,
+          seg: document.documentElement.dataset.ctSeg || '',
+          subs, dom: host ? (host.innerHTML || '').slice(0, 140) : '(no mtHomeBody)',
+        };
+      })()`);
+      check('首页空态：不是一行灰字，有标题和可点的出口',
+        !!homeHero && homeHero.title.trim() === '还没有订阅' && homeHero.discover && homeHero.rss,
+        JSON.stringify(homeHero) + ` waited=${heroWaited}ms` + (heroDiag ? ' diag=' + JSON.stringify(heroDiag) : ''));
+      await tapOk('首页空态：「去发现页」可命中', '#mtHomeBody .mp-empty-hero [data-route="discover"]');
+      await sleep(800);
+      const homeTarget = await evalJS('location.hash');
+      check('首页空态：去发现页真的落地', homeTarget === '#/discover', JSON.stringify({ hash: homeTarget }));
+
+      /* 列表形态的首页是另一套空态：新手三步卡（每步都是真入口），不能只剩一句说明。
+         墙态刚量过。形态由 23 层在启动时从存储读取（直接改 dataset 会被下一次
+         syncLibViewFlag 按模块内状态覆盖回去，实测读回来还是 wall），所以用一个
+         后注册的文档注入把 myt-lib-view 改成 list（注入按注册顺序执行，排在空数据种子
+         之后），量完移除、再整页导航回墙态。 */
+      const listSeed = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { try { localStorage.setItem('myt-lib-view', JSON.stringify('list')); } catch (e) {} })();`,
+      });
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + '#/home' });
+      await sleep(DEVICE ? 2600 : 1700);
+      await stubDialogs();
+      const homeList = await evalJS(`(() => {
+        const card = document.querySelector('#mtHomeBody .mp-onboard');
+        const steps = card ? [...card.querySelectorAll('[data-mt-onboard]')] : [];
+        const body = document.getElementById('mtHomeBody');
+        return {
+          card: !!card,
+          steps: steps.map(b => (b.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 18)),
+          h: card ? Math.round(card.getBoundingClientRect().height) : 0,
+          view: document.documentElement.dataset.mtLibView || '',
+          dom: body ? (body.innerHTML || '').replace(/\\s+/g, ' ').slice(0, 120) : '(none)',
+        };
+      })()`);
+      check('首页列表形态空态：新手卡里有真出口（不是一句说明）',
+        homeList.card && homeList.steps.length >= 3 && homeList.h >= 80, JSON.stringify(homeList));
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: listSeed.result.identifier });
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + '#/home' });
+      await sleep(DEVICE ? 2600 : 1700);
+      await stubDialogs();
+
+      await load('#/library');
+      const libHero = await evalJS(`(() => {
+        const hero = document.querySelector('#mtLibraryBody .mp-empty-hero');
+        const btns = hero ? [...hero.querySelectorAll('.mp-empty-act button')] : [];
+        return { hero: !!hero, btns: btns.map(b => (b.textContent || '').trim()) };
+      })()`);
+      check('播客库空态：同一套出口（不是另一套文案）',
+        !!libHero && libHero.hero && libHero.btns.length === 2, JSON.stringify(libHero));
+      await tapOk('播客库空态：「添加订阅」可命中', '#mtLibraryBody .mp-empty-hero [data-mt-onboard="rss"]');
+      await sleep(800);
+      const feedSheet = await evalJS(`(() => {
+        const input = document.getElementById('mtAddrssInput');
+        const r = input ? input.getBoundingClientRect() : null;
+        return { input: !!input, sheet: !!(input && input.closest('.mt-sht')), h: r ? Math.round(r.height) : 0 };
+      })()`);
+      check('播客库空态：添加订阅打开的是真抽屉（有输入框）',
+        feedSheet.input && feedSheet.sheet && feedSheet.h >= 36, JSON.stringify(feedSheet));
+      await evalJS("(() => { const x = document.querySelector('.mt-sht [data-mt-sht-close]'); if (x) x.click(); return 1; })()");
+      await sleep(400);
+
+      await load('#/stats');
+      const statEmpty = await evalJS(`(() => {
+        const copy = document.querySelector('#mtStatsBody .mp-empty');
+        const btn = document.querySelector('#mtStatsBody .mp-empty-act [data-route="library"]');
+        const r = btn ? btn.getBoundingClientRect() : null;
+        return {
+          copy: copy ? (copy.textContent || '').trim() : '',
+          cta: !!btn, h: r ? Math.round(r.height) : 0,
+        };
+      })()`);
+      check('统计空态：说明旁边有真出口（不是只能干看）',
+        /收听记录/.test(statEmpty.copy) && statEmpty.cta && statEmpty.h >= 36,
+        JSON.stringify(statEmpty));
+      await tapOk('统计空态：「去播客库挑一集」可命中', '#mtStatsBody .mp-empty-act [data-route="library"]');
+      await sleep(800);
+      const statTarget = await evalJS('location.hash');
+      check('统计空态：出口落到播客库', statTarget === '#/library', JSON.stringify({ hash: statTarget }));
+
+      await load('#/history');
+      const histEmpty = await evalJS(`(() => {
+        const btn = document.querySelector('#mtHistoryBody .mp-empty-act [data-route="library"]');
+        const r = btn ? btn.getBoundingClientRect() : null;
+        return { cta: !!btn, h: r ? Math.round(r.height) : 0 };
+      })()`);
+      check('历史空态：也有出口（不是一个死胡同）', histEmpty.cta && histEmpty.h >= 36, JSON.stringify(histEmpty));
+
+      /* 电台目录失败：只拦 radio-browser，其它 fetch 照常；整页换文档才会真的重拉
+         （radioOpen 只在 radioStore.ready=false 时拉目录）。桩里数一下请求次数：
+         「重试」到底有没有真的再拉一次目录，不能只看界面上有没有字。 */
+      const radioStub = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { try {
+          const orig = window.fetch;
+          window.__mtRadioFetches = 0;
+          window.fetch = function (input, init) {
+            const url = typeof input === 'string' ? input : ((input && input.url) || '');
+            if (String(url).indexOf('radio-browser.info') > -1) {
+              window.__mtRadioFetches += 1;
+              return Promise.reject(new TypeError('Failed to fetch'));
+            }
+            return orig.apply(this, arguments);
+          };
+          /* 点击取证：第一下触点到底落在谁身上。合成触摸偶尔会在重绘中被丢掉，
+             那时「点了没反应」不是 App 的错；但若这里记到的是重试按钮、界面却无反应，
+             就说明 handler 没跑（真 bug）。只记录最近一次，开销可以忽略。 */
+          window.__mtClicks = [];
+          document.addEventListener('click', event => {
+            const t = event.target;
+            if (!t || !t.closest) return;
+            const btn = t.closest('[data-mt-radio-retry]');
+            window.__mtClicks.push({
+              at: Date.now(),
+              retry: !!btn,
+              tag: t.tagName,
+              cls: typeof t.className === 'string' ? t.className.slice(0, 60) : '',
+            });
+            if (window.__mtClicks.length > 8) window.__mtClicks.shift();
+          }, true);
+        } catch (e) {} })();`,
+      });
+      radioStubId = radioStub.result.identifier;
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + '#/radio' });
+      await sleep(DEVICE ? 2600 : 1800);
+      await stubDialogs();
+
+      const radioState = () => evalJS(`(() => {
+        const body = document.getElementById('mtRadioBody');
+        const st = body ? body.querySelector('.mp-status') : null;
+        const btn = body ? body.querySelector('[data-mt-radio-retry]') : null;
+        const r = btn ? btn.getBoundingClientRect() : null;
+        return {
+          hash: location.hash,
+          status: st ? (st.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+          retry: !!btn,
+          rect: r ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } : null,
+          cells: document.querySelectorAll('#mtRadioWall .wall-cells > *').length,
+        };
+      })()`);
+      const waitFor = async (fn, ms = 12000, step = 300) => {
+        const t0 = Date.now();
+        while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await sleep(step); }
+        return null;
+      };
+      const radioErr = await waitFor(async () => { const s = await radioState(); return s.status ? s : null; });
+      check('电台错误态：目录失败要看得见（不是静默回落公共台）',
+        !!radioErr && !!radioErr.rect && radioErr.rect.h >= 30, JSON.stringify(radioErr || await radioState()));
+      check('电台错误态：文案是人话，不漏英文异常',
+        !!radioErr && /目录暂时连不上/.test(radioErr.status) && !/Failed to fetch|error sending|TypeError/i.test(radioErr.status),
+        JSON.stringify({ status: radioErr && radioErr.status }));
+
+      await clearToast();
+      const fetchesBefore = await evalJS('window.__mtRadioFetches || 0');
+      await tapOk('电台错误态：「重试」可命中', '#mtRadioBody [data-mt-radio-retry]');
+      /* toast 是给「立即有反馈」的，别用固定 500ms 赌时序：轮询到 3s，
+         同时确认这次点击真的又发了一次目录请求（toast 会被同屏其他提示挤掉，
+         但「重拉了目录」是重试唯一有意义的证据）。 */
+      const toastWithin = (ms) => waitFor(async () => {
+        const t = await toastText();
+        return /重新连接|重试|目录/.test(t || '') ? t : null;
+      }, ms, 150);
+      let radioToast = await toastWithin(900);
+      /* 电台页会跟着目录状态重绘，合成触摸偶尔在换节点那一瞬间被丢掉（不是 App 行为）。
+         补一次点击再判；`__mtClicks` 会把落点记下来，真的没跑到 handler 时可区分。 */
+      if (!radioToast) {
+        await tap('#mtRadioBody [data-mt-radio-retry]');
+        radioToast = await toastWithin(3000);
+      }
+      const fetchesAfter = await evalJS('window.__mtRadioFetches || 0');
+      const clicks = await evalJS('window.__mtClicks || []');
+      const retryDiag = await evalJS(`(() => ({
+        toast: (document.getElementById('toast') || {}).textContent || '',
+        on: !!(document.getElementById('toast') || {}).classList && document.getElementById('toast').classList.contains('on'),
+        status: (document.querySelector('#mtRadioBody .mp-status-t') || {}).textContent || '',
+      }))()`);
+      check('电台错误态：重试先给反馈（toast）',
+        !!radioToast, JSON.stringify({ toast: radioToast, fetchesBefore, fetchesAfter, now: retryDiag, clicks }));
+      check('电台错误态：重试真的又拉了一次目录', fetchesAfter > fetchesBefore,
+        JSON.stringify({ fetchesBefore, fetchesAfter, clicks }));
+      const radioBack = await waitFor(async () => { const s = await radioState(); return s.status ? s : null; }, 12000);
+      check('电台错误态：仍在断网时错误条还会回来（不是假装成功）', !!radioBack, JSON.stringify(radioBack));
+
+      /* 恢复：用成功桩返回一台本地 fixture 电台，别赌测试机的外网。 */
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: radioStubId });
+      radioStubId = '';
+      const radioOk = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { try {
+          const orig = window.fetch;
+          window.fetch = function (input, init) {
+            const url = typeof input === 'string' ? input : ((input && input.url) || '');
+            if (String(url).indexOf('radio-browser.info') > -1) {
+              return Promise.resolve({ ok: true, json: () => Promise.resolve([
+                { stationuuid: 'mt-fix-radio', name: '门禁测试台', url_resolved: ${JSON.stringify(SERVE + AUDIO_PATH)},
+                  country: '测试', countrycode: 'MT', codec: 'MP3', bitrate: 128, tags: 'fixture' },
+              ]) });
+            }
+            return orig.apply(this, arguments);
+          };
+        } catch (e) {} })();`,
+      });
+      radioOkId = radioOk.result.identifier;
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + '#/radio' });
+      await sleep(DEVICE ? 2600 : 1800);
+      await stubDialogs();
+      const radioFine = await waitFor(async () => {
+        const s = await radioState();
+        return (!s.status && s.cells > 0) ? s : null;
+      }, 12000);
+      check('电台错误态：恢复后错误条消失、墙上有真台',
+        !!radioFine, JSON.stringify(radioFine || await radioState()));
+    } finally {
+      if (esSeedId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: esSeedId });
+      if (radioStubId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: radioStubId });
+      if (radioOkId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: radioOkId });
+      for (const [key, was] of [['myt-subs', esSaved.subs], ['myt-progress', esSaved.prog],
+        ['myt-favorites', esSaved.favs], ['myt-theme', esSaved.theme],
+        ['myt-onboard-done', esSaved.onboard], ['myt-onboard-tour', esSaved.tour],
+        ['myt-lib-view', esSaved.view]]) {
+        if (was === null || was === undefined) await evalJS(`localStorage.removeItem(${JSON.stringify(key)})`);
+        else await evalJS(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(was)})`);
+      }
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await evalJS(hashForce('#/home'));
+      await sleep(400);
+    }
+  }
+
+  /* ---------- 坏数据 / 极端数据：不能崩、不能画死行、要给出口 ----------
+     探针 `.tmp-audit/bad-data-probe.mjs` 逐键写坏 localStorage 实跑出来的问题：
+     `myt-subs` 是对象时启动抛 `.map is not a function`；一条查不到的订阅会在封面墙上
+     铺满无主空封面（305 格）；`myt-progress` 是数组时历史页画出标题 `undefined` 的死行；
+     `myt-inbox` 是数字时收件箱 `rows.map is not a function`；本地文件记录丢了 localPath
+     时点进去停在 00:00，一句提示都没有。 */
+  /* ---------- 提示条（toast）：可用宽度 / 语义色 / 动作按钮 / 空文案 / 落点 ----------
+     三处硬伤都是量出来的：`left:50%` 让长文案只拿到半屏（375 宽下正文 187px，挤成三行
+     窄胶囊）；动作按钮是 26×18 裸文字、还继承容器的 `pointer-events:none`（退订后的
+     「撤销」点不动）；`showToast(text,'warn')` 把类型当毫秒数，`.err/.warn` 一次都没生效。
+     这里按 375×834 的实测口径逐条钉住。 */
+  if (!ONLY || 'toast'.includes(ONLY)) {
+    await load('#/home');
+    const paintToast = (text, arg = 6000, label = '') => evalJS(`(async () => {
+      const m = await import('/player/01-theme-reader-shell.js');
+      window.__mtToastAct = 0;
+      m.showToast(${JSON.stringify(text)}, ${JSON.stringify(arg)}, ${label
+        ? `{ label: ${JSON.stringify(label)}, run() { window.__mtToastAct += 1; } }` : 'null'});
+      return 1;
+    })()`);
+    const toastState = () => evalJS(`(() => {
+      const t = document.getElementById('toast');
+      if (!t) return null;
+      const r = t.getBoundingClientRect();
+      const cs = getComputedStyle(t);
+      const span = t.querySelector('.toast-text');
+      const sr = span ? span.getBoundingClientRect() : r;
+      const btn = t.querySelector('.toast-act');
+      const br = btn ? btn.getBoundingClientRect() : null;
+      /* 底栏两种形态都量：宿主五项底栏（#mobileNav）与 cover-tint 的胶囊（#dockPill）。 */
+      const bars = [...document.querySelectorAll('footer.dock, #mobileNav, #dockPill')]
+        .map(n => n.getBoundingClientRect())
+        .filter(x => x.height > 0 && x.top < innerHeight - 2);
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:1px;background:var(--danger);';
+      document.body.appendChild(probe);
+      const dangerBg = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        cls: String(t.className || ''), on: t.classList.contains('on'), vis: cs.visibility,
+        left: +r.left.toFixed(1), right: +r.right.toFixed(1), top: +r.top.toFixed(1), bottom: +r.bottom.toFixed(1),
+        w: +r.width.toFixed(1), h: +r.height.toFixed(1), textW: +sr.width.toFixed(1),
+        radius: cs.borderRadius, align: cs.textAlign, bg: cs.backgroundColor, pe: cs.pointerEvents,
+        dangerBg,
+        btn: br ? { w: +br.width.toFixed(1), h: +br.height.toFixed(1),
+          pe: getComputedStyle(btn).pointerEvents, label: (btn.textContent || '').trim() } : null,
+        barTop: bars.length ? +Math.min(...bars.map(x => x.top)).toFixed(1) : null,
+        hits: window.__mtToastAct || 0, vw: innerWidth, vh: innerHeight,
+      };
+    })()`);
+
+    await clearToast();
+    await paintToast('已添加到收藏');
+    await sleep(420);
+    const tsShort = await toastState();
+    check('提示条：短文案是完整胶囊（999 圆角、字没被裁）',
+      !!tsShort && tsShort.on && tsShort.w < tsShort.vw * 0.6 && /999px/.test(tsShort.radius),
+      JSON.stringify(tsShort));
+    /* 位置：贴底栏上沿 16px——不压在底栏上，也不飘到正文中间（旧写法多留 88px）。 */
+    check('提示条：贴在底栏上沿（不压底栏、不飘在正文中间）',
+      !!tsShort && tsShort.barTop !== null && tsShort.bottom <= tsShort.barTop - 2
+        && tsShort.barTop - tsShort.bottom <= 60,
+      JSON.stringify({ bottom: tsShort && tsShort.bottom, barTop: tsShort && tsShort.barTop }));
+    /* 容器继续吃不到点击：曾为「点提示重试」给整条 pointer-events:auto，结果播放页芯片被挡。 */
+    check('提示条：容器不吃点击（只有按钮能点）', !!tsShort && tsShort.pe === 'none',
+      JSON.stringify({ pe: tsShort && tsShort.pe }));
+
+    await paintToast('这个本地文件已经打不开了（可能被移动或删除）。重新导入后再试。');
+    await sleep(420);
+    const tsLong = await toastState();
+    check('提示条：长文案用满可用宽度（不再半屏三行）',
+      !!tsLong && tsLong.w > tsLong.vw * 0.6 && tsLong.left >= 8 && tsLong.right <= tsLong.vw - 8
+        && tsLong.textW > tsLong.vw * 0.5,
+      JSON.stringify(tsLong));
+    check('提示条：换行后改 18px 圆角 + 左对齐（不再是豆形）',
+      !!tsLong && /(^|\s)multi(\s|$)/.test(tsLong.cls) && parseFloat(tsLong.radius) <= 20
+        && tsLong.align === 'left',
+      JSON.stringify({ cls: tsLong && tsLong.cls, radius: tsLong && tsLong.radius, align: tsLong && tsLong.align }));
+
+    const shortBg = tsShort ? tsShort.bg : '';
+    await paintToast('没有开启字幕', 'warn');
+    await sleep(400);
+    const tsWarn = await toastState();
+    check('提示条：warn 落成语义黄（不是被当成毫秒数吞掉）',
+      !!tsWarn && /(^|\s)warn(\s|$)/.test(tsWarn.cls) && tsWarn.bg !== shortBg
+        && tsWarn.bg === 'rgb(138, 90, 0)',
+      JSON.stringify({ cls: tsWarn && tsWarn.cls, bg: tsWarn && tsWarn.bg }));
+
+    await paintToast('保存失败', 'err');
+    await sleep(400);
+    const tsErr = await toastState();
+    check('提示条：err 落成语义红（跟主题的 --danger 同色）',
+      !!tsErr && /(^|\s)err(\s|$)/.test(tsErr.cls) && tsErr.bg !== shortBg
+        && tsErr.bg === tsErr.dangerBg,
+      JSON.stringify({ cls: tsErr && tsErr.cls, bg: tsErr && tsErr.bg, want: tsErr && tsErr.dangerBg }));
+
+    /* 动作按钮：真触摸点下去要命中、要跑回调、提示条要收起来。 */
+    await paintToast('已取消订阅「门禁测试」', 8000, '撤销');
+    await sleep(420);
+    const tsAct = await toastState();
+    check('提示条：动作按钮有实体尺寸、能收点击',
+      !!tsAct && !!tsAct.btn && tsAct.btn.w >= 40 && tsAct.btn.h >= 28
+        && tsAct.btn.pe !== 'none' && tsAct.btn.label === '撤销',
+      JSON.stringify(tsAct && tsAct.btn));
+    const actRect = await rectOf('.toast-act');
+    if (actRect) {
+      const ax = actRect.x + actRect.w / 2;
+      const ay = actRect.y + actRect.h / 2;
+      const actHit = await hitsAt('.toast-act', ax, ay);
+      check('提示条：动作按钮不被遮挡', actHit, JSON.stringify(actRect));
+      if (actHit) {
+        await touchAt(ax, ay);
+        await sleep(500);
+        const tsAfter = await toastState();
+        check('提示条：点动作按钮真的执行（且提示条收起）',
+          !!tsAfter && tsAfter.hits === 1 && tsAfter.on === false,
+          JSON.stringify(tsAfter && { hits: tsAfter.hits, on: tsAfter.on }));
+      }
+    } else {
+      check('提示条：动作按钮不被遮挡', false, '找不到 .toast-act');
+    }
+
+    /* 空文案（模型/接口偶尔 throw 空 message）不能画出一条空胶囊。 */
+    await clearToast();
+    await paintToast('');
+    await sleep(260);
+    const tsEmpty = await toastState();
+    check('提示条：空文案不弹空胶囊',
+      !!tsEmpty && tsEmpty.on === false && tsEmpty.vis === 'hidden',
+      JSON.stringify(tsEmpty && { cls: tsEmpty.cls, on: tsEmpty.on, vis: tsEmpty.vis }));
+
+    /* 播放页：提示条不能盖住播放键和芯片行（旧写法 bottom:176px 正好压住芯片）。 */
+    await clearToast();
+    await load(playerHash);
+    await paintToast('已添加到收藏');
+    await sleep(420);
+    const tsPlayer = await toastState();
+    const playRect = await rectOf('#mtPcPlay');
+    const chipsRect = await rectOf('.mt-pc-chips');
+    check('提示条：播放页里不压播放键与芯片行',
+      !!tsPlayer && !!playRect && !!chipsRect
+        && tsPlayer.top >= chipsRect.y + chipsRect.h && tsPlayer.top > playRect.y + playRect.h,
+      JSON.stringify({ toastTop: tsPlayer && tsPlayer.top,
+        chipsBottom: chipsRect && +(chipsRect.y + chipsRect.h).toFixed(1),
+        playBottom: playRect && +(playRect.y + playRect.h).toFixed(1) }));
+
+    await clearToast();
+    await load('#/home');
+  }
+
+  if (!ONLY || 'bad'.includes(ONLY)) {
+    const badSaved = {
+      subs: await evalJS("localStorage.getItem('myt-subs')"),
+      prog: await evalJS("localStorage.getItem('myt-progress')"),
+      inbox: await evalJS("localStorage.getItem('myt-inbox')"),
+      local: await evalJS("localStorage.getItem('myt-local')"),
+      queue: await evalJS("localStorage.getItem('myt-queue')"),
+      theme: await evalJS("localStorage.getItem('myt-theme')"),
+      onboard: await evalJS("localStorage.getItem('myt-onboard-done')"),
+      tour: await evalJS("localStorage.getItem('myt-onboard-tour')"),
+      view: await evalJS("localStorage.getItem('myt-lib-view')"),
+    };
+    const badSeedIds = [];
+    const BAD_BASE = {
+      'myt-theme': 'ct-pack-cover-tint',
+      'myt-onboard-done': '1', 'myt-onboard-tour': '0',
+      'myt-lib-view': JSON.stringify('wall'),
+      'myt-subs': '[]', 'myt-progress': '{}', 'myt-inbox': '[]', 'myt-local': '[]',
+      'myt-queue': '[]', 'myt-favorites': '[]', 'myt-notes': '[]', 'myt-playlists': '[]',
+      'myt-played': '{}', 'myt-seen': '{}',
+    };
+    const badOpen = async (over, hash) => {
+      const data = Object.assign({}, BAD_BASE, over);
+      const seed = await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => { try {
+          const data = ${JSON.stringify(data)};
+          for (const k of Object.keys(localStorage)) {
+            if (k.indexOf('myt-') === 0 && !(k in data)) localStorage.removeItem(k);
+          }
+          for (const k of Object.keys(data)) localStorage.setItem(k, data[k]);
+        } catch (e) {} })();`,
+      });
+      badSeedIds.push(seed.result.identifier);
+      await send('Page.navigate', { url: appBase + '?v=' + Date.now() + hash });
+      await sleep(DEVICE ? 2600 : 1700);
+      await stubDialogs();
+    };
+    const dropBadSeed = async id => {
+      if (!id) return;
+      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
+      const at = badSeedIds.indexOf(id);
+      if (at >= 0) badSeedIds.splice(at, 1);
+    };
+    const badEmpty = (hostSel) => evalJS(`(() => {
+      const body = document.querySelector(${JSON.stringify(hostSel)});
+      const hero = body ? body.querySelector('.mp-empty-hero') : null;
+      const empty = body ? body.querySelector('.mp-empty') : null;
+      const cta = body ? body.querySelector('.mp-empty-act [data-route]') : null;
+      return {
+        hash: location.hash,
+        hero: !!hero,
+        heroTitle: hero ? (hero.querySelector('h4') || {}).textContent || '' : '',
+        heroBtns: hero ? [...hero.querySelectorAll('.mp-empty-act button')].map(b => (b.textContent || '').trim()) : [],
+        emptyText: empty ? (empty.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+        cta: !!cta,
+        sub: (document.getElementById('mtHomeDate') || {}).textContent || '',
+        wallCells: body ? body.querySelectorAll('.wall-cells > *').length : 0,
+        text: body ? (body.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200) : '',
+        errs: (window.__mtPageErrs || []).length,
+      };
+    })()`);
+    const waitForBad = async (fn, ms = 4000, step = 150) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await sleep(step); }
+      return null;
+    };
+    try {
+      /* 1. `myt-subs` 被写成对象：启动不能断，界面按「没有订阅」处理。 */
+      const s1 = await badOpen({ 'myt-subs': '{"smartless":true}' }, '#/home');
+      const badSubsObj = await badEmpty('#mtHomeBody');
+      check('坏数据：订阅表是对象时启动不崩、按空订阅处理',
+        badSubsObj.hero && badSubsObj.heroTitle === '还没有订阅' && badSubsObj.wallCells === 0 && badSubsObj.errs === 0,
+        JSON.stringify(badSubsObj));
+      await dropBadSeed(s1);
+
+      /* 2. 查不到的订阅（有 key、没 feed）：不能铺满无主空封面，也不能计入订阅数。 */
+      const s2 = await badOpen({ 'myt-subs': '[{"key":"no-such-show"}]' }, '#/library');
+      const badSubsGhost = await badEmpty('#mtLibraryBody');
+      check('坏数据：查不到的订阅被清掉（不是一墙无主封面）',
+        badSubsGhost.hero && badSubsGhost.heroBtns.length >= 2 && badSubsGhost.wallCells === 0
+          && /0 个订阅/.test(badSubsGhost.sub) && badSubsGhost.errs === 0,
+        JSON.stringify(badSubsGhost));
+      await dropBadSeed(s2);
+
+      /* 3. `myt-progress` 被写成数组：历史页不能出现标题 `undefined` 的死行。 */
+      const s3 = await badOpen({ 'myt-progress': '[{"t":30,"d":600,"title":"数组进度"},2]' }, '#/history');
+      const badProg = await badEmpty('#mtHistoryBody');
+      check('坏数据：进度表是数组时历史页给空态，不画 undefined 死行',
+        /还没有收听记录/.test(badProg.emptyText) && badProg.cta && !/undefined/.test(badProg.text) && badProg.errs === 0,
+        JSON.stringify(badProg));
+      await dropBadSeed(s3);
+
+      /* 4. `myt-inbox` 被写成数字：收件箱不能抛 `rows.map is not a function`。 */
+      const s4 = await badOpen({ 'myt-inbox': '5' }, '#/inbox');
+      const badInbox = await badEmpty('#mtInboxBody');
+      check('坏数据：收件箱是数字时不崩，给空态出口',
+        /收件箱是空的/.test(badInbox.emptyText) && badInbox.cta && badInbox.errs === 0,
+        JSON.stringify(badInbox));
+      await dropBadSeed(s4);
+
+      /* 5. 本地文件记录丢了 localPath：点进去不能停在 00:00，要说明文件已不可用并退回列表。 */
+      const s5 = await badOpen({
+        'myt-local': '[{"id":"gone","kind":"audio","title":"已删文件","size":0,"duration":0}]',
+      }, '#/local');
+      await clearToast();
+      await tapOk('坏数据：失效本地文件行可命中', '#mtLocalBody .mp-row[data-play-episode]');
+      const goneToast = await waitForBad(async () => {
+        const t = await toastText();
+        return /打不开|移动|删除|重新导入/.test(t || '') ? t : null;
+      }, 4000, 150);
+      /* 点下去先由 10 层给出 toast，手机壳 600ms 后才把 hash 推到播放页；
+         要等这一跳落地再断言「退回列表」，否则在跳转前读 hash 必然绿。 */
+      await sleep(1600);
+      const goneState = await evalJS(`({
+        hash: location.hash,
+        toast: (document.getElementById('toast') || {}).textContent || '',
+        playerOpen: document.body.classList.contains('player-open'),
+      })`);
+      check('坏数据：点失效本地文件给出可执行提示并退回列表（不停在 00:00）',
+        !!goneToast && goneState.hash === '#/local' && !goneState.playerOpen
+          && /打不开|移动|删除|重新导入/.test(goneState.toast || ''),
+        JSON.stringify({ toast: goneToast, now: goneState }));
+      await dropBadSeed(s5);
+    } finally {
+      for (const id of badSeedIds.slice()) { try { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id }); } catch (err) {} }
+      for (const [key, was] of [['myt-subs', badSaved.subs], ['myt-progress', badSaved.prog],
+        ['myt-inbox', badSaved.inbox], ['myt-local', badSaved.local], ['myt-queue', badSaved.queue],
+        ['myt-theme', badSaved.theme], ['myt-onboard-done', badSaved.onboard],
+        ['myt-onboard-tour', badSaved.tour], ['myt-lib-view', badSaved.view]]) {
+        if (was === null || was === undefined) await evalJS(`localStorage.removeItem(${JSON.stringify(key)})`);
+        else await evalJS(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(was)})`);
+      }
+      await send('Page.reload', { ignoreCache: true });
+      await sleep(DEVICE ? 2400 : 1500);
+      await stubDialogs();
+      await evalJS(hashForce('#/home'));
+      await sleep(400);
+    }
+  }
+
+  /* ---------- UX 质量：无图封面可读 / 强调色对比 / 输入框命名 / 小控件命中区 ----------
+     一次性审计探针（20 路由 × 375/320）实测：无图迷你条白字压 #f2f0ea 灰底 1.14:1；
+     强调色 --accent 白字 4.36:1、压 --bg 4.18:1（AA 4.5 差一口气）；四个搜索框没有
+     可读名称；「新 N / 返回 / 取消 / 七日柱」视觉尺寸不足 44 且不在 50 节命中区列表里。 */
+  if (!ONLY || 'ux'.includes(ONLY)) {
+    const contrast = `const hexRgb = s => {
+      s = String(s || '').trim();
+      let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+      if (m) {
+        const h = m[1].length <= 4 ? m[1].split('').map(c => c + c).join('') : m[1].slice(0, 6);
+        return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+      }
+      m = /rgba?\\(([^)]+)\\)/i.exec(s);
+      return m ? m[1].split(/[,\\s/]+/).slice(0, 3).map(Number) : null;
+    };
+    const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+    const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05); };`;
+
+    /* 1) 迷你条无图封面：local-files 没有 artwork，只靠文字首字母。 */
+    await load(playerHash);
+    await sleep(900);
+    await tapOk('ux·播放器可收起', '[data-mtpc-close]');
+    await sleep(1300);
+    const miniUx = await evalJS(`(() => {
+      ${contrast}
+      const el = document.getElementById('miniCover');
+      const bar = document.getElementById('miniPlayer');
+      if (!el || !bar || bar.hidden) return { shown: false };
+      const cs = getComputedStyle(el);
+      const span = el.querySelector('span');
+      const r = el.getBoundingClientRect();
+      const stops = (cs.backgroundImage.match(/rgba?\\([^)]+\\)/g) || []).map(hexRgb).filter(Boolean);
+      const worst = stops.length ? Math.min(...stops.map(c => ratio([255, 255, 255], c))) : 0;
+      return {
+        shown: r.width > 12 && r.height > 12,
+        hasImg: !!el.querySelector('img'),
+        bgImage: cs.backgroundImage,
+        color: span ? getComputedStyle(span).color : '',
+        worst: Math.round(worst * 100) / 100,
+        rect: [Math.round(r.width), Math.round(r.height)],
+      };
+    })()`);
+    check('ux·迷你条无图封面是深色渐变（白字首字母不是压灰底 1.14:1）',
+      !!miniUx && miniUx.shown && !miniUx.hasImg && /linear-gradient\(/.test(miniUx.bgImage)
+        && miniUx.color === 'rgb(255, 255, 255)' && miniUx.worst >= 4.5,
+      JSON.stringify(miniUx));
+
+    /* 2) 强调色令牌与强调文字：白字压 --accent / --accent-ink 压浅底都要 ≥4.5。 */
+    await load('#/library');
+    const accentUx = await evalJS(`(() => {
+      ${contrast}
+      const root = getComputedStyle(document.documentElement);
+      const v = n => root.getPropertyValue(n).trim();
+      const bg = hexRgb(v('--bg')), accent = hexRgb(v('--accent')), ink = hexRgb(v('--accent-ink'));
+      const cont = hexRgb(v('--accent-container')), onp = hexRgb(v('--on-primary')) || [255, 255, 255];
+      const host = document.createElement('div');
+      host.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px';
+      host.innerHTML = '<button class="mp-qclear">Q</button><span class="mp-qnow-kicker">K</span>'
+        + '<button class="mp-podmore">展开</button><div class="mp-epbadges">E</div><button class="mp-link">L</button>'
+        + '<button class="mp-fav-star">★</button>';
+      document.body.appendChild(host);
+      const text = [...host.children].map(el => ({
+        cls: el.className,
+        color: getComputedStyle(el).color,
+        ratio: Math.round(ratio(hexRgb(getComputedStyle(el).color), bg) * 100) / 100,
+      }));
+      host.remove();
+      const r = (a, b) => a && b ? Math.round(ratio(a, b) * 100) / 100 : 0;
+      return {
+        raw: { bg: v('--bg'), accent: v('--accent'), ink: v('--accent-ink'), onp: v('--on-primary'), cont: v('--accent-container') },
+        whiteOnAccent: r(onp, accent),
+        accentOnBg: r(accent, bg),
+        inkOnBg: r(ink, bg),
+        inkOnCont: r(ink, cont),
+        text,
+        textMin: text.length ? Math.min(...text.map(t => t.ratio)) : 0,
+      };
+    })()`);
+    check('ux·强调色令牌：白字压 --accent ≥4.5、--accent 压 --bg ≥4.5',
+      !!accentUx && accentUx.whiteOnAccent >= 4.5 && accentUx.accentOnBg >= 4.5,
+      JSON.stringify({ raw: accentUx && accentUx.raw, whiteOnAccent: accentUx && accentUx.whiteOnAccent, accentOnBg: accentUx && accentUx.accentOnBg }));
+    check('ux·--accent-ink 压 --bg 与 --accent-container ≥4.5',
+      !!accentUx && accentUx.inkOnBg >= 4.5 && accentUx.inkOnCont >= 4.5,
+      JSON.stringify({ inkOnBg: accentUx && accentUx.inkOnBg, inkOnCont: accentUx && accentUx.inkOnCont }));
+    check('ux·强调文字类（更多/清除/展开/徽标/链接/星标）对比度 ≥4.5',
+      !!accentUx && accentUx.text.every(t => t.ratio >= 4.5),
+      JSON.stringify(accentUx && accentUx.text));
+
+    /* 3) 四个搜索框都要有可读名称（aria-label / aria-labelledby）。 */
+    const readLabel = id => evalJS(`(async () => {
+      for (let i = 0; i < 25; i++) {
+        const el = document.getElementById(${JSON.stringify(id)});
+        if (el) {
+          const aria = (el.getAttribute('aria-label') || '').trim();
+          const by = (el.getAttribute('aria-labelledby') || '').trim();
+          const ref = by ? (document.getElementById(by) || {}).textContent || '' : '';
+          return { found: true, name: aria || ref.trim(), ph: el.getAttribute('placeholder') || '' };
+        }
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return { found: false, name: '', ph: '' };
+    })()`);
+    const searchRoutes = [
+      ['#/library', 'mtLibQ'], ['#/discover', 'mtDiscQ'], ['#/search', 'mtSearchQ'], ['#/settings', 'mtSetQ'],
+    ];
+    await load('#/library');
+    const uxLabels = {};
+    let uxSearchHit = null;
+    for (const [hash, id] of searchRoutes) {
+      await evalJS(hashForce(hash));
+      await sleep(750);
+      uxLabels[id] = await readLabel(id);
+      if (hash === '#/search') {
+        uxSearchHit = await evalJS(`(() => {
+          const hitOutside = sel => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height) return null;
+            const pts = [[r.left - 2, r.top + r.height / 2], [r.right + 2, r.top + r.height / 2]];
+            const inside = pts.map(([x, y]) => {
+              const g = document.elementFromPoint(x, y);
+              return !!g && (g === el || el.contains(g));
+            });
+            return { rect: [Math.round(r.width), Math.round(r.height)], inside };
+          };
+          return { back: hitOutside('.ms-back'), cancel: hitOutside('.ms-cancel') };
+        })()`);
+      }
+    }
+    check('ux·四个搜索框都有可读名称（aria-label，不靠 placeholder）',
+      searchRoutes.every(([, id]) => uxLabels[id] && uxLabels[id].found && !!uxLabels[id].name),
+      JSON.stringify(uxLabels));
+    check('ux·搜索页返回/取消的命中区左右各外扩到 44',
+      !!uxSearchHit && !!uxSearchHit.back && !!uxSearchHit.cancel
+        && uxSearchHit.back.inside.every(Boolean) && uxSearchHit.cancel.inside.every(Boolean),
+      JSON.stringify(uxSearchHit));
+
+    /* 4) 50 节命中区：新 N / 返回 / 取消 / 七日柱 / 电台直播键 的 ::after ≥44×44。 */
+    await load('#/home');
+    const hitUx = await evalJS(`(() => {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:0;top:0;width:320px;opacity:0;pointer-events:none;z-index:-1';
+      host.innerHTML = ['mp-newchip', 'ms-back', 'ms-cancel', 'st-day', 'mp-live-btn']
+        .map(c => '<button type="button" class="' + c + '">x</button>').join('');
+      document.body.appendChild(host);
+      const out = {};
+      for (const el of host.children) {
+        const cs = getComputedStyle(el);
+        const ps = getComputedStyle(el, '::after');
+        out[el.className] = {
+          pos: cs.position,
+          content: ps.content,
+          w: Math.round((parseFloat(ps.width) || 0) * 10) / 10,
+          h: Math.round((parseFloat(ps.height) || 0) * 10) / 10,
+        };
+      }
+      host.remove();
+      return out;
+    })()`);
+    const hitNames = ['mp-newchip', 'ms-back', 'ms-cancel', 'st-day', 'mp-live-btn'];
+    check('ux·小控件命中区 ≥44×44（新 N / 返回 / 取消 / 七日柱 / 直播键）',
+      !!hitUx && hitNames.every(c => hitUx[c] && hitUx[c].pos === 'relative'
+        && hitUx[c].content !== 'none' && hitUx[c].content !== 'normal'
+        && hitUx[c].w >= 44 && hitUx[c].h >= 44),
+      JSON.stringify(hitUx));
+    await load('#/home');
+  }
+
+  /* ---------- 全主题对比度：令牌桥 + 主题包手写覆写 ----------
+     第七轮实测（10 主题 × 8 路由，`.tmp-audit/theme-sweep-probe.mjs`）：
+       · 令牌桥只映射了 --bg/--ink/--muted/--accent/--line，漏了 --variant：
+         暗色包（liquid-glass / mono-tech / surveillance / folia-poster）
+         整片回落到基线灰 rgb(111,108,103)，统计页 17 条、设置页 11 条只有 3.2–3.9:1；
+       · 底栏未读角标写 `color: var(--on-accent, #fff)`，五个包没给 --on-accent，
+         白字压浅强调色：liquid-glass 1.44 / mono-tech 1.18 / folia-poster 3.09；
+       · 手机播放页写死 `background: #FBFAF7`，暗色包下整页白底白字
+         （#mtPcTitle 1.06:1、skip 1.94:1）；
+       · glass2 的 --muted #5b6a85 压 #e9eef7 只有 4.49、--accent #3356ff 压
+         16% 自身容器 3.71；celadon 播放页另起深色 M3，语义令牌没跟着重解（1.09:1）。
+     这组逐主题切皮肤后直接量计算样式（不截图、不靠肉眼），钉住：
+       a) --variant / --on-surface-variant 压在 --bg 与 --surface-3 上 ≥4.5，
+          --accent-ink 压 --accent-container、--on-primary 压 --accent ≥4.5；
+       b) 底栏未读角标：角标文字压角标底 ≥4.5，字号 ≥11（10px 数字太小）；
+       c) 播放页底色 = 该页自己的 --bg（不许再写死浅色），标题压底色 ≥4.5。 */
+  if (!ONLY || 'themes'.includes(ONLY)) {
+    const contrast = `const hexRgb = s => {
+      s = String(s || '').trim();
+      let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+      if (m) {
+        const h = m[1].length <= 4 ? m[1].split('').map(c => c + c).join('') : m[1].slice(0, 8);
+        return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
+      }
+      m = /^rgba?\\(([^)]+)\\)$/i.exec(s);
+      if (m) { const p = m[1].split(/[,\\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
+      m = /^color\\(srgb\\s+([^)]+)\\)$/i.exec(s);
+      if (m) { const p = m[1].split(/[\\s/]+/).filter(Boolean).map(Number); return [p[0] * 255, p[1] * 255, p[2] * 255, 1]; }
+      return null;
+    };
+    const flat = (c, back) => !c ? null : (c[3] >= 1 ? c.slice(0, 3) : [
+      c[0] * c[3] + back[0] * (1 - c[3]), c[1] * c[3] + back[1] * (1 - c[3]), c[2] * c[3] + back[2] * (1 - c[3])]);
+    const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
+    const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05); };
+    const r2 = (c, b) => (c && b ? Math.round(ratio(c, b) * 100) / 100 : 0);
+    const same = (a, b) => !!a && !!b && a.slice(0, 3).every((n, i) => Math.abs(n - b[i]) <= 1);`;
+
+    const packs = [
+      ['liquid-glass', 'ct-pack-liquid-glass'],
+      ['glass2', 'ct-pack-glass2'],
+      ['mono-tech', 'ct-pack-mono-tech'],
+      ['celadon', 'ct-pack-celadon'],
+      ['glass-record', 'ct-pack-glass-record'],
+    ];
+    const themeBefore = await evalJS("localStorage.getItem('myt-theme')");
+    seededKeys.push({ key: 'myt-theme', was: themeBefore });
+    await load('#/home');
+    await sleep(400);
+    for (const [slug, id] of packs) {
+      const clicked = await evalJS(`(() => {
+        const b = document.querySelector('#themePop [data-pack=${JSON.stringify(slug)}]');
+        if (!b) return false;
+        b.click();
+        return true;
+      })()`);
+      await sleep(900);
+      await load('#/home');
+      await sleep(500);
+      const tk = await evalJS(`(() => {
+        ${contrast}
+        const root = getComputedStyle(document.documentElement);
+        const v = n => root.getPropertyValue(n).trim();
+        const bg = hexRgb(v('--bg'));
+        const surf3 = flat(hexRgb(v('--surface-3')), bg) || bg;
+        const variant = flat(hexRgb(v('--variant')), bg);
+        const osv = flat(hexRgb(v('--on-surface-variant')), bg);
+        const accent = flat(hexRgb(v('--accent')), bg);
+        const cont = flat(hexRgb(v('--accent-container')), bg);
+        const onp = flat(hexRgb(v('--on-primary')), bg);
+        const aink = flat(hexRgb(v('--accent-ink')), bg);
+        // 角标：临时塞一颗真的 .nav-badge 到底栏第一格，不依赖收件箱有没有未读
+        const btn = document.querySelector('.mobile-bottom > button');
+        let badge = null;
+        if (btn) {
+          const el = document.createElement('span');
+          el.className = 'nav-badge';
+          el.textContent = '12';
+          btn.appendChild(el);
+          const bcs = getComputedStyle(el);
+          const bb = flat(hexRgb(bcs.backgroundColor), bg);
+          badge = {
+            color: bcs.color, bgColor: bcs.backgroundColor,
+            ratio: r2(flat(hexRgb(bcs.color), bb || bg), bb || bg),
+            fs: parseFloat(bcs.fontSize),
+            /* 字号从 10 提到 11 之后要确认两位数还塞得下（min-width 17 + padding 4） */
+            fit: el.scrollWidth <= el.clientWidth + 1,
+          };
+          el.remove();
+        }
+        return {
+          theme: document.documentElement.dataset.theme || '',
+          pack: document.documentElement.dataset.themePack || '',
+          variantRaw: v('--variant'),
+          variantOnBg: r2(variant, bg), variantOnSurf3: r2(variant, surf3),
+          osvOnSurf3: r2(osv, surf3), accentInkOnBg: r2(aink, bg),
+          accentInkOnContainer: r2(aink, cont), onPrimaryOnAccent: r2(onp, accent),
+          badge,
+        };
+      })()`);
+      check(`themes·${slug}：三级/二级/强调文字与强调底前景都 ≥4.5（--variant 不再回落到基线灰）`,
+        !!tk && (tk.pack || tk.theme) === id && tk.variantOnBg >= 4.5 && tk.variantOnSurf3 >= 4.5
+          && tk.osvOnSurf3 >= 4.5 && tk.accentInkOnBg >= 4.5 && tk.accentInkOnContainer >= 4.5
+          && tk.onPrimaryOnAccent >= 4.5,
+        JSON.stringify({ clicked, ...tk }));
+      check(`themes·${slug}：底栏未读角标白字 ≥4.5 且字号 ≥11（浅强调色上不再 1.2:1）`,
+        !!tk && !!tk.badge && tk.badge.ratio >= 4.5 && tk.badge.fs >= 11 && tk.badge.fit !== false,
+        JSON.stringify(tk && tk.badge));
+
+      await load(playerHash);
+      await sleep(1000);
+      const pl = await evalJS(`(() => {
+        ${contrast}
+        const cover = document.querySelector('.mt-pcover');
+        if (!cover || cover.hidden) return { shown: false };
+        const cs = getComputedStyle(cover);
+        const bg = flat(hexRgb(cs.backgroundColor), hexRgb(cs.getPropertyValue('--bg')) || [255, 255, 255]);
+        const token = hexRgb(cs.getPropertyValue('--bg'));
+        const title = document.getElementById('mtPcTitle');
+        const tcs = title ? getComputedStyle(title) : null;
+        const tc = tcs ? flat(hexRgb(tcs.color), bg) : null;
+        return {
+          shown: true,
+          bg: cs.backgroundColor,
+          token: cs.getPropertyValue('--bg').trim(),
+          usesToken: same(hexRgb(cs.backgroundColor), token),
+          titleColor: tcs ? tcs.color : '',
+          titleRatio: r2(tc, bg),
+        };
+      })()`);
+      check(`themes·${slug}：手机播放页底色跟 --bg 走（不再写死 #FBFAF7）且标题 ≥4.5`,
+        !!pl && pl.shown && pl.usesToken && pl.titleRatio >= 4.5,
+        JSON.stringify(pl));
+      await load('#/home');
+      await sleep(400);
+    }
+    /* 11px 这批小字提完之后要确认没被裁掉：宫格计数、七日柱星期、底栏标签
+       都是「固定宽高 + 居中」的盒子，字号涨 1px 就可能把第二行切半行或撑出横向滚动。 */
+    const fitProbe = `(() => {
+      const out = { rows: [], docOverflow: 0 };
+      const probe = (el, name) => {
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return;   // 计数为 0 时角标本身是隐藏的，不算裁切
+        const cs = getComputedStyle(el);
+        out.rows.push({
+          name,
+          text: (el.textContent || '').trim().slice(0, 6),
+          fs: parseFloat(cs.fontSize),
+          sw: el.scrollWidth, cw: el.clientWidth,
+          sh: el.scrollHeight, ch: el.clientHeight,
+          h: Math.round(r.height),
+        });
+      };
+      for (const el of document.querySelectorAll('.me-grid > button > b')) probe(el, 'me-grid-b');
+      /* 本周柱的星期标：页面上没有收听数据时这块不渲染，现造一格量真实行盒 */
+      const host = document.getElementById('mtMeBody') || document.body;
+      const wk = document.createElement('div');
+      wk.className = 'mp-week-bars';
+      wk.style.cssText = 'width:160px';
+      wk.innerHTML = '<div><i></i><span>一</span></div>';
+      host.appendChild(wk);
+      probe(wk.querySelector('span'), 'week-span');
+      wk.remove();
+      for (const el of document.querySelectorAll('.mobile-bottom > button > em')) probe(el, 'nav-em');
+      out.docOverflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      return out;
+    })()`;
+    await load('#/me');
+    await sleep(700);
+    const fitMe = await evalJS(fitProbe);
+    await load('#/stats');
+    await sleep(700);
+    const fitStats = await evalJS(fitProbe);
+    const fitRows = [...((fitMe && fitMe.rows) || []), ...((fitStats && fitStats.rows) || [])];
+    check('themes·11px 小字不裁切：宫格计数 / 七日柱 / 底栏标签都塞得下且无横向溢出',
+      !!fitMe && !!fitStats && fitRows.length >= 6
+        && fitMe.docOverflow <= 1 && fitStats.docOverflow <= 1
+        && fitRows.some(r => r.name === 'week-span')
+        && fitRows.every(r => r.sw <= r.cw + 1 && r.sh <= r.ch + 2 && r.h >= r.fs),
+      JSON.stringify({ me: fitMe, stats: fitStats }));
+    // 收尾：回到进来时的主题，别把皮肤留给后面的异常检查
+    await evalJS(`(() => {
+      const was = ${JSON.stringify(themeBefore)};
+      if (was) localStorage.setItem('myt-theme', was); else localStorage.removeItem('myt-theme');
+      return 1;
+    })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load('#/home');
+  }
+
+  /* ---------- 海报墙（folia-poster）手机首页 ----------
+     这档主题的手机层原来只改桌面节点（#homeRecommended / .dock / .detail-hero），
+     手机上一条都不命中，用户看到的是通用 mp-* 首页。现在 21 层画真墙：
+     继续收听 hero + 2 列出血瓦片（每 7 张一张 16:9 宽幅、编号、未读角标、
+     正在播放描边）+ 本周/未读脚注。这组钉住「画出来了、能点、滚起来收报头」。 */
+  if (!ONLY || 'poster'.includes(ONLY)) {
+    const posterThemeWas = await evalJS("localStorage.getItem('myt-theme')");
+    seededKeys.push({ key: 'myt-theme', was: posterThemeWas });
+    const posterProgWas = await evalJS("localStorage.getItem('myt-progress')");
+    seededKeys.push({ key: 'myt-progress', was: posterProgWas });
+    const posterInboxWas = await evalJS("localStorage.getItem('myt-inbox')");
+    seededKeys.push({ key: 'myt-inbox', was: posterInboxWas });
+    const posterSubsWas = await evalJS("localStorage.getItem('myt-subs')");
+    seededKeys.push({ key: 'myt-subs', was: posterSubsWas });
+    /* 先离开播放器再重载：beforeunload 的 saveProgress 会拿内存里的记录覆盖刚种的数据。 */
+    await evalJS("location.hash = '#/home'");
+    await sleep(300);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    /* 继续收听那条记录必须指向**真实存在**的单集：playTarget 会核对目录，编出来的 epId
+       会让 hero 整块不渲染（门禁看到的「hero 不见了」就是数据造的）。所以先订阅一档，
+       在通用首页的真实行里把 key/ep/title 抠出来，再拿它当进度记录。 */
+    await evalJS(`(() => {
+      const cur = JSON.parse(localStorage.getItem('myt-subs') || '[]');
+      const list = Array.isArray(cur) ? cur : [];
+      if (!list.some(s => s && s.key === 'smartless')) list.push({ key: 'smartless' });
+      localStorage.setItem('myt-subs', JSON.stringify(list));
+      /* 全量跑到这里时上一组可能把主题留在 folia-poster（墙里没有通用首页的行）：
+         先钉回普通主题，才能从通用首页抠到 smartless 的真实单集 id。 */
+      localStorage.setItem('myt-theme', 'ct-pack-liquid-glass');
+      return 1;
+    })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load('#/home');
+    await sleep(600);
+    const realEp = await evalJS(`(() => {
+      const row = document.querySelector('#mtHomeBody [data-open-episode][data-key="smartless"][data-ep]');
+      if (!row) return null;
+      const title = ((row.querySelector('.mp-row-t') || {}).textContent || '').trim();
+      return { key: row.dataset.key || '', ep: row.dataset.ep || '', title };
+    })()`);
+    if (realEp && realEp.key && realEp.ep) {
+      await evalJS(`(() => {
+        const key = ${JSON.stringify(realEp.key)}, ep = ${JSON.stringify(realEp.ep)};
+        const rec = {};
+        rec[key + ':' + ep] = { t: 120, d: 600, at: Date.now(), title: ${JSON.stringify(realEp.title)}, show: 'SmartLess', key };
+        localStorage.setItem('myt-progress', JSON.stringify(rec));
+        return 1;
+      })()`);
+    }
+    await evalJS(`localStorage.setItem('myt-inbox', ${JSON.stringify(JSON.stringify([
+      { key: 'smartless:gate-a', showKey: 'smartless', ep: 'gate-a', show: 'SmartLess', title: '门禁未读甲', date: '', duration: '600', at: Date.now() },
+      { key: 'smartless:gate-b', showKey: 'smartless', ep: 'gate-b', show: 'SmartLess', title: '门禁未读乙', date: '', duration: '600', at: Date.now() },
+    ]))})`);
+    const posterClicked = await evalJS(`(() => {
+      const b = document.querySelector('#themePop [data-pack="folia-poster"]');
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`);
+    await sleep(700);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2600 : 1700);
+    await stubDialogs();
+    await load('#/home');
+    await sleep(800);
+
+    const wall = await evalJS(`(() => {
+      const host = document.getElementById('mtHomeBody');
+      const head = document.getElementById('mtHomeHead');
+      const grid = document.querySelector('#mtHomeBody .mp-pt-grid');
+      const tiles = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')];
+      const rect = el => { const r = el.getBoundingClientRect();
+        return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) }; };
+      const cs = grid ? getComputedStyle(grid) : null;
+      const title = document.getElementById('mtHomeGreet');
+      const kicker = document.getElementById('mtHomeDate');
+      const bar = document.querySelector('#mtHomeBody .mp-pt-bar > i');
+      const art = document.querySelector('#mtHomeBody .mp-pt-hero-art');
+      const names = tiles.map(t => (t.querySelector('.mp-pt-name') || {}).textContent || '');
+      const nos = tiles.map(t => (t.querySelector('.mp-pt-no') || {}).textContent || '');
+      const wideExpected = tiles.filter((t, i) => i % 7 === 2).length;
+      const ramp = el => {
+        const bg = getComputedStyle(el, '::after').backgroundImage || '';
+        const stops = [...bg.matchAll(/rgba?\\([^)]*,\\s*([0-9.]+)\\)\\s+([0-9.]+)%/g)]
+          .map(m => ({ a: parseFloat(m[1]), p: parseFloat(m[2]) }));
+        const at = p => {
+          if (!stops.length) return 0;
+          if (p <= stops[0].p) return stops[0].a;
+          for (let i = 1; i < stops.length; i++) {
+            if (p <= stops[i].p) {
+              const a0 = stops[i - 1], a1 = stops[i];
+              return a0.a + (a1.a - a0.a) * (p - a0.p) / (a1.p - a0.p);
+            }
+          }
+          return stops[stops.length - 1].a;
+        };
+        return { n: stops.length, at66: +at(66).toFixed(3), at61: +at(61.5).toFixed(3) };
+      };
+      const artTile = tiles.find(t => !t.classList.contains('is-fallback'));
+      const wideTile = tiles.find(t => t.classList.contains('is-wide'));
+      const wideArt = tiles.find(t => t.classList.contains('is-wide') && !t.classList.contains('is-fallback'));
+      const smartTile = tiles.find(t => t.dataset.openPodcast === 'smartless');
+      const artName = artTile ? artTile.querySelector('.mp-pt-name') : null;
+      const artMeta = artTile ? artTile.querySelector('.mp-pt-meta') : null;
+      const wideName = wideTile ? wideTile.querySelector('.mp-pt-name') : null;
+      const artImg = artTile ? artTile.querySelector('.mp-pt-art img') : null;
+      const heroTitle = document.querySelector('#mtHomeBody .mp-pt-hero-txt > strong');
+      const heroKicker = document.querySelector('#mtHomeBody .mp-pt-kicker');
+      const stat0 = document.querySelector('#mtHomeBody .mp-pt-stat');
+      const prog = smartTile ? smartTile.querySelector('.mp-pt-prog') : null;
+      const progFill = prog ? prog.querySelector('i') : null;
+      return {
+        pack: document.documentElement.dataset.theme || '',
+        flag: host ? host.dataset.mtPoster || '' : '',
+        headFlag: head ? head.dataset.mtPoster || '' : '',
+        genericSecs: document.querySelectorAll('#mtHomeBody .mp-sec').length,
+        onboarding: !!document.querySelector('#mtHomeBody .mp-onboard'),
+        tiles: tiles.length,
+        wide: tiles.filter(t => t.classList.contains('is-wide')).length,
+        wideExpected,
+        cols: cs ? cs.gridTemplateColumns.trim().split(/\\s+/).length : 0,
+        gap: cs ? cs.gap : '',
+        first: tiles[0] ? rect(tiles[0]) : null,
+        second: tiles[1] ? rect(tiles[1]) : null,
+        wideBox: (() => { const t = tiles.find(x => x.classList.contains('is-wide')); return t ? rect(t) : null; })(),
+        names, nos,
+        latest: tiles.map(t => Date.parse(t.dataset.latest || '') || 0),
+        metas: tiles.map(t => (t.querySelector('.mp-pt-meta') || {}).textContent || ''),
+        fallbacks: tiles.filter(t => t.classList.contains('is-fallback')).length,
+        ramp: tiles[0] ? ramp(tiles[0]) : null,
+        wideRamp: wideTile ? ramp(wideTile) : null,
+        artNameFs: artName ? getComputedStyle(artName).fontSize : '',
+        artNameFw: artName ? getComputedStyle(artName).fontWeight : '',
+        metaBorder: artMeta ? getComputedStyle(artMeta).borderTopWidth : '',
+        wideNameFs: wideName ? getComputedStyle(wideName).fontSize : '',
+        wideImgPos: wideArt && wideArt.querySelector('.mp-pt-art img')
+          ? getComputedStyle(wideArt.querySelector('.mp-pt-art img')).objectPosition : '',
+        heroTitleFs: heroTitle ? getComputedStyle(heroTitle).fontSize : '',
+        heroKickerColor: heroKicker ? getComputedStyle(heroKicker).color : '',
+        heroBarBg: bar ? getComputedStyle(bar).backgroundColor : '',
+        prog: prog ? {
+          h: getComputedStyle(prog).height,
+          w: progFill ? progFill.style.width : '',
+          bg: progFill ? getComputedStyle(progFill).backgroundColor : '',
+        } : null,
+        footStyle: stat0 ? {
+          radius: getComputedStyle(stat0).borderRadius,
+          bg: getComputedStyle(stat0).backgroundColor,
+          font: (stat0.querySelector('strong') ? getComputedStyle(stat0.querySelector('strong')).fontFamily : ''),
+        } : null,
+        titleText: title ? title.textContent : '',
+        titleFs: title ? getComputedStyle(title).fontSize : '',
+        kickerText: kicker ? kicker.textContent : '',
+        hero: !!document.querySelector('#mtHomeBody .mp-pt-hero[data-resume]'),
+        heroBar: bar ? bar.style.width : '',
+        heroKicker: (document.querySelector('#mtHomeBody .mp-pt-kicker') || {}).textContent || '',
+        heroPlay: !!document.querySelector('#mtHomeBody .mp-pt-play'),
+        heroArt: art ? rect(art) : null,
+        badges: [...document.querySelectorAll('#mtHomeBody .mp-pt-badge')].map(b => b.textContent),
+        footCells: [...document.querySelectorAll('#mtHomeBody .mp-pt-stat')].map(c => c.textContent.trim()),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        winW: window.innerWidth,
+        rows: (() => {
+          const m = new Map();
+          for (const t of tiles) {
+            const r = t.getBoundingClientRect();
+            const k = Math.round(r.top);
+            m.set(k, (m.get(k) || 0) + Math.round(r.width));
+          }
+          return [...m.entries()].sort((a, b) => a[0] - b[0]).map(([top, w]) => ({ top, w }));
+        })(),
+      };
+    })()`);
+    check('poster·主题命中：首页画的是海报墙（通用首页分区一个不留）',
+      !!wall && posterClicked && wall.pack === 'ct-pack-folia-poster'
+        && wall.flag === '1' && wall.headFlag === '1'
+        && wall.tiles >= 10 && wall.genericSecs === 0 && !wall.onboarding,
+      JSON.stringify({ clicked: posterClicked, ...wall, names: undefined, nos: undefined }));
+    check('poster·瓦片墙两列出血：gap 2px、左 0 右 375、无横向溢出',
+      !!wall && wall.cols === 2 && wall.gap === '2px'
+        && !!wall.first && !!wall.second
+        && wall.first.l === 0 && wall.second.r === wall.winW
+        && Math.abs(wall.first.w - wall.second.w) <= 1 && wall.first.w >= 180
+        && !wall.overflowX,
+      JSON.stringify({ cols: wall && wall.cols, gap: wall && wall.gap, first: wall && wall.first, second: wall && wall.second, overflowX: wall && wall.overflowX }));
+    check('poster·每 7 张一张 16:9 宽幅（落在行首、宽度铺满、比例 0.5625）',
+      !!wall && wall.wide === wall.wideExpected && wall.wide >= 1
+        && !!wall.wideBox && Math.abs(wall.wideBox.w - wall.winW) <= 1
+        && Math.abs(wall.wideBox.h / wall.wideBox.w - 9 / 16) <= 0.03,
+      JSON.stringify({ wide: wall && wall.wide, expected: wall && wall.wideExpected, box: wall && wall.wideBox }));
+    /* 宽幅落在第二格会把左边顶成一块空黑（实测第 3 张后右半屏是空的）：
+       按每行宽度总和钉住，除最后一行外每行都要铺满 375。 */
+    check('poster·每行铺满、没有空洞（除末行外行宽合计 = 屏宽）',
+      !!wall && Array.isArray(wall.rows) && wall.rows.length >= 4
+        && wall.rows.slice(0, -1).every(r => r.w >= wall.winW - 2),
+      JSON.stringify(wall && wall.rows));
+    check('poster·编号 01…N 连续、每张都有名字',
+      !!wall && wall.nos.length === wall.tiles
+        && wall.nos.every((n, i) => n === String(i + 1).padStart(2, '0'))
+        && wall.names.every(n => n.trim().length > 0),
+      JSON.stringify({ nos: wall && wall.nos, names: wall && wall.names }));
+    check('poster·报头：34px「海报墙」+ 眉标带订阅数',
+      !!wall && wall.titleText === '海报墙' && wall.titleFs === '34px'
+        && /个订阅/.test(wall.kickerText || ''),
+      JSON.stringify({ title: wall && wall.titleText, fs: wall && wall.titleFs, kicker: wall && wall.kickerText }));
+    check('poster·继续收听 hero：84 封面 + 进度条真的有宽度 + 播放键',
+      !!wall && wall.hero && !!wall.heroArt
+        && wall.heroArt.w === 84 && wall.heroArt.h === 84
+        && parseFloat(wall.heroBar || '0') > 0
+        && /继续收听/.test(wall.heroKicker || '')
+        && wall.heroPlay,
+      JSON.stringify({ hero: wall && wall.hero, art: wall && wall.heroArt, bar: wall && wall.heroBar, kicker: wall && wall.heroKicker, play: wall && wall.heroPlay }));
+    check('poster·未读角标：smartless 的两条未读记成「2」',
+      !!wall && wall.badges.length >= 1 && wall.badges.includes('2'),
+      JSON.stringify(wall && wall.badges));
+    check('poster·脚注给了本周收听（种了一条 2 分钟的记录）',
+      !!wall && wall.footCells.some(t => /本周/.test(t)),
+      JSON.stringify(wall && wall.footCells));
+    /* 第九轮（设计师评审）钉住：暗纱对比度、重复压字、编号语义、宽幅裁切、
+       层级、红色收敛、瓦片进度线、脚注语汇。 */
+    check('poster·压字暗纱：双行名首行(66%) α≥0.55、宽幅首行(61.5%) α≥0.55（白封面最坏 ≥4.5:1）',
+      !!wall && !!wall.ramp && !!wall.wideRamp
+        && wall.ramp.n >= 4 && wall.wideRamp.n >= 4
+        && wall.ramp.at66 >= 0.55 && wall.wideRamp.at61 >= 0.55,
+      JSON.stringify({ ramp: wall && wall.ramp, wide: wall && wall.wideRamp }));
+    check('poster·有封面瓦片压字降成标签（13px/700 + 细线），meta 不再重复「未读」/不再满屏「个月前更新」',
+      !!wall && wall.artNameFs === '13px' && wall.artNameFw === '700' && wall.metaBorder === '1px'
+        && Array.isArray(wall.metas) && wall.metas.every(m => m.trim().length > 0)
+        && wall.metas.every(m => !/未读/.test(m))
+        && !wall.metas.some(m => /个月前更新/.test(m))
+        && wall.badges.includes('2'),
+      JSON.stringify({ fs: wall && wall.artNameFs, fw: wall && wall.artNameFw, border: wall && wall.metaBorder, metas: wall && wall.metas, badges: wall && wall.badges }));
+    check('poster·编号按最近更新排（01 = 最新更新，不再按 slug 字母序）',
+      !!wall && Array.isArray(wall.latest) && wall.latest.length === wall.tiles
+        && wall.latest.every(v => v > 0)
+        && wall.latest.every((v, i) => i === 0 || wall.latest[i - 1] >= v),
+      JSON.stringify({ latest: wall && wall.latest, names: wall && wall.names }));
+    check('poster·层级：hero 标题 22px > 宽幅名 18px；宽幅方图裁切取上段 26%',
+      !!wall && wall.heroTitleFs === '22px' && wall.wideNameFs === '18px'
+        && parseFloat(wall.heroTitleFs) > parseFloat(wall.wideNameFs)
+        && wall.wideImgPos === '50% 26%',
+      JSON.stringify({ hero: wall && wall.heroTitleFs, wide: wall && wall.wideNameFs, pos: wall && wall.wideImgPos }));
+    check('poster·红色收敛：hero 进度条改白、继续收听眉标用白字（不再满屏强调红）',
+      !!wall && wall.heroBarBg === 'rgba(255, 255, 255, 0.86)'
+        && wall.heroKickerColor === 'rgba(255, 255, 255, 0.8)',
+      JSON.stringify({ bar: wall && wall.heroBarBg, kicker: wall && wall.heroKickerColor }));
+    check('poster·部分收听的瓦片底边有 2px 进度线（smartless 2/10 = 20%）',
+      !!wall && !!wall.prog && wall.prog.h === '2px' && wall.prog.w === '20%'
+        && !!wall.prog.bg && wall.prog.bg !== 'rgba(0, 0, 0, 0)',
+      JSON.stringify(wall && wall.prog));
+    check('poster·脚注改成细线分栏平铺（0 圆角、透明底、等宽数字），不写「—」',
+      !!wall && !!wall.footStyle && wall.footStyle.radius === '0px'
+        && wall.footStyle.bg === 'rgba(0, 0, 0, 0)'
+        && /mono/i.test(wall.footStyle.font || '')
+        && wall.footCells.length >= 2
+        && wall.footCells.every(c => !/^—/.test(c)),
+      JSON.stringify({ style: wall && wall.footStyle, cells: wall && wall.footCells }));
+
+    /* 正在播放：描边曾经写在 outline 上，被 ::after 暗纱整块盖掉——只剩文字、没有圈。
+       这里直接翻 class 量计算样式（真机上音频起播走的是同一条 mark()）。
+       标签用 visibility 切换（display 会让名字在起播那一刻往上跳 14px）。 */
+    const live = await evalJS(`(() => {
+      const t = document.querySelector('#mtHomeBody .mp-pt-tile');
+      if (!t) return null;
+      const label = t.querySelector('.mp-pt-live');
+      const name = t.querySelector('.mp-pt-name');
+      const before = getComputedStyle(label).visibility;
+      const labelH = Math.round(label.getBoundingClientRect().height);
+      const nameTopBefore = Math.round(name.getBoundingClientRect().top);
+      t.classList.add('is-playing');
+      const ps = getComputedStyle(t, '::before');
+      const out = {
+        before,
+        during: getComputedStyle(label).visibility,
+        labelH,
+        nameShift: Math.round(name.getBoundingClientRect().top) - nameTopBefore,
+        z: ps.zIndex,
+        shadow: ps.boxShadow,
+        text: (label.textContent || '').trim(),
+      };
+      t.classList.remove('is-playing');
+      return out;
+    })()`);
+    check('poster·正在播放：描边画在 ::before(z4) 上、标签只切可见性且不顶动名字',
+      !!live && live.before === 'hidden' && live.during === 'visible'
+        && live.z === '4' && /inset/.test(live.shadow || '') && /正在播放/.test(live.text || '')
+        && live.labelH > 8 && live.nameShift === 0,
+      JSON.stringify(live));
+
+    /* 封面加载失败（离线 / CDN 挂了）不能停在「渐变 + 水印首字母」的空洞：
+       21 层的捕获监听把瓦片切成 .is-fallback 书封式——裂图藏掉、类别小字露出、
+       台名升到 18px；图片恢复（load）再切回 13px 标签。 */
+    const coverFallback = await evalJS(`(() => {
+      const tile = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')]
+        .find(t => !t.classList.contains('is-fallback') && !t.classList.contains('is-wide')
+          && t.querySelector('.mp-pt-art img'));
+      if (!tile) return null;
+      const img = tile.querySelector('.mp-pt-art img');
+      const cat = tile.querySelector('.mp-pt-cat');
+      const name = tile.querySelector('.mp-pt-name');
+      const meta = tile.querySelector('.mp-pt-meta');
+      const dup = !!(cat && meta && cat.textContent.trim() === meta.textContent.trim());
+      const snap = () => ({
+        fallback: tile.classList.contains('is-fallback'),
+        flag: tile.dataset.mtArtFallback || '',
+        catDisplay: cat ? getComputedStyle(cat).display : '',
+        nameFs: name ? getComputedStyle(name).fontSize : '',
+        imgDisplay: getComputedStyle(img).display,
+        metaDup: tile.dataset.mtMetaDup || '',
+        metaDisplay: meta ? getComputedStyle(meta).display : '',
+        wmDisplay: getComputedStyle(tile.querySelector('.mp-pt-art > span') || tile).display,
+      });
+      const before = snap();
+      /* 04 层第一次失败会先试原图（小图 → 原图），第二次仍失败才交给宿主；
+         两下都要发，才是真机上「小图 404 + 原图 404 / 离线」的路径。 */
+      img.dispatchEvent(new Event('error'));
+      img.dispatchEvent(new Event('error'));
+      const broken = snap();
+      img.dispatchEvent(new Event('load'));
+      const restored = snap();
+      return { dup, before, broken, restored };
+    })()`);
+    check('poster·封面加载失败退成书封式（裂图藏掉、类别露出、台名 18px、重复类别藏掉），恢复后切回标签',
+      !!coverFallback
+        && coverFallback.before.fallback === false && coverFallback.before.catDisplay === 'none'
+        && coverFallback.before.nameFs === '13px'
+        && coverFallback.broken.fallback === true && coverFallback.broken.flag === '1'
+        && coverFallback.broken.catDisplay === 'block' && coverFallback.broken.nameFs === '18px'
+        && coverFallback.broken.imgDisplay === 'none'
+        && coverFallback.broken.metaDup === (coverFallback.dup ? '1' : '')
+        && (coverFallback.dup ? coverFallback.broken.metaDisplay === 'none' : coverFallback.broken.metaDisplay !== 'none')
+        && coverFallback.restored.fallback === false && coverFallback.restored.flag === ''
+        && coverFallback.restored.catDisplay === 'none' && coverFallback.restored.nameFs === '13px'
+        && coverFallback.restored.metaDup === ''
+        && coverFallback.restored.imgDisplay !== 'none',
+      JSON.stringify(coverFallback));
+
+    /* 真触摸：点第 2 张瓦片进节目页，返回后墙还在；点 hero 进播放页。 */
+    const tileSlug = await evalJS("(document.querySelectorAll('#mtHomeBody .mp-pt-tile')[1] || {}).dataset?.openPodcast || ''");
+    await tapOk('poster·点第 2 张瓦片能命中（没有被报头/暗纱盖住）', `#mtHomeBody .mp-pt-tile[data-open-podcast="${tileSlug}"]`);
+    await sleep(700);
+    const posterHash = await hashNow();
+    check('poster·点瓦片进的是那一档节目（不是死键）',
+      !!tileSlug && posterHash === '#/podcast/' + tileSlug,
+      `slug=${tileSlug} hash=${posterHash}`);
+    await load('#/home');
+    await sleep(600);
+    await tapOk('poster·点 hero 能命中', '#mtHomeBody .mp-pt-hero');
+    await sleep(900);
+    const heroHash = await hashNow();
+    check('poster·点继续收听 hero 进播放页', /^#\/player\//.test(heroHash || ''), `hash=${heroHash}`);
+    await load('#/home');
+    await sleep(600);
+    const backWall = await evalJS("document.querySelectorAll('#mtHomeBody .mp-pt-tile').length");
+    check('poster·从播放页回首页，墙还在（不需要重进主题）', backWall >= 10, `tiles=${backWall}`);
+
+    /* 滚动：报头收成一条（滚过 48px 大标题收起），回顶部再展开。 */
+    const tight = await evalJS(`(() => {
+      const shell = document.getElementById('shellMain');
+      const head = document.getElementById('mtHomeHead');
+      const big = head.querySelector('.mt-tb-big');
+      const bigBox = () => Math.round(big.getBoundingClientRect().height);
+      const out = { open: bigBox() };
+      shell.scrollTop = 700;
+      return out;
+    })()`);
+    await sleep(500);
+    const tightOn = await evalJS(`(() => {
+      const head = document.getElementById('mtHomeHead');
+      const big = head.querySelector('.mt-tb-big');
+      return { tight: head.dataset.mtPosterTight || '', h: Math.round(big.getBoundingClientRect().height),
+        opacity: getComputedStyle(big).opacity,
+        headH: Math.round(head.getBoundingClientRect().height),
+        barTitle: getComputedStyle(head.querySelector('.mt-tb-title')).opacity };
+    })()`);
+    await evalJS("document.getElementById('shellMain').scrollTop = 0");
+    await sleep(500);
+    const tightOff = await evalJS(`(() => {
+      const head = document.getElementById('mtHomeHead');
+      return { tight: head.dataset.mtPosterTight || '', h: Math.round(head.getBoundingClientRect().height) };
+    })()`);
+    check('poster·滚过一屏报头收起（省 65px 浏览区），回顶部再展开',
+      !!tight && tight.open >= 50 && !!tightOn && tightOn.tight === '1'
+        && tightOn.h === 0 && tightOn.opacity === '0' && tightOn.barTitle === '1'
+        && (tightOn.headH || 999) < tight.open + 45
+        && !!tightOff && tightOff.tight === '0' && tightOff.h >= 50,
+      JSON.stringify({ open: tight && tight.open, on: tightOn, off: tightOff }));
+
+    /* 收尾：换回别的主题，墙必须消失（不能把 data-mt-poster 留在宿主上）。 */
+    await evalJS(`(() => { const b = document.querySelector('#themePop [data-pack="liquid-glass"]'); if (b) b.click(); return 1; })()`);
+    await sleep(800);
+    await load('#/home');
+    await sleep(600);
+    const afterTheme = await evalJS(`(() => {
+      const host = document.getElementById('mtHomeBody');
+      const head = document.getElementById('mtHomeHead');
+      return { pack: document.documentElement.dataset.theme || '',
+        flag: host ? host.dataset.mtPoster || '' : '',
+        headFlag: head ? head.dataset.mtPoster || '' : '',
+        tiles: document.querySelectorAll('#mtHomeBody .mp-pt-tile').length,
+        title: (document.getElementById('mtHomeGreet') || {}).textContent || '' };
+    })()`);
+    check('poster·换主题后墙与报头标记一起摘掉（通用首页回来）',
+      !!afterTheme && afterTheme.pack === 'ct-pack-liquid-glass' && afterTheme.flag === ''
+        && afterTheme.headFlag === '' && afterTheme.tiles === 0 && afterTheme.title === '首页',
+      JSON.stringify(afterTheme));
+    // 回到进来时的主题，别把皮肤留给后面的异常检查
+    await evalJS(`(() => {
+      const was = ${JSON.stringify(posterThemeWas)};
+      if (was) localStorage.setItem('myt-theme', was); else localStorage.removeItem('myt-theme');
+      return 1;
+    })()`);
+    await send('Page.reload', { ignoreCache: true });
+    await sleep(DEVICE ? 2400 : 1500);
+    await stubDialogs();
+    await load('#/home');
   }
 
   /* ---------- 整轮运行期异常 ---------- */
@@ -2476,4 +6546,6 @@ if (failed.length) {
   process.exit(1);
 }
 process.exit(0);
+
+
 

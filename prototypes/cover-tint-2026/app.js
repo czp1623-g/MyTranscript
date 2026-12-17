@@ -40,7 +40,7 @@
   /* 原型把「首页 / 发现 / 我的 / 设置 …」也挂进底栏标签之外的可达入口：
      走顶栏圆钮与「我的」页，和真机一样是二级目的地。 */
   const DETAIL_TITLES = {
-    home: '首页', episode: '单集', queue: '队列', history: '收听历史', inbox: '收件箱',
+    episode: '单集', queue: '队列', history: '收听历史', inbox: '收件箱',
     favorites: '收藏', bookmarks: '书签', notes: '笔记', downloads: '下载', local: '本地文件',
     stats: '统计与回顾', settings: '设置', discover: '发现', me: '我的',
     video: '视频播放', plugin: '插件',
@@ -49,6 +49,9 @@
   /* 封面墙拼贴模式：每行 span 之和 = 4 栏，10 行一个纵向周期 */
   const ROWS = [[1, 1, 1, 1], [2, 1, 1], [1, 2, 1], [1, 1, 2], [1, 1, 1, 1], [2, 2], [1, 1, 2], [1, 2, 1], [1, 1, 1, 1], [2, 1, 1]];
   const HERO_R = 2, HERO_K = 1;
+  /* 首页就是这面墙：「继续收听」占第 3 行的 2 栏格（HERO_R/HERO_K）。
+     启动 / 点「↩ 继续收听」时把这一格停在顶栏下方，第一屏就能看见它。 */
+  const WALL_HOME_TOP = 176;
 
   /* 镜头档位：**固定几档**，不做自由连续缩放。
      逻辑网格永远是 4 栏拼贴（ROWS 就是按 4 栏设计的），镜头只改格子边长：
@@ -66,6 +69,8 @@
     route: 'wall',
     arg: null,
     seg: 'shows',
+    /* 封面墙（首页）的筛选：all = 全部；new = 只看有未读的节目（今日新单集） */
+    wseg: 'all',
     rseg: 'all',
     scope: 'all',
     dock: 'compact',
@@ -78,6 +83,8 @@
     star: false,
     fav: { bbc: true, npr: true, kexp: true },
     toast: null,
+    /* 墙偏移。启动时 boot() 会按 WALL_HOME_TOP 把 hero 格停在首屏；
+       这里的值只是「量不到顶栏高度」时的兜底。 */
     wall: { x: 0, y: -52, z: 1 },
     /* ---- 以下是本轮补齐的功能入口对应的状态 ---- */
     libView: 'wall',
@@ -239,13 +246,13 @@
     const W = S.device === 'small' ? 360 : 390;
     const H = S.device === 'small' ? 640 : 844;
     const gap = 3, cols = 4;
-    /* 镜头只缩放格子边长，缝始终 6pt；cols 保持 4（拼贴按 4 栏设计，缩放不换布局） */
+    /* 镜头只缩放格子边长，缝始终 3pt；cols 保持 4（拼贴按 4 栏设计，缩放不换布局） */
     const z = S.wall.z || 1;
     const cell = ((W - gap * (cols - 1)) / cols) * z;
     return { W, H, gap, cols, z, cell, pitch: cell + gap };
   }
   /* 以墙内某点为锚缩放：锚点下的那张封面在缩放前后必须还是它自己。
-     偏移是「当前几何下的 px」，格子按 col·pitch − x 摆放，而 **pitch = 格子边长 + 6pt 缝**
+     偏移是「当前几何下的 px」，格子按 col·pitch − x 摆放，而 **pitch = 格子边长 + 3pt 缝**
      （缝不随镜头缩放），所以换档必须按 pitch 之比折算，按 z 之比算会整体漂一个缝宽。 */
   const pitchOf = (z) => { const g = geo(); return ((g.W - g.gap * (g.cols - 1)) / g.cols) * z + g.gap; };
   function zoomAbout(z, ax, ay) {
@@ -270,10 +277,27 @@
   const cardOf = (r, b, k) => mod(r * 3 + b * 7 + k * 11, 5) === 0;
 
   /* 格子用真实类名：播客是 .mp-pcell（data-open-podcast），电台是 .mp-rrow（data-radio-row） */
-  function cellHTML(kind, it, X, Y, w, h, sp, asCard) {
+  function cellHTML(kind, it, X, Y, w, h, sp, asCard, hero) {
     const isRadio = kind === 'radio';
     const live = isRadio ? S.radio === it.id : (!S.radio && S.playing.show === it.id && S.playing.playing);
     const style = 'transform:translate(' + X.toFixed(1) + 'px,' + Y.toFixed(1) + 'px);width:' + w.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;';
+    /* 首页 hero：墙上的「继续收听」。整格就是一张卡——点它续播，
+       右上角「全部」开继续收听浮层（浮层里是旧首页那条横滑列表）。 */
+    if (hero) {
+      return '<div class="mp-pcell mp-herocell" data-wall="1" role="button" tabindex="0" data-play-episode' +
+        ' data-key="' + hero.p.key + '"' + (hero.ep ? ' data-ep="' + hero.ep.id + '"' : '') + ' data-t="' + hero.p.t + '" style="' + style + '">' +
+        '<div class="mp-cell-wrap">' + art(hero.show, 'mp-cell-art', 9) +
+          '<div class="mp-herocell-body">' +
+            '<span class="mp-herocell-top"><span class="mp-herocell-kicker">继续收听</span>' +
+              '<button type="button" class="mp-herocell-more" data-sheet2="continue">全部' + chev() + '</button></span>' +
+            '<span class="mp-herocell-title">' + esc(hero.p.title) + '</span>' +
+            '<span class="mp-herocell-show">' + esc(hero.show.name) + '</span>' +
+            '<span class="mp-herocell-meta"><span class="mp-herocell-prog"><i style="width:' + hero.pct + '%"></i></span>' +
+              '<em>' + (hero.left ? '剩 ' + hero.left + ' 分钟' : '已听完') + '</em></span>' +
+          '</div>' +
+          '<span class="mp-herocell-play" aria-hidden="true">' + playIco() + '</span>' +
+        '</div></div>';
+    }
     if (isRadio) {
       /* 电台也是**封面墙**：格子满铺台标封面（与播客同一套 .mp-cell-wrap / .mp-cell-art、
          同一套 1/2 格拼贴），圆形台标缩成左下角一枚徽标，台名跟在它右边。
@@ -312,10 +336,36 @@
     : S.rseg === 'fav'
       ? STATIONS.filter((s) => S.fav[s.id])
       : STATIONS.filter((s) => s.cat === S.rseg));
+
+  /* 封面墙（首页）的内容池：「节目」这一档永远是 14 个节目。
+     「新 N」不是把墙筛成 7 张（同一张封面一屏重复四五次，看着像坏了），
+     而是换成未读单集列表——见 wallScreen 里的 newEps。 */
+  const wallPool = () => SHOWS;
+
+  /* 「继续收听」：最近一条没听完的记录（听了几秒、离结尾还差 30 秒以上）。
+     hero 格与它的「全部」浮层共用这一份，免得两处各算一份、对不上。 */
+  function continueList() {
+    return S.progress
+      .filter((p) => p.t > 5 && (!p.d || p.t < p.d - 30))
+      .slice(0, 8)
+      .map((p) => {
+        const show = showById(p.key);
+        const eps = epsOf(p.key);
+        const ep = eps.find((e) => e.title === p.title) || eps[0] || null;
+        return {
+          p, show, ep,
+          pct: p.d ? Math.min(100, Math.round((p.t / p.d) * 100)) : 0,
+          left: p.d ? Math.max(1, Math.round((p.d - p.t) / 60)) : 0,
+        };
+      });
+  }
+  const continueTop = () => continueList()[0] || null;
+
   function wallCells(kind) {
-    const pool = kind === 'radio' ? radioPool() : SHOWS;
+    const pool = kind === 'radio' ? radioPool() : wallPool();
     const list = pool.length ? pool : STATIONS;
     const heroId = kind === 'radio' ? (S.radio || STATIONS[0].id) : S.playing.show;
+    const cont = kind === 'shows' ? continueTop() : null;
     const g = geo();
     const x = S.wall.x, y = S.wall.y;
     const r0 = Math.floor(y / g.pitch) - 1, r1 = Math.floor((y + g.H) / g.pitch) + 1;
@@ -333,9 +383,10 @@
         for (let b = b0; b <= b1; b++) {
           const col = b * g.cols + o;
           if (col + sp - 1 < c0 || col > c1) continue;
-          const it = contentAt(list, heroId, r, b, k, row.length);
-          const asCard = kind === 'shows' && cardOf(r, b, k) && densityOf(g.cell) !== 'tiny';
-          out += cellHTML(kind, it, col * g.pitch - x, r * g.pitch - y, sp * g.cell + (sp - 1) * g.gap, g.cell, sp, asCard);
+          const hero = cont && r === HERO_R && b === 0 && k === HERO_K;
+          const it = hero ? cont.show : contentAt(list, heroId, r, b, k, row.length);
+          const asCard = kind === 'shows' && !hero && cardOf(r, b, k) && densityOf(g.cell) !== 'tiny';
+          out += cellHTML(kind, it, col * g.pitch - x, r * g.pitch - y, sp * g.cell + (sp - 1) * g.gap, g.cell, sp, asCard, hero ? cont : null);
         }
       }
     }
@@ -351,12 +402,15 @@
      门禁靠它断言「以两指中点为锚缩放时，中点下的封面不换」。 */
   function coverAt(kind, ax, ay) {
     const g = geo();
-    const pool = kind === 'radio' ? radioPool() : SHOWS;
+    const pool = kind === 'radio' ? radioPool() : wallPool();
     const list = pool.length ? pool : STATIONS;
     const heroId = kind === 'radio' ? (S.radio || STATIONS[0].id) : S.playing.show;
     const col = Math.floor((ax + S.wall.x) / g.pitch), row = Math.floor((ay + S.wall.y) / g.pitch);
     const def = ROWS[mod(row, ROWS.length)];
     const b = Math.floor(col / g.cols), k = mod(col, g.cols);
+    /* hero 格画的是「继续收听」那张（可能不是正在播放的节目），门禁的锚点封面要对得上 */
+    const cont = kind === 'shows' ? continueTop() : null;
+    if (cont && row === HERO_R && b === 0 && k === HERO_K) return cont.show.id;
     let off = 0;
     for (let i = 0; i < def.length; i++) {
       if (k < off + def[i]) return contentAt(list, heroId, row, b, i, def.length).id;
@@ -364,9 +418,46 @@
     }
     return null;
   }
+  /* hero 格在墙坐标系里的矩形：col 1（HERO_R 行是 [1,2,1]）宽 2 格，高 1 格。 */
+  function heroRect() {
+    const g = geo();
+    return { x: g.pitch - S.wall.x, y: HERO_R * g.pitch - S.wall.y, w: 2 * g.cell + g.gap, h: g.cell };
+  }
+  /* 至少一半在视口里就算「看得见」；被拖远时浮出「↩ 继续收听」 */
+  function heroVisible() {
+    const r = heroRect(), g = geo();
+    const vw = Math.min(r.x + r.w, g.W) - Math.max(r.x, 0);
+    const vh = Math.min(r.y + r.h, g.H) - Math.max(r.y, 0);
+    return vw >= r.w * 0.5 && vh >= r.h * 0.5;
+  }
+  /* 启动 / 回首页的目标偏移：hero 格停在顶栏下方（第一屏第一眼就是「继续收听」） */
+  function wallPark() {
+    const g = geo();
+    return { x: 0, y: HERO_R * g.pitch - WALL_HOME_TOP };
+  }
+  let homeRAF = 0;
+  function panWallHome() {
+    const target = wallPark();
+    const x0 = S.wall.x, y0 = S.wall.y, t0 = performance.now(), DUR = 260;
+    cancelAnimationFrame(homeRAF);
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / DUR);
+      const e = 1 - Math.pow(1 - k, 3);
+      S.wall.x = x0 + (target.x - x0) * e;
+      S.wall.y = y0 + (target.y - y0) * e;
+      paintWallOnly();
+      if (k < 1) homeRAF = requestAnimationFrame(step);
+    };
+    homeRAF = requestAnimationFrame(step);
+  }
+
   const wallHTML = (kind) => {
     const g = geo();
-    return '<div class="wall" data-wallkind="' + kind + '"><div class="wall-cells" data-gap="' + g.gap + '" data-density="' + densityOf(g.cell) + '" data-center="' + (coverAt(kind, g.W / 2, g.H / 2) || '') + '" style="--wz:' + (S.wall.z || 1) + '">' + wallCells(kind) + '</div></div>';
+    const wall = '<div class="wall" data-wallkind="' + kind + '"><div class="wall-cells" data-gap="' + g.gap + '" data-density="' + densityOf(g.cell) + '" data-center="' + (coverAt(kind, g.W / 2, g.H / 2) || '') + '" style="--wz:' + (S.wall.z || 1) + '">' + wallCells(kind) + '</div></div>';
+    /* 墙是首页，但拖远之后要能一键找回「继续收听」——只在格子不在视口里时浮现 */
+    if (kind !== 'shows') return wall;
+    return wall + '<button type="button" class="wall-recenter" data-wall-recenter' + (heroVisible() ? ' hidden' : '') + '>' +
+      icon('back') + '<span>继续收听</span></button>';
   };
 
   /* ---------- 通用行 ---------- */
@@ -583,8 +674,9 @@
     const playing = isLive() ? S.livePlaying : S.playing.playing;
     /* 通栏屏（封面墙 / 台标墙）顶栏浮在图上；其余屏顶栏在文档流里，把正文挤到下面。
        以前顶栏一律 absolute，正文章节从 y=0 开始，首行就被压在顶栏底下——
-       设置页的「播放」行、发现页的搜索框与分类 chip 都是这样丢的。 */
-    const overHdr = (S.route === 'wall' && S.libView === 'wall') || S.route === 'radio';
+       设置页的「播放」行、发现页的搜索框与分类 chip 都是这样丢的。
+       「单集 / 主播」是同一顶栏下的纵向列表，不是墙，也就不浮。 */
+    const overHdr = (S.route === 'wall' && S.libView === 'wall' && S.seg === 'shows' && S.wseg !== 'new') || S.route === 'radio';
     return '<div class="screen' + (S.device === 'small' ? ' small' : '') + (o.dim ? ' dim' : '') +
       (overHdr ? ' over-hdr' : '') + '"' +
       ' data-route="' + S.route + '" data-state="' + (playing ? 'playing' : 'paused') + '"' +
@@ -606,14 +698,45 @@
        选过网格或列表之后，进单集再返回、切到别的页再回来，都还停在那个形态，
        不会莫名其妙被弹回封面墙（标题上的「‹」才是回墙）。 */
     if (S.libView !== 'wall') return libraryScreen();
+    /* 墙就是首页：除了 节目/单集/主播，多一枚「新 N」——只看有更新的节目（今日新单集）。
+       「新 N」给的是**未读单集列表**，不是把墙筛成 7 张：7 张封面铺满一屏每张要重复四五次，
+       看着像坏了（实测截图）。N 仍是「有更新的节目数」，副行把集数说清。 */
+    const unreadShows = SHOWS.filter((s) => s.unread > 0);
+    const unreadEps = unreadShows.reduce((n, s) => n + (s.unread || 0), 0);
+    const newOn = S.seg === 'shows' && S.wseg === 'new';
+    const segs = unreadShows.length ? [['new', '新 ' + unreadShows.length]].concat(SEGS) : SEGS;
+    const sub = unreadShows.length
+      ? (newOn
+        ? '只看有更新的 ' + unreadShows.length + ' 个节目 · ' + unreadEps + ' 集未听'
+        : unreadEps + ' 个新单集 · ' + unreadShows.length + ' 个节目有更新')
+      : SHOWS.length + ' 个节目 · 双语文字稿';
+    /* `ago` 是演示数据里唯一的发布时间（「2 小时前 / 昨天 / 上周」），折算成小时数排序；
+       解析不出来就排最后，不猜一个假的日期。 */
+    const agoHours = (ago) => {
+      const n = () => { const m = String(ago || '').match(/\d+/); return m ? Number(m[0]) : 0; };
+      if (/小时前/.test(ago)) return n() || 2;
+      if (/昨天/.test(ago)) return 24;
+      if (/前天/.test(ago)) return 48;
+      if (/天前/.test(ago)) return (n() || 3) * 24;
+      if (/上周/.test(ago)) return 24 * 7;
+      if (/周前/.test(ago)) return (n() || 2) * 24 * 7;
+      if (/上个月/.test(ago)) return 24 * 30;
+      return 9999;
+    };
     let body;
-    if (S.seg === 'shows') body = wallHTML('shows');
+    if (newOn) {
+      /* 每个有更新的节目取出前 N 集（N = 未读数），合成一份按时间倒序的今日清单 */
+      const fresh = [];
+      unreadShows.forEach((s) => epsOf(s.id).slice(0, s.unread || 1).forEach((e) => fresh.push(e)));
+      fresh.sort((a, b) => agoHours(a.ago) - agoHours(b.ago));
+      body = epRows(fresh.slice(0, 30));
+    } else if (S.seg === 'shows') body = wallHTML('shows');
     else if (S.seg === 'eps') {
       const latest = [];
       for (let k = 0; k < 6; k++) SHOWS.forEach((s) => { const e = epsOf(s.id)[k]; if (e) latest.push(e); });
       body = epRows(latest.slice(0, 18));
     } else body = showRows(SHOWS);
-    return shell(body, { header: header({ sub: '' }) }); /* 墙屏不画副标题：参考图只有标题 + 圆钮 + 分段条 */
+    return shell(body, { header: header({ sub, segs, segKey: 'seg', segCur: newOn ? 'new' : S.seg }) });
   }
 
   /* ============================================================
@@ -672,83 +795,6 @@
         segs: RCATS, segKey: 'rseg', segCur: S.rseg, sub: '',
         /* 副标题收进分段条上方那一行没有位置了，台数改由 chip 行右端不占位——保持参考图的三段式 */
       }),
-    });
-  }
-
-  /* ============================================================
-     home：首页（真机 paintHomeMobile 的 5 个区块）
-     ============================================================ */
-  function homeScreen() {
-    const continuing = S.progress.filter((p) => p.t > 5 && (!p.d || p.t < p.d - 30)).slice(0, 8);
-    const recent = [];
-    SHOWS.filter((s) => S.subs[s.id]).forEach((s) => epsOf(s.id).slice(0, 3).forEach((ep) => recent.push({ show: s, ep })));
-    const recs = SHOWS.filter((s) => !S.subs[s.id]).slice(0, 5);
-    const week = [];
-    let maxDay = 1, weekTotal = 0;
-    for (let i = 6; i >= 0; i--) {
-      const sec = S.progress.filter((p) => p.at === i).reduce((sum, p) => sum + Math.min(p.t, p.d || p.t), 0);
-      week.push({ sec, label: '日一二三四五六'[(6 - i) % 7], on: i === 0 });
-      maxDay = Math.max(maxDay, sec); weekTotal += sec;
-    }
-    const wh = Math.floor(weekTotal / 3600), wm = Math.floor((weekTotal % 3600) / 60);
-    const secHead = (title, more) => '<div class="mp-head"><h2>' + title + '</h2>' + (more || '') + '</div>';
-    const moreLink = (label, route) => '<button type="button" class="mp-more" data-route="' + route + '">' + label + chev() + '</button>';
-
-    let html = '<section class="mp-sec first">' + secHead('继续收听', moreLink('全部', 'history')) +
-      (continuing.length
-        ? '<div class="mp-hscroll">' + continuing.map((p) => {
-          const s = showById(p.key);
-          const pct = p.d ? Math.min(100, Math.round((p.t / p.d) * 100)) : 0;
-          const left = p.d ? Math.max(1, Math.round((p.d - p.t) / 60)) : 0;
-          const ep = epsOf(p.key).find((e) => e.title === p.title) || epsOf(p.key)[0];
-          return '<div class="mp-hero" data-open-episode data-key="' + p.key + '" data-ep="' + (ep ? ep.id : '') + '">' +
-            '<div class="mp-hero-top">' + art(s, 'mp-hero-art', 26) +
-            '<div class="mp-hero-txt"><span class="mp-hero-show">' + esc(s.name) + '</span>' +
-            '<div class="mp-hero-title">' + esc(p.title) + '</div></div></div>' +
-            '<div class="mp-hero-prog"><div class="mp-prog"><i style="width:' + pct + '%"></i></div>' +
-            '<span>' + (left ? '剩 ' + left + ' 分钟' : '已听完') + '</span></div>' +
-            '<div class="mp-hero-act">' +
-            '<button type="button" class="mp-btn primary" data-play-episode data-key="' + p.key + '" data-ep="' + (ep ? ep.id : '') + '">' + playIco() + '继续播放</button>' +
-            '<button type="button" class="mp-btn soft" data-read-episode="1" data-key="' + p.key + '" data-ep="' + (ep ? ep.id : '') + '">读文字稿</button>' +
-            '</div></div>';
-        }).join('') + '</div>'
-        : '<p class="mp-empty">还没有收听记录；订阅后新单集会出现在这里。</p>') + '</section>';
-
-    html += '<section class="mp-sec">' + secHead('今日新单集', S.inbox.length ? moreLink('收件箱 ' + S.inbox.length, 'inbox') : '') +
-      (recent.length ? '<div class="mp-rows">' + recent.slice(0, 5).map((it) =>
-        '<div class="mp-row" data-open-episode data-key="' + it.show.id + '" data-ep="' + it.ep.id + '">' + art(it.show, 'mp-art', 20) +
-        '<div class="mp-row-main"><span class="mp-row-t">' + esc(it.ep.title) + '</span>' +
-        '<span class="mp-row-s">' + esc(it.show.name) + ' · ' + esc(it.ep.ago) + '</span></div>' +
-        '<span class="mp-rowsep">' + fmt(it.ep.dur) + '</span></div>').join('') + '</div>'
-        : '<p class="mp-empty">订阅节目的最近更新会出现在这里。</p>') + '</section>';
-
-    html += '<section class="mp-sec">' + secHead('接下来播放', S.queue.length ? moreLink('队列 ' + S.queue.length, 'queue') : '') +
-      (S.queue.length ? '<div class="mp-hscroll">' + S.queue.map((it) => {
-        const s = showById(it.key);
-        return '<button type="button" class="mp-qcard" data-open-episode data-key="' + it.key + '" data-ep="' + it.ep + '">' +
-          art(s, 'mp-ql-art', 24) + '<span class="mp-q-t">' + esc(it.title) + '</span>' +
-          '<span class="mp-q-m">' + mpDur(it.duration) + '</span></button>';
-      }).join('') + '</div>'
-        : '<p class="mp-empty">队列是空的。在播客或单集页点「＋ 队列」。</p>') + '</section>';
-
-    html += '<section class="mp-sec">' + secHead('本周收听', weekTotal ? moreLink('详情', 'stats') : '') +
-      (weekTotal ? '<div class="mp-week"><div class="mp-week-nums"><div class="mp-week-big">' + wh + '<small>小时</small>' + wm + '<small>分</small></div>' +
-        '<div class="mp-week-sub">连续收听 7 天</div></div><div class="mp-week-bars">' +
-        week.map((d) => '<div><i' + (d.on ? ' class="on"' : '') + ' style="height:' + Math.max(3, Math.round(d.sec / maxDay * 34)) + 'px"></i><span>' + d.label + '</span></div>').join('') +
-        '</div></div>' : '<p class="mp-empty">听过的单集会计入本周统计。</p>') + '</section>';
-
-    html += '<section class="mp-sec">' + secHead('为你推荐', recs.length ? '<button type="button" class="mp-more mp-refresh" data-act="toast" data-arg="换一批">' + icon('refresh') + '换一批</button>' : '') +
-      (recs.length ? '<div class="mp-hscroll">' + recs.map((s) =>
-        '<div class="mp-rec"><div class="mp-rec-top">' + art(s, 'mp-rec-art', 20) +
-        '<div class="mp-rec-txt"><div class="mp-rec-t">' + esc(s.name) + '</div>' +
-        '<div class="mp-rec-s">' + esc(s.cat) + '</div></div></div>' +
-        '<div class="mp-rec-d">' + esc(s.host) + ' · ' + esc(s.freq) + '</div>' +
-        '<div class="mp-rec-foot"><span>' + epsOf(s.id).length + ' 集</span>' +
-        '<button type="button" class="mp-btn soft' + (S.subs[s.id] ? ' on' : '') + '" data-sub-toggle="' + s.id + '">' + (S.subs[s.id] ? '已订阅' : '订阅') + '</button></div></div>').join('') + '</div>'
-        : '<p class="mp-empty">所有内置节目都已订阅。</p>') + '</section>';
-
-    return shell(html, {
-      header: header({ title: '首页', sub: '12月6日 周日', segs: [], acts: '<button type="button" class="mt-ib" data-route="search" aria-label="搜索">' + icon('search') + '</button>' }),
     });
   }
 
@@ -845,9 +891,10 @@
         '<button type="button" data-route="downloads"><span class="me-qi">' + icon('download') + '</span><span>下载</span>' + cnt(0) + '</button>' +
       '</div>' +
       /* 原型底栏是三段（播客 / 电台 / 搜索），真机的首页 / 播客库 / 发现 因此没有一级入口。
-         这里补一组「浏览」，保证每个页面都能从界面上走到（不是只能靠演示板）。 */
+         这里补一组「浏览」，保证每个页面都能从界面上走到（不是只能靠演示板）。
+         「首页」就是封面墙本身：data-wall-home 会跳过网格/列表形态直接回墙。 */
       '<div class="me-sec"><h2>浏览</h2>' +
-        row('home', 'home', '首页') +
+        '<button type="button" class="me-row" data-wall-home>' + icon('home') + '<span>首页</span><i aria-hidden="true">›</i></button>' +
         row('library', 'library', '播客库') +
         row('discover', 'chart', '发现') + '</div>' +
       '<div class="me-sec"><h2>资料</h2>' +
@@ -1667,6 +1714,18 @@
       { ic: 'back15', name: '快退 15 秒', val: '默认' }, { ic: 'back15', name: '快退 30 秒' },
       { ic: 'next', name: '快进 30 秒', val: '默认' }, { ic: 'next', name: '快进 45 秒' },
     ] }),
+    /* 首页 hero 格的「全部」：旧首页的继续收听列表，点一行从那个位置续播 */
+    continue: () => ({ title: '继续收听', rows: continueList().map((c) => ({
+      ic: 'play',
+      name: c.show.name + ' · ' + c.p.title,
+      val: c.left ? '剩 ' + c.left + ' 分钟' : '已听完',
+      run: () => {
+        const eps = epsOf(c.p.key);
+        const i = Math.max(0, eps.findIndex((e) => c.ep && e.id === c.ep.id));
+        S.playing = { show: c.p.key, ep: i, t: c.p.t, playing: true };
+        S.radio = null; S.sheet2 = null; S.pcOpen = true; S.rdOpen = false; S.route = 'lyrics';
+      },
+    })), hint: '进度存在本机；点一行从上次停下的位置接着放。' }),
     addrss: () => ({ title: '添加订阅', field: { placeholder: '粘贴 RSS 地址或节目链接', value: '' }, rows: [
       { ic: 'plus', name: '订阅这个地址', run: () => { toast('订阅请求已提交（原型不链接网络）'); S.sheet2 = null; } },
       { ic: 'download', name: '从 OPML 导入' },
@@ -1823,7 +1882,8 @@
         '<button type="button" data-quick="downloads">下载</button>' +
       '</div>' +
       '<div class="msheet-group"><div class="msheet-gtitle">浏览</div><nav class="nav">' +
-        dest('home', '首页', 'home') + dest('library', '播客库', 'library') +
+        '<button type="button" data-wall-home><svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-home"/></svg>首页</button>' +
+        dest('library', '播客库', 'library') +
         dest('discover', '发现', 'chart') + dest('radio', '电台', 'radio') + '</nav></div>' +
       '<div class="msheet-group"><div class="msheet-gtitle">收听</div><nav class="nav">' +
         dest('inbox', '收件箱', 'inbox') + dest('queue', '播放队列', 'queue') + dest('history', '收听历史', 'history') +
@@ -1859,7 +1919,7 @@
   /* ---------- 路由表 ---------- */
   const ROUTES = {
     wall: wallScreen, library: libraryScreen, radio: radioScreen,
-    home: homeScreen, discover: discoverScreen, me: meScreen,
+    discover: discoverScreen, me: meScreen,
     settings: () => (S.setPane ? settingsPaneScreen() : settingsScreen()),
     show: showScreen, episode: episodeScreen, station: stationScreen,
     video: videoScreen, plugin: pluginScreen,
@@ -1916,7 +1976,7 @@
         /* 只在「已经停在这个路由」时收起；不动 libView（形态是固定的） */
         if (S.dock === 'tabs' && S.route === arg) { S.dock = 'compact'; break; }
         S.route = arg === 'wall' ? 'wall' : arg; S.arg = null; break;
-      case 'seg': S.seg = arg; break;
+      case 'seg': S.wseg = arg === 'new' ? 'new' : 'all'; S.seg = arg === 'new' ? 'shows' : arg; break;
       case 'rseg': S.rseg = arg; break;
       case 'scope': S.scope = arg; break;
       case 'dock': S.dock = S.dock === 'tabs' ? 'compact' : 'tabs'; break;
@@ -1952,6 +2012,16 @@
     const d = el.dataset;
     /* 开关本身单独挂 data-tog：点在滑块上时 closest 命中的是它，不是外面那行 */
     if (d.tog) { S.tog[d.tog] = !S.tog[d.tog]; paint(); return true; }
+    /* ---- 封面墙（首页）两个专用入口 ---- */
+    /* 「首页」入口：不管当前停在网格/列表，都回到墙本身并把 hero 格放回首屏 */
+    if (d.wallHome !== undefined) {
+      S.libView = 'wall'; S.route = 'wall'; S.arg = null;
+      S.sheet = false; S.sheet2 = null;
+      const p = wallPark(); S.wall.x = p.x; S.wall.y = p.y;
+      paint(); return true;
+    }
+    /* 「↩ 继续收听」：把墙移回 hero 格（拖动/缩放之后） */
+    if (d.wallRecenter !== undefined) { panWallHome(); return true; }
     /* ---- 底栏长按二级菜单 ---- */
     if (d.dockmenuClose != null) { S.dockMenu = null; paint(); return true; }
     if (d.dockmenuAct) { dockMenuAct(d.dockmenuAct); paint(); return true; }
@@ -2034,9 +2104,11 @@
     if (d.playEpisode !== undefined) {
       const list = epsOf(d.key);
       const i = Math.max(0, list.findIndex((e) => e.id === d.ep));
-      S.playing = { show: d.key, ep: i, t: 0, playing: true };
+      /* 续播入口（首页 hero 格）带 data-t：从上次停下的位置接着放 */
+      S.playing = { show: d.key, ep: i, t: Number(d.t) || 0, playing: true };
       S.radio = null; S.pcOpen = true;
-      if (S.route === 'live') S.route = 'lyrics';
+      /* 播放器是覆盖层，原型画在文字稿屏里；视频屏的播放键不跳走 */
+      if (S.route !== 'video') { S.route = 'lyrics'; S.rdOpen = false; }
       paint(); return true;
     }
     if (d.podPlay) {
@@ -2136,8 +2208,8 @@
 
   /* ---------- 演示板装配 ---------- */
   const FRAMES = [
-    { id: 'wall', cap: '播客 · 封面墙', sub: '二维无限（原型决策）：用 .mp-pcell + data-open-podcast', st: { route: 'wall', seg: 'shows', dock: 'compact' } },
-    { id: 'wall-far', cap: '播客 · 拖到远处', sub: '偏移 (−2400, −3100)，内容仍是同一套函数', st: { route: 'wall', seg: 'shows', wall: { x: -2400, y: -3100, z: 1 } } },
+    { id: 'wall', cap: '播客 · 封面墙（首页）', sub: '二维无限（原型决策）：2 栏 hero 格＝继续收听，点格子进详情', st: { route: 'wall', seg: 'shows', dock: 'compact' } },
+    { id: 'wall-far', cap: '播客 · 拖到远处', sub: '偏移 (−2400, −3100)：hero 不在屏上，底部浮出「↩ 继续收听」', st: { route: 'wall', seg: 'shows', wall: { x: -2400, y: -3100, z: 1 } } },
     { id: 'wall-zoom-in', cap: '播客 · 镜头 2 栏', sub: '固定档位：捏合松手吸附，锚点下还是同一张封面', st: { route: 'wall', seg: 'shows', wall: { x: 0, y: -52, z: 2 } } },
     { id: 'wall-zoom-out', cap: '播客 · 镜头 6 栏', sub: '同一套 4 栏拼贴，镜头只改格子边长', st: { route: 'wall', seg: 'shows', wall: { x: 0, y: -52, z: 4 / 6 } } },
     { id: 'radio-zoom-in', cap: '电台 · 镜头 3 栏', sub: '电台墙同一套镜头档位', st: { route: 'radio', rseg: 'all', wall: { x: 0, y: -52, z: 4 / 3 } } },
@@ -2145,7 +2217,7 @@
     { id: 'library-list', cap: '播客库 · 列表视图', sub: 'data-libview 切过去', st: { route: 'library', libView: 'list' } },
     { id: 'radio', cap: '电台 · 封面墙', sub: '与播客同一面墙：满铺台标封面 + 1/2 格拼贴 + 顶栏分类 chip', st: { route: 'radio', rseg: 'all' } },
     { id: 'radio-live', cap: '电台 · 正在直播', sub: '在听的那格：徽标薄荷环 + 台名后红点 + 右下音柱（data-radio-row）', st: { route: 'radio', radio: 'bbc' } },
-    { id: 'home', cap: '首页', sub: '继续收听 / 今日新单集 / 接下来播放 / 本周收听 / 为你推荐', st: { route: 'home' } },
+    { id: 'wall-new', cap: '播客 · 今日新单集', sub: '顶栏「新 N」＝只看有更新的节目，进来是未读单集清单', st: { route: 'wall', seg: 'shows', wseg: 'new' } },
     { id: 'discover', cap: '发现', sub: '8 分类 chip + 排行榜横滑 + 精选合集 + 本站目录', st: { route: 'discover' } },
     { id: 'me', cap: '我的', sub: '本月卡 + 4 瓦片 + 4 组行 + 全部功能', st: { route: 'me' } },
     { id: 'sheet', cap: '全部功能面板', sub: '3 快捷 + 3 组 16 项 + 插件 + 添加 RSS', st: { route: 'me', sheet: true } },
@@ -2166,9 +2238,9 @@
     { id: 'bookmarks', cap: '书签', sub: '引用卡 .mp-ncard + data-resume，点一条回到原文位置', st: { route: 'bookmarks' } },
     { id: 'notes', cap: '笔记', sub: '引用卡：引用 / 译句 / 出处，卡片本身可点', st: { route: 'notes' } },
     { id: 'dock-tabs', cap: '底栏三段展开', sub: '播客 / 电台 / 搜索（原型决策：真机是五项）', st: { route: 'wall', dock: 'tabs' } },
-    { id: 'small-wall', cap: '360×640 · 封面墙', sub: '格子 85.5pt', st: { device: 'small', route: 'wall', seg: 'shows' }, size: [360, 640], scale: 0.6 },
+    { id: 'small-wall', cap: '360×640 · 封面墙', sub: '格子 85.5pt；hero 格同样停在首屏顶部', st: { device: 'small', route: 'wall', seg: 'shows' }, size: [360, 640], scale: 0.6 },
     { id: 'small-lyrics', cap: '360×640 · 文字稿', sub: '句子降到 22pt', st: { device: 'small', route: 'lyrics' }, size: [360, 640], scale: 0.6 },
-    { id: 'small-home', cap: '360×640 · 首页', sub: 'hero 卡收窄', st: { device: 'small', route: 'home' }, size: [360, 640], scale: 0.6 },
+    { id: 'small-new', cap: '360×640 · 今日新单集', sub: '新 N 筛选在窄屏同样成立', st: { device: 'small', route: 'wall', seg: 'shows', wseg: 'new' }, size: [360, 640], scale: 0.6 },
   ];
 
   function buildGallery() {
@@ -2323,6 +2395,9 @@
     host.dataset.density = densityOf(g.cell);
     host.dataset.center = coverAt(kind, g.W / 2, g.H / 2) || '';
     host.innerHTML = wallCells(kind);
+    /* 拖远之后「↩ 继续收听」才浮出来；每帧更新，停下来那一刻就是终态 */
+    const chip = document.querySelector('.phone .wall-recenter');
+    if (chip) chip.hidden = heroVisible();
   }
 
   let lastSnap = null;
@@ -2420,9 +2495,10 @@
     };
     params.forEach((v, k) => { if (k !== 'q' && k !== '_t') kv[k.toLowerCase()] = v; });
     (params.get('q') || '').split('&').filter(Boolean).forEach(eat);
-    if (kv.route) S.route = kv.route === 'radiowall' ? 'radio' : kv.route; /* 旧链接兼容：台标墙已是 radio 本体 */
+    if (kv.route) S.route = kv.route === 'radiowall' ? 'radio' : kv.route === 'home' ? 'wall' : kv.route; /* 旧链接兼容：removed 的 home 折回封面墙 */
     if (kv.arg) S.arg = kv.arg;
     if (kv.seg) S.seg = kv.seg;
+    if (kv.wseg) S.wseg = kv.wseg; /* 封面墙筛选：all / new */
     if (kv.rseg) S.rseg = kv.rseg;
     if (kv.dock) S.dock = kv.dock;
     if (kv.dockmenu) S.dockMenu = kv.dockmenu; /* 直达二级菜单：library / search / pill */
@@ -2434,6 +2510,12 @@
     if (kv.libview) S.libView = kv.libview;
     /* route=library 是上一版的独立路由，现在并入 wall + 网格形态，老链接照样能用 */
     if (S.route === 'library') { if (!kv.libview) S.libView = 'grid'; S.route = 'wall'; }
+    /* 封面墙就是首页：首次落地把 hero 格停在顶栏下方，第一屏就是「继续收听」。
+       FRAMES 里的显式偏移（wall-far / wall-zoom）在 buildGallery 里覆盖它。 */
+    if (S.route === 'wall' && S.libView === 'wall') {
+      const p = wallPark();
+      S.wall.x = p.x; S.wall.y = p.y;
+    }
     if (kv.libchip) S.libChip = kv.libchip;
     if (kv.rdtab) S.rdTab = kv.rdtab;
     if (kv.rdopen) S.rdOpen = kv.rdopen === '1';
@@ -2466,7 +2548,7 @@
            只做一件事：收起菜单，并吞掉这次点击——不再顺手触发底下的按钮。
            这与系统 popover 一致：先关层，再点一下才轮到页面。 */
         if (S.dockMenu && !inMenu) { S.dockMenu = null; paint(); return; }
-        const el = e.target.closest('[data-route],[data-open-podcast],[data-open-episode],[data-play-episode],[data-pod-play],[data-read-episode],[data-queue-episode],[data-remove-queue],[data-fav-episode],[data-sub-toggle],[data-pod-filter],[data-libchip],[data-libview],[data-discchip],[data-radio-row],[data-radio-hero],[data-radio-play],[data-radio-fav],[data-mtchap],[data-mtpc-close],[data-mtpc-toggle],[data-mtpc-prev],[data-mtpc-next],[data-mtpc-back],[data-mtpc-forward],[data-mtpc-action],[data-pcs],[data-pcs-close],[data-rd-collapse],[data-rd-tab],[data-rd-seek],[data-resume],[data-setpane],[data-setrow],[data-settings-anchor],[data-stday],[data-ms-tab],[data-ms-run],[data-ms-del],[data-ms-back],[data-ms-cancel],[data-inbox-played],[data-inbox-remove],[data-mobile-more],[data-msheet-close],[data-quick],[data-mt-onboard],[data-act],[data-mtadd],[data-offline-episode],[data-copy-link],[data-rd-find],[data-rd-type],[data-rd-more],[data-mtpc-more],[data-sheet2],[data-sheet2-close],[data-sheet-act],[data-tog],[data-chart-open],[data-chart-close],[data-chart-region],[data-chart-tab],[data-chart-sub],[data-line-close],[data-line-act],[data-dl-add],[data-dl-clear],[data-dl-remove],[data-local-batch],[data-local-del],[data-action],[data-dockmenu-close],[data-dockmenu-act]');
+        const el = e.target.closest('[data-route],[data-open-podcast],[data-open-episode],[data-play-episode],[data-pod-play],[data-read-episode],[data-queue-episode],[data-remove-queue],[data-fav-episode],[data-sub-toggle],[data-pod-filter],[data-libchip],[data-libview],[data-discchip],[data-radio-row],[data-radio-hero],[data-radio-play],[data-radio-fav],[data-mtchap],[data-mtpc-close],[data-mtpc-toggle],[data-mtpc-prev],[data-mtpc-next],[data-mtpc-back],[data-mtpc-forward],[data-mtpc-action],[data-pcs],[data-pcs-close],[data-rd-collapse],[data-rd-tab],[data-rd-seek],[data-resume],[data-setpane],[data-setrow],[data-settings-anchor],[data-stday],[data-ms-tab],[data-ms-run],[data-ms-del],[data-ms-back],[data-ms-cancel],[data-inbox-played],[data-inbox-remove],[data-mobile-more],[data-msheet-close],[data-quick],[data-mt-onboard],[data-act],[data-mtadd],[data-offline-episode],[data-copy-link],[data-rd-find],[data-rd-type],[data-rd-more],[data-mtpc-more],[data-sheet2],[data-sheet2-close],[data-sheet-act],[data-tog],[data-chart-open],[data-chart-close],[data-chart-region],[data-chart-tab],[data-chart-sub],[data-line-close],[data-line-act],[data-dl-add],[data-dl-clear],[data-dl-remove],[data-local-batch],[data-local-del],[data-action],[data-wall-home],[data-wall-recenter],[data-dockmenu-close],[data-dockmenu-act]');
         if (!el) return;
         if (delegate(el)) return;
       });

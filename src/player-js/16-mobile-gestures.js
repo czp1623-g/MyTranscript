@@ -10,6 +10,8 @@
 // `.mp-lrow / .mp-ncard / .mp-qrow`，一个都命中不了；动作按钮 `[data-bookmark-remove]` /
 // `[data-dl-remove]` 全仓库也没有渲染方，等于纯死代码。
 
+import { playTarget } from './05-transport-transcript-nav.js';
+
 export function initMobileGestures() {
   const isMobileUI = () => document.documentElement.dataset.ui === 'mobile';
   const onPlayerPage = () => String(location.hash || '').indexOf('#/player') === 0;
@@ -25,6 +27,13 @@ export function initMobileGestures() {
     if (!el || !el.dataset.key || !el.dataset.ep) return;
     const key = el.dataset.key;
     const ep = el.dataset.ep;
+    /* 这一集已经确定播不了（本地文件被移走、节目退订…）：10 层的委托已经给过
+       「打不开」的 toast，别再把用户推进一个停在 00:00 的播放页再弹回来。
+       只读 playTarget 的结果，不在这里重复提示。 */
+    try {
+      const target = playTarget(key, ep);
+      if (target && target.ok === false) return;
+    } catch (err) {}
     setTimeout(() => {
       if (onPlayerPage()) return;
       location.hash = '#/player/' + encodeURIComponent(key) + '/' + encodeURIComponent(ep);

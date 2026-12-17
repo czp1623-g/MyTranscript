@@ -687,20 +687,64 @@ function mobileTokenBridge(css) {
     }
     return null;
   };
-  const mix = (color, pct) => {
-    const fg = rgbOf(color);
-    const back = rgbOf(base);
-    if (!fg || !back) return 'color-mix(in srgb, ' + color + ' ' + pct + '%, ' + base + ')';
-    // 前景自带 alpha（rgba 强调色很常见）先按底色压平，避免混出半透明结果
-    const flat = fg[3] >= 1 ? fg : [
-      fg[0] * fg[3] + back[0] * (1 - fg[3]),
-      fg[1] * fg[3] + back[1] * (1 - fg[3]),
-      fg[2] * fg[3] + back[2] * (1 - fg[3]),
-      1,
+  const rawBase = rgbOf(base) || [16, 16, 20, 1];
+  // 底色基本是 #rrggbb；万一自带 alpha，按压在白底算（对浅色主题最保守）。
+  const baseFlat = [
+    rawBase[0] * rawBase[3] + 255 * (1 - rawBase[3]),
+    rawBase[1] * rawBase[3] + 255 * (1 - rawBase[3]),
+    rawBase[2] * rawBase[3] + 255 * (1 - rawBase[3]),
+  ];
+  // 带 alpha 的前景色先按页面底压平，混出来的结果才是不透明 rgb()。
+  const flatOf = value => {
+    const c = rgbOf(value);
+    if (!c) return null;
+    if (c[3] >= 1) return [c[0], c[1], c[2]];
+    return [
+      c[0] * c[3] + baseFlat[0] * (1 - c[3]),
+      c[1] * c[3] + baseFlat[1] * (1 - c[3]),
+      c[2] * c[3] + baseFlat[2] * (1 - c[3]),
     ];
+  };
+  const rgbCss = c => 'rgb(' + c.map(n => Math.round(n)).join(', ') + ')';
+  const lum = c => {
+    const f = v => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const contrast = (a, b) => {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const mixNum = (from, pct) => {
+    const f = flatOf(from) || baseFlat;
     const t = Math.max(0, Math.min(100, pct)) / 100;
-    const ch = i => Math.round(flat[i] * t + back[i] * (1 - t));
-    return 'rgb(' + ch(0) + ', ' + ch(1) + ', ' + ch(2) + ')';
+    return [0, 1, 2].map(i => f[i] * t + baseFlat[i] * (1 - t));
+  };
+  const mix = (color, pct) => (flatOf(color)
+    ? rgbCss(mixNum(color, pct))
+    : 'color-mix(in srgb, ' + color + ' ' + pct + '%, ' + base + ')');
+  const inkFlat = flatOf(ink) || (lum(baseFlat) > 0.4 ? [12, 12, 14] : [244, 244, 248]);
+  // 桥自己产出的三级面：文字对比度按「最差的那个面」算，卡片/浮层上的说明行才不塌。
+  const planes = [baseFlat, mixNum(ink, 4), mixNum(ink, 8), mixNum(ink, 12)];
+  const worstOn = (c, backs) => Math.min.apply(null, backs.map(b => contrast(c, b)));
+  /* 不达标的文字往 --ink 方向二分混：暗色主题提亮、浅色主题压深，只混到刚好达标，
+     尽量保住主题原本的层级观感。包写死的 rgba(255,255,255,0.44) 这类也走这条路；
+     解析不出来（var(--m3-xxx)）就返回 null，交给包自己负责。 */
+  const ensure = (color, target, backs) => {
+    const start = flatOf(color);
+    if (!start) return null;
+    const bgList = backs || planes;
+    const at = t => [0, 1, 2].map(i => start[i] * (1 - t) + inkFlat[i] * t);
+    if (worstOn(start, bgList) >= target) return rgbCss(start);
+    if (worstOn(at(1), bgList) < target) return rgbCss(at(1));
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 16; k++) {
+      const mid = (lo + hi) / 2;
+      if (worstOn(at(mid), bgList) >= target) hi = mid; else lo = mid;
+    }
+    return rgbCss(at(hi));
   };
   const rows = [];
   if (bg) rows.push('--bg:' + bg);
@@ -713,11 +757,23 @@ function mobileTokenBridge(css) {
     rows.push('--line-strong:' + mix(ink, 22));
   }
   if (bg) rows.push('--on-primary:' + bg);
-  if (muted) rows.push('--on-surface-variant:' + muted);
+  // 二级文字（卡片副标题 / 芯片 / 搜索框占位）：AA 之上留一档 5.4:1。
+  const soft = muted ? ensure(muted, 5.4) : null;
+  if (soft) rows.push('--on-surface-variant:' + soft);
+  /* 三级文字（说明行 / 时长 / 章节号 / 进度时间）基础层一律写 --variant。
+     这一条原来漏了：暗色包在手机上整片落回基线 rgb(111,108,103)，
+     实测 liquid-glass 3.79 / mono-tech 3.81 / surveillance 3.73 / folia-poster 3.85。 */
+  const variantSource = packVar(source, 'variant') || packVar(source, 'dim') || muted;
+  const dim = variantSource ? ensure(variantSource, 4.8) : null;
+  if (dim) rows.push('--variant:' + dim);
   if (line) rows.push('--line:' + line);
   if (accent) {
     rows.push('--accent:' + accent);
-    rows.push('--accent-ink:' + accent);
+    /* --accent-ink 是「压在 accent-container 上的强调文字」（.chip.active /
+       .mp-link / 设置页返回条），同时也当链接色压在 --bg 上：两处都要 ≥4.8。
+       原来直接等于 --accent，glass2 的 #3356ff 压 16% 自身容器只有 3.71:1。 */
+    const accentInk = ensure(accent, 4.8, planes.concat([mixNum(accent, 16)])) || accent;
+    rows.push('--accent-ink:' + accentInk);
     rows.push('--accent-container:' + mix(accent, 16));
   }
   // :where() 把属性选择器的权重清零，桥只和 :root 打平（同为 0 权重），

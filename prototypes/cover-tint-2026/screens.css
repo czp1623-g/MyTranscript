@@ -259,6 +259,83 @@
 /* 现在播的那档：默认收起，只有 big 档（2/3 栏）才画 */
 .wall [data-wall].mp-rrow .mp-rnow { display: none; }
 
+/* ---------- 首页 hero 格：墙上的「继续收听」 ----------
+   整格是一张 2 栏宽的卡：封面铺底 + 上下暗渐变，字压在上面；
+   点整格续播，右上角「全部」开继续收听浮层（旧首页那条横滑列表）。
+   只在原型里生效：真机的首页继续收听是 .mp-hero 卡片。 */
+.wall [data-wall].mp-herocell { color: #fff; }
+.wall [data-wall].mp-herocell .mp-cell-wrap { overflow: hidden; border-radius: var(--ct-r-xs); }
+.wall [data-wall].mp-herocell .mp-cell-art { position: absolute; inset: 0; }
+.wall [data-wall].mp-herocell .mp-cell-wrap::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.1) 40%, rgba(0, 0, 0, 0.62) 100%);
+}
+.wall [data-wall].mp-herocell:active .mp-cell-wrap { transform: scale(0.98); }
+.mp-herocell-body {
+  position: absolute; z-index: 1; inset: 0; padding: 8px 38px 8px 10px;
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+}
+.mp-herocell-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mp-herocell-kicker {
+  font-size: max(9px, calc(9px * var(--wz, 1))); font-weight: 800; letter-spacing: var(--ls-wide);
+  color: #fff; white-space: nowrap;
+}
+.mp-herocell-more {
+  position: relative; flex: none; width: 44px; height: 32px; margin: -9px -4px -9px 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 1px;
+  padding: 0; border: 0; background: none; color: #fff; font: inherit;
+  font-size: max(9px, calc(9px * var(--wz, 1))); font-weight: 700; line-height: 1;
+  cursor: pointer;
+}
+/* 视觉只有一颗 20pt 的小胶囊，命中区撑到 44×32（手指按得中，不挤标题） */
+.mp-herocell-more::before {
+  content: ''; position: absolute; z-index: -1; left: 0; right: 0; top: 50%; translate: 0 -50%;
+  height: 20px; border-radius: 999px; background: rgba(255, 255, 255, 0.18);
+}
+.mp-herocell-more .mp-ic { width: 10px; height: 10px; }
+.mp-herocell-title {
+  font-size: max(11px, calc(11px * var(--wz, 1))); font-weight: 800; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff;
+}
+.mp-herocell-show {
+  font-size: max(9px, calc(9px * var(--wz, 1))); color: rgba(255, 255, 255, 0.82);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mp-herocell-meta { margin-top: auto; display: flex; align-items: center; gap: 8px; }
+.mp-herocell-prog { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.3); overflow: hidden; }
+.mp-herocell-prog > i { display: block; height: 100%; border-radius: 2px; background: #fff; }
+.mp-herocell-meta em {
+  flex: none; font-style: normal; font-size: max(9px, calc(9px * var(--wz, 1)));
+  color: rgba(255, 255, 255, 0.88); font-variant-numeric: tabular-nums;
+}
+.mp-herocell-play {
+  position: absolute; z-index: 2; right: 10px; top: 50%; translate: 0 -50%;
+  width: max(24px, calc(26px * var(--wz, 1))); height: max(24px, calc(26px * var(--wz, 1)));
+  border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38);
+  color: #fff;
+}
+.mp-herocell-play .mp-ic { width: 60%; height: 60%; }
+/* tiny 档（8 栏、格子 48pt）：只留「继续收听 + 剩 N 分钟 + 全部」，标题和播放图标会互相压 */
+.wall-cells[data-density="tiny"] .mp-herocell-title,
+.wall-cells[data-density="tiny"] .mp-herocell-show,
+.wall-cells[data-density="tiny"] .mp-herocell-play { display: none; }
+
+/* 「↩ 继续收听」：hero 格不在视口里时浮在底栏上方 */
+.wall-recenter {
+  position: absolute; z-index: 45; left: 50%; bottom: 96px; translate: -50% 0;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 8px 13px; border: 0; border-radius: 999px;
+  background: var(--glass); color: var(--ct-t1);
+  -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-2);
+  font: inherit; font-size: var(--fs-3); font-weight: 700; cursor: pointer;
+  animation: dmFade 140ms linear both;
+}
+.wall-recenter[hidden] { display: none; }
+.wall-recenter .mp-ic { width: 14px; height: 14px; }
+
 /* ---------- 编辑卡：重复格换排版 ----------
    14 个节目撑不满一面无限墙，同一张封面必然重复。按位置哈希挑出约 1/5 的格子，
    把封面换成一块「版面」：分类 / 节目名 / 最新一集 / 时长。

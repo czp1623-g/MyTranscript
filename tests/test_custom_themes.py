@@ -298,7 +298,8 @@ class CustomThemeTests(unittest.TestCase):
         packs = json.loads(defaults[defaults.index("["):defaults.rindex("]") + 1])
         slugs = [pack["slug"] for pack in packs]
         self.assertEqual(slugs, ["liquid-glass", "glass2", "minimal-maxi", "mono-tech",
-                                 "surveillance", "folia-poster", "celadon", "glass-record"],
+                                 "surveillance", "folia-poster", "celadon", "glass-record",
+                                 "cover-tint"],
                          "随包主题顺序/数量不对")
         for pack in packs:
             if pack.get("mobileOnly"):

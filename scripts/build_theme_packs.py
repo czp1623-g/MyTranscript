@@ -25,6 +25,7 @@ ORDER = [
     "folia-poster",
     "celadon",
     "glass-record",
+    "cover-tint",
 ]
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")

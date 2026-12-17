@@ -19,6 +19,10 @@ python scripts/check_layers.py || { echo 'FAIL scripts/check_layers.py'; fail=1;
 python scripts/check_arch.py   || { echo 'FAIL scripts/check_arch.py';   fail=1; }
 
 echo ''
+echo '=== 主题 1:1（原型 CSS 规格核对）==='
+python scripts/check_cover_tint_parity.py --strict || { echo 'FAIL scripts/check_cover_tint_parity.py'; fail=1; }
+
+echo ''
 echo '=== Python 单测 ==='
 py_total=0
 py_fail=0

@@ -3276,12 +3276,24 @@ async function importLocalFolder() {
     showToast('导入失败：' + (err && err.message ? err.message : err), 'warn');
   }
 }
-function renderVideo() {
-  const videos = app.local.filter(ep => ep.kind === 'video');
-  const local = videos.find(item => item.id === state.videoId) || videos[0];
-  
+/* 视频页当前该播哪一条：内存里的选择优先，其次上次播放记录，最后列表第一条。
+   上次记录如果指向本地文件，必须回到 `app.local` 里重新核一遍——文件被删/换了路径后
+   不能再拿旧标题硬播，否则页面会停在一个「Studio Session / 这个本地视频文件不见了」的
+   死状态（截图 app18-video-data.png 就是这个）。 */
+function currentVideoEp() {
+  const videos = (app.local || []).filter(item => item.kind === 'video');
+  const local = videos.find(item => item.id === state.videoId) || videos[0] || null;
   const saved = state.videoEp || readJSON('myt-video-ep', null);
-  const ep = saved || local;
+  if (!saved) return local;
+  if (!saved.localPath) return saved;
+  const hit = videos.find(item => item.id === saved.id ||
+    (item.localPath && item.localPath === saved.localPath));
+  if (hit) return Object.assign({}, saved, hit);
+  return local;
+}
+
+function renderVideo() {
+  const ep = currentVideoEp();
   const video = $('localVideo');
   if (!ep) {
     $('videoSub').textContent = '没有可播放的视频';
@@ -3296,6 +3308,17 @@ function renderVideo() {
   const src = ep.localPath && host() && typeof host().asset === 'function'
     ? host().asset(ep.localPath)
     : (proxied || direct);
+  /* 没有源就不要写 src=''：这个值会被浏览器解析成当前页面地址，触发 error
+     再弹「这个本地视频文件不见了」。清掉旧源、停掉识别就够了。 */
+  if (!src) {
+    if (video.dataset.src) {
+      stopVideoAsr();
+      video.removeAttribute('src');
+      video.load();
+    }
+    video.dataset.src = '';
+    return;
+  }
   if (video.dataset.src !== src) {
     stopVideoAsr();
     video.dataset.src = src;
@@ -4324,5 +4347,5 @@ function syncTranslateSettings() {
   else if (!TR.on) trStatus('未开启', false);
   else if (!trReady()) trStatus('还缺 API Key', true);
 }
-export { CATEGORY_LABELS, LISTEN_APPEARANCE, LISTEN_CONTINUE, TR, TR_CACHE, TR_DEFAULTS, TR_KEY, addToQueue, applyRoute, categoryLabel, coverageHTML, enhanceClickableRows, episodeRowHTML, filterCatalogShows, fmtHours, idxSearch, importLocalFolder, inboxEpisode, openPlayerRoute, podCardHTML, primaryCategory, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderEpisode, renderFavorites, renderHistory, renderHome, renderInbox, renderLibrary, renderListenGroup, renderListening, renderLocal, renderNotes, renderPage, renderPodcast, renderQueue, renderSearch, renderSettings, renderStats, renderVideo, saveQueue, searchIndex, searchTab, setSearchTab, showCategories, showCategoryText, showLanguageLabel, syncDiscoverControls, syncTranslateSettings, trBatch, trConfig, trLastErrorAt, trNative, trNoteError, trPrimeCues, trReady, trSave, trStatus, trText, transcriptCoverage, updateDocumentTitle };
-registerLayer('07-routes-pages', { CATEGORY_LABELS, LISTEN_APPEARANCE, LISTEN_CONTINUE, TR, TR_CACHE, TR_DEFAULTS, TR_KEY, addToQueue, applyRoute, categoryLabel, coverageHTML, enhanceClickableRows, episodeRowHTML, filterCatalogShows, fmtHours, idxSearch, importLocalFolder, inboxEpisode, openPlayerRoute, podCardHTML, primaryCategory, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderEpisode, renderFavorites, renderHistory, renderHome, renderInbox, renderLibrary, renderListenGroup, renderListening, renderLocal, renderNotes, renderPage, renderPodcast, renderQueue, renderSearch, renderSettings, renderStats, renderVideo, saveQueue, searchIndex, searchTab, setSearchTab, showCategories, showCategoryText, showLanguageLabel, syncDiscoverControls, syncTranslateSettings, trBatch, trConfig, trLastErrorAt, trNative, trNoteError, trPrimeCues, trReady, trSave, trStatus, trText, transcriptCoverage, updateDocumentTitle });
+export { CATEGORY_LABELS, LISTEN_APPEARANCE, LISTEN_CONTINUE, TR, TR_CACHE, TR_DEFAULTS, TR_KEY, addToQueue, applyRoute, categoryLabel, coverageHTML, currentVideoEp, enhanceClickableRows, episodeRowHTML, filterCatalogShows, fmtHours, idxSearch, importLocalFolder, inboxEpisode, openPlayerRoute, podCardHTML, primaryCategory, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderEpisode, renderFavorites, renderHistory, renderHome, renderInbox, renderLibrary, renderListenGroup, renderListening, renderLocal, renderNotes, renderPage, renderPodcast, renderQueue, renderSearch, renderSettings, renderStats, renderVideo, saveQueue, searchIndex, searchTab, setSearchTab, showCategories, showCategoryText, showLanguageLabel, syncDiscoverControls, syncTranslateSettings, trBatch, trConfig, trLastErrorAt, trNative, trNoteError, trPrimeCues, trReady, trSave, trStatus, trText, transcriptCoverage, updateDocumentTitle };
+registerLayer('07-routes-pages', { CATEGORY_LABELS, LISTEN_APPEARANCE, LISTEN_CONTINUE, TR, TR_CACHE, TR_DEFAULTS, TR_KEY, addToQueue, applyRoute, categoryLabel, coverageHTML, currentVideoEp, enhanceClickableRows, episodeRowHTML, filterCatalogShows, fmtHours, idxSearch, importLocalFolder, inboxEpisode, openPlayerRoute, podCardHTML, primaryCategory, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderEpisode, renderFavorites, renderHistory, renderHome, renderInbox, renderLibrary, renderListenGroup, renderListening, renderLocal, renderNotes, renderPage, renderPodcast, renderQueue, renderSearch, renderSettings, renderStats, renderVideo, saveQueue, searchIndex, searchTab, setSearchTab, showCategories, showCategoryText, showLanguageLabel, syncDiscoverControls, syncTranslateSettings, trBatch, trConfig, trLastErrorAt, trNative, trNoteError, trPrimeCues, trReady, trSave, trStatus, trText, transcriptCoverage, updateDocumentTitle });

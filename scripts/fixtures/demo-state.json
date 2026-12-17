@@ -96,8 +96,7 @@
       "img": ""
     }
   ],
-  "inbox": [
-    {
+  "inbox": [    {
       "key": "smartless:5ed092a1-9148-4653-9112-288ddb9007da",
       "showKey": "smartless",
       "ep": "5ed092a1-9148-4653-9112-288ddb9007da",
@@ -140,6 +139,56 @@
       "duration": "2700",
       "img": "",
       "at": 1796431703460
+    }
+  ],
+  "favorites": [
+    "smartless:5ed092a1-9148-4653-9112-288ddb9007da",
+    "office-ladies:544bf30c-89c6-11f0-aa08-9fe4c1d0a3f6"
+  ],
+  "bookmarks": [
+    {
+      "id": "smartless:5ed092a1-9148-4653-9112-288ddb9007da:780",
+      "key": "smartless",
+      "ep": "5ed092a1-9148-4653-9112-288ddb9007da",
+      "show": "SmartLess",
+      "title": "\"RE-RELEASE: Bill Hader\"",
+      "t": 780,
+      "en": "It is just not the scene this show needed — it was the decision made in the edit bay, not in the writers' room.",
+      "zh": "这一场戏根本不是这期节目需要的——那是剪辑台上的决定，不是编剧室里的。",
+      "at": 1796518103460
+    },
+    {
+      "id": "hidden-brain:71e560a4-8dd4-44a6-9dce-4dab1372a9f8:1240",
+      "key": "hidden-brain",
+      "ep": "71e560a4-8dd4-44a6-9dce-4dab1372a9f8",
+      "show": "Hidden Brain",
+      "title": "Dropping the Mask",
+      "t": 1240,
+      "en": "We wear the mask until the mask starts wearing us.",
+      "zh": "我们戴着面具，直到面具开始戴在我们身上。",
+      "at": 1796431703460
+    }
+  ],
+  "notes": [
+    {
+      "id": "note-1",
+      "key": "how-we-made-your-mother",
+      "ep": "9268d9d4-a541-11f0-8e9d-f74e745694ad",
+      "show": "How We Made Your Mother",
+      "title": "十七条婚礼戏",
+      "body": "第四条进正片，因为有人打碎了杯子没人喊停。",
+      "t": 0,
+      "at": 1796431703460
+    },
+    {
+      "id": "note-2",
+      "key": "office-ladies",
+      "ep": "544bf30c-89c6-11f0-aa08-9fe4c1d0a3f6",
+      "show": "Office Ladies",
+      "title": "派对筹备委员会",
+      "body": "这集里所有人都在抢着做同一件事，笑点全在错位上。",
+      "t": 0,
+      "at": 1796345303460
     }
   ]
 }

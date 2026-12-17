@@ -157,8 +157,8 @@ HTML 只留标记与外链），hash 路由（`#/home`、`#/library`、
 
 | 键 | 内容 |
 | --- | --- |
-| `myt-subs` | 订阅；不存在时为空（不再自动订阅内置源），通过「选择导入内置源」或单节目订阅显式导入 |
-| `myt-progress` | 每集 `{t,d,at,show,title,img,key,feed}`；兼容旧 `{t,d,at}` |
+| `myt-subs` | 订阅；不存在时为空（不再自动订阅内置源），通过「选择导入内置源」或单节目订阅显式导入。`15-store` 的 v2 只删非对象条目（它不知道目录，按 key 删会丢掉只有 `feedUrl` 的老订阅）；可用性由 `06` 在目录就绪后判断：`asArr` 兜形状、只有 `feedUrl` 的老记录按 feed 补出 key、剔除「查不到节目、又没有 feed」的死记录并落盘（这类记录不能刷新也不能播放，会在封面墙上铺满无主空封面） |
+| `myt-progress` | 每集 `{t,d,at,show,title,img,key,feed}`；兼容旧 `{t,d,at}`。`15-store` 的 v3 收敛把数组收敛成空表、把 `t/d` 收敛成有限数字（数组会按 0/1/2 当节目键，历史页画出标题 `undefined` 的死行） |
 | `myt-queue` / `myt-bookmarks` / `myt-notes` | 队列、句级书签、笔记 |
 | `myt-prefs` | 默认倍速、自动连播、记住位置 |
 | `myt-play-mode` / `myt-sleep` | 收听模式、睡眠定时 |
@@ -3518,6 +3518,9 @@ iOS 刘海仍走 env 的真实值。
 版本写在 `myt-meta:<key>`，启动时 `migrateKnownKeys()` 对 `myt-subs / myt-progress / myt-bookmarks /
 myt-notes` 做形状收敛（只删非法条目，不改语义）；版本已就绪时不重复写。解析失败把原文挪到
 `myt-broken:<key>:<时间戳>` 再返回兜底，绝不静默清空；写失败、迁移失败都进 `storageHealth()`。
+2026-12-14 起 `myt-progress` 升到 v3：必须是对象表且 `t/d` 是有限数字（数组、字符串数字都收敛；
+数组会按 0/1/2 当节目键，历史页画出标题 `undefined` 的死行）。`myt-subs` 仍是 v2 只删非对象条目，
+「这条订阅还认不认得节目」由 `06` 在目录就绪后判断（详见上表）。
 
 **门禁**：新增 `scripts/check_arch.py`（`tests/test_arch.py` 跑它）：
 
@@ -4790,3 +4793,94 @@ DOM 探针在手机形态拿到 8 张内置卡（含「玻璃唱片」），桌�
   （420ms，`prefers-reduced-motion` 直接跳过）。深链进播放页没有源图，就不做。
 - **规格文档三行已改**（`docs/android-redesign-2026-12-05.md` §2.1/§5/§8）：
   `#page-player` 不存在、电台已可播放、滚动条已全局隐藏。
+
+### 安卓：`:focus-visible` 在 WebView 里会误命中（2026-12-12）
+
+真机反馈「点了搜索框 / 按钮，外面多一圈大白框」。安卓 WebView 的 `:focus-visible` 判定和桌面
+浏览器不同：**文本控件只要获得焦点就命中**（规范如此），关浮层时脚本 `.focus()` 还原焦点也可能命中，
+于是 `player-mobile.css` 第 51 节的 2px 焦点环（主题里是 `#fff`）就变成一只白框——安卓应用没有
+这种「焦点框」，看着像版式错位。
+
+改成**按输入模态画环**：
+
+- `21-mobile-shell.js` 的 `mtBindFocusModality()`（`initMobileShell` 里调用）只在键盘导航键
+  （Tab / 方向键 / Home / End / PageUp / PageDown / Escape）后写 `<html data-mt-kbd="1">`；
+  `pointerdown` / `touchstart` 一按下就 `delete`。**不认字符键**：软键盘打字也会发 `keydown`，
+  拿它当键盘态会让「输入完关浮层」又闪回白框。
+- `player-mobile.css` 第 54 节：`html[data-ui="mobile"]:not([data-mt-kbd="1"])` 下的
+  `:focus-visible` 一律 `outline: none`。权重 (0,5,1) 高于第 51 节 (0,4,1) 和主题的
+  `button:focus-visible` (0,3,2)，所以触摸态连主题那圈纯白也一起收掉；键盘用户仍有 2px 环。
+- 守卫：`check_mobile_ui --only=focus`（键盘有环 / 摘 `data-mt-kbd` 后无环 / 真触摸摘态 /
+  字符键不点亮 / 搜索框触摸聚焦无白框）与 `tests/test_mobile_shell_guards.py::TouchFocusRingTests`。
+  主题焦点环以后**不许加 `!important`**，否则第 54 节压不回来。
+- 真机（2407FRK8EC，Android 16）2026-12-13 已复核：手指点搜索框白框消失（近白像素
+  3429 → 195）、`input keyevent 61`（Tab）后「取消」仍有 2px 环、订阅与收听记录未动。
+  release 包的 WebView 不开 devtools，真机验收走 screencap + 物理按键，别指望 CDP。
+
+### cover-tint 三段底栏的收回 / 长按契约（2026-12-13，两轮反馈后定稿）
+
+真机与用户反馈把底栏定成这套规则：
+
+- **展开态结构**：胶囊在上、三格标签在下（播客 / 电台 / 搜索）；两枚圆钮都收起
+  （主题第 20 节 `[data-dock="tabs"] > .mt-ib { display: none }`）。**没有下箭头收起钮**。
+- **收回**：`23-cover-tint.js` 的 `DOCK_AUTOCOLLAPSE_MS = 5000`；`syncDock()` 在 `tabs`
+  态调 `armDockIdle()`，任何点在底栏上的动作（`pointerdown`）、导航（`hashchange`）、
+  菜单关闭都会重新计时；到点自动 `tabs → compact`。二级菜单开着时不收。
+  点当前标签收起（原型 `S.route === 目标`）保留，作为即时退出口。
+- **长按菜单**：胶囊有 `data-dockkey="pill"`（`ensureDock()` 补，宿主骨架没有）；
+  三格各有 `data-dockkey`（`ctTabsHTML()` 的 `keyOf`：播客→library、电台→radio、
+  搜索→search）。`bindDock()` 除了 460ms 计时器，还监听 capture `contextmenu`
+  （安卓长按 500ms 先发它，部分机型随后 `pointercancel`）。
+- **禁止选中**：底栏基础规则 `-webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none`。否则长按胶囊时 WebView 会先把标题选中，菜单上面再叠
+  一条原生「复制 / 全选 / 网页搜索 / 分享」选择条（真机实拍）。
+- **顶栏圆钮间距**：`html[data-ui="mobile"] .mt-tb-actions { gap: 8px }`（原型 `.hdr-acts`）。
+
+**菜单与点击规则（2026-12-13 晚补，原型 app.js 549-668 / 2545-2554 / 2640-2651）**：
+
+- **行**：播客组标题「浏览」（封面墙 / 网格 / 列表 / 发现 / 排行榜 / 本周收听）；
+  胶囊组「正在播放」（睡眠定时 / 播放速度 / 收藏这一集 / 加入队列 / 看文字稿 / 分享），
+  右侧当前值读真实状态——`sleepMenuValue()` / `rateMenuValue()`，收藏行按 `isFavorite` 写
+  「取消收藏这一集」。**在听直播时整组换成「正在直播」**：电台详情 / 排行榜 / 分享
+  （`liveStation()` = `state.stream`）。
+- **行动作**：睡眠 / 倍速走 `mtPcAction('sleep'|'rate')`（`mtPcSheet` 不再要求播放页存在）；
+  收藏直接 `toggleFavorite`；分享走 `mtPcAction('share')`；清空搜索走 `mtClearRecentSearches()`
+  （键是 `myt-search-recent`）；电台详情走 `ctStationOpen()`。
+- **菜单开着时的点击**：任何菜单外点击 → 只收菜单并**吞掉这次点击**，必须
+  `stopImmediatePropagation()`（21 / 23 都挂在 document 上，`stopPropagation` 挡不住同节点委托）。
+- **Esc / 安卓返回**：`17-mobile-nav.js` 的 `closeTopOverlay()` 先看 `#mtCtMenu`，只收菜单。
+- **胶囊本体**：点它 = 原型 `data-act="openPlayer"` → 有直播进直播页（`ctLiveOpen`），
+  否则进当前这一集的 `#/player/<slug>/<ep>`。
+- **aria**：`setDockMenuAria(key)` 让 `[data-dockkey]` 的 `aria-expanded` 只跟着按住那颗。
+
+门禁：`check_mobile_ui --only=dockpill` 59 条（两钮收起 / 胶囊满宽 / 三格菜单键 /
+胶囊与三格长按 / 5 秒自动收回 / 操作顺延 / 点当前格收起 / 搜索圆钮保形态 / 菜单外点击吞掉 /
+Esc 与返回键只收菜单 / 胶囊菜单六行与真实值 / 收藏翻转 / 清空搜索 / 直播态三行与分享 /
+胶囊本体回播放页或直播页）；静态守卫 `CoverTintDockContractTests` 五条 +
+`CoverTintDockMenuBehaviorTests` 八条拦回退。
+
+**主题浮层的返回/Esc 收口（2026-12-13 深夜补）**：
+
+- 21 画的浮层（分享 `.mt-sht` / 睡眠 `#mtPcSheet` / 榜单 `#mtChartSheet` /
+  台详情 `#mtStation` / 直播 `#mtLive` / 笔记 `#mtNoteSheet` / 添加电台 `#mtRadioAdd`）
+  **都不在** 17 的 `OVERLAY_IDS` 里。以前按返回会把页面退掉、浮层留在 body 上
+  （实测分享抽屉：`#/player/…` → `#/home`，`.mt-sht` 仍在）。现在 17 的
+  `closeTopOverlay()` 在宿主 id 之前调 `lazyCloseShellSheet()` =
+  `21` 的 `mtCloseTopSheet()`，按原型顺序（底栏菜单 → 抽屉 → 笔记 → 添加电台 →
+  直播 → 台详情 → 榜单 → 睡眠）**一次收一层**；Esc 也走同一个 `closeTopOverlay()`。
+- 新增浮层必须在这两个地方各登记一处（21 的 `mtCloseTopSheet` + 静态守卫
+  `MobileShellOverlayBackTests.test_every_shell_sheet_has_a_close_path`），
+  否则「返回键吃了页面、浮层还在」会重演。
+
+**手机不弹原生 confirm（2026-12-13 深夜补）**：
+
+- 退订（`[data-sub-toggle]` 已订阅态）原来弹 `confirm`。WebView 的系统确认框会阻塞
+  渲染线程（与播放列表 `playPlaylist` 同一个坑），而原型是点一下立刻切换、撤销靠 toast。
+  10 层现在按 `document.documentElement.dataset.ui !== 'mobile'` 分流：手机直接退订 +
+  「已取消订阅…撤销」toast；桌面保持确认。`data-remove-sub`（设置页）不在此列。
+- 下载页顶栏「刷新下载」原来只是 `refreshOffline()`（异步读本机文件、无反馈）：列表没变
+  时就是死键。现在等读完再 `paintDownloadsMobile()` 并 toast「已刷新 · 本机有 N 集下载 /
+  还没有下载到本机的单集。」；无在播单集时汇总卡那颗「下载当前单集」按原型置灰
+  （`disabled`），不是死键。
+- 电台页顶栏「＋（添加电台）」在非墙态原来打开播客的「添加订阅」抽屉（标签与落点不符）；
+  现在按路由分流：`#/radio` → `mtRadioAddSheet()`（搜索 / 按城市 / 直播流 / OPML）。

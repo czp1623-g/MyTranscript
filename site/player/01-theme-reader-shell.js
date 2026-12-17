@@ -305,39 +305,66 @@ document.addEventListener('click', e => {
 const { fmt, isBracket, esc, loaderHTML, findNorm, epKey, studyRegexEscape, studyNormText, emptyLine, statHTML, pluginPageKey, isJsonTranscript } = MYTK;
 function status(t, cls='') { $('status').textContent = t; $('status').className = 'status ' + cls; }
 let toastTimer = 0;
-function showToast(text, ms = 6000, action = null) {
-  if (typeof ms !== 'number') ms = 6500;
+/* 第二个参数历史上是毫秒数，后来 40 多处调用写成了 'warn'（语义色），旧实现只认数字，
+   于是 `.toast.warn/.err` 一次都没被加上，黄条/红条形同虚设。现在两种都收：
+   字符串 = 语义色（顺带给一档停留时长），数字 = 停留毫秒。 */
+const TOAST_MS = { ok: 4000, warn: 6500, err: 8000 };
+function showToast(text, typeOrMs = 6000, action = null) {
   const el = $('toast');
   if (!el) return;
+  let type = '';
+  let ms = 6000;
+  if (typeof typeOrMs === 'string') {
+    if (Object.prototype.hasOwnProperty.call(TOAST_MS, typeOrMs)) { type = typeOrMs; ms = TOAST_MS[type]; }
+  } else if (typeof typeOrMs === 'number' && isFinite(typeOrMs) && typeOrMs > 0) {
+    ms = typeOrMs;
+  }
+  const act = action && action.label && typeof action.run === 'function' ? action : null;
+  const body = text == null ? '' : String(text);
+  /* 空文案别画出一条 32×20 的空胶囊（模型/接口偶尔会 throw 空 message） */
+  if (!body && !act) return;
   clearTimeout(toastTimer);
+  el.className = 'toast' + (type ? ' ' + type : '') + (act ? ' has-act' : '');
   el.textContent = '';
   const line = document.createElement('span');
   line.className = 'toast-text';
-  line.textContent = text;
+  line.textContent = body;
   el.appendChild(line);
-  if (action && action.label && typeof action.run === 'function') {
-    const act = document.createElement('button');
-    act.type = 'button';
-    act.className = 'toast-act';
-    act.textContent = action.label;
-    act.addEventListener('click', event => {
+  if (act) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-act';
+    btn.textContent = act.label;
+    btn.addEventListener('click', event => {
       event.stopPropagation();
       hideToast();
-      action.run();
+      act.run();
     });
-    el.appendChild(act);
+    el.appendChild(btn);
   }
   el.classList.add('on');
+  /* 999 圆角包住两三行字会变成豆形：按行盒高度补 multi（flex 子项被块级化，
+     getClientRects 只回一块，只能拿高度 / 行高数行数） */
+  const lh = parseFloat(getComputedStyle(line).lineHeight) || 19;
+  if (line.getBoundingClientRect().height > lh * 1.5) el.classList.add('multi');
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
-function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('on'); }
+function hideToast() {
+  clearTimeout(toastTimer);
+  const el = $('toast');
+  if (el) el.classList.remove('on');
+}
 const PROGRESS_KEY = 'myt-progress';
 let progressAllCache = null;
 function invalidateProgressCache() { progressAllCache = null; }
 function progressAll() {
   if (progressAllCache) return progressAllCache;
-  try { progressAllCache = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}') || {}; }
-  catch (e) { progressAllCache = {}; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}');
+    /* 数组/数字不是进度表：历史页会把 0/1/2 当节目键算出标题 `undefined` 的死行
+       （15-store 的 v3 迁移会收敛，但缓存这条路径也要挡住手改/同步写进来的坏值）。 */
+    progressAllCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) { progressAllCache = {}; }
   return progressAllCache;
 }
 function writeProgressAll(all) {
@@ -441,11 +468,23 @@ function retryCurrentAudio() {
   audio.play().catch(() => {});
 }
 function audioFail(code) {
-  const msg = '音频加载失败' + (code ? '（错误码 ' + code + '）' : '') + '，点击提示可重试。';
+  /* 错误码 4 这类数字对用户没有意义，「点击提示可重试」也没说清点哪。
+     登录用户能做的只有两件事：文件被移走了就重新导入；网络/格式问题就再试一次。
+     原始错误码留给控制台。 */
+  const item = state.current || {};
+  const msg = item.localPath
+    ? '音频加载失败：本机文件可能被移动或删除，重新导入后再试。'
+    : '音频加载失败，点「重试」再试一次。';
+  try { console.warn('[audio] load failed', code, item.url || ''); } catch (e) {}
   status(msg, 'warn');
-  showToast(msg, 12000);
+  /* 手机上整条提示是 pointer-events:none（盖住播放器芯片时点击要能穿透），
+     所以「点这条提示重试」在手机上是句空话；给一颗真按钮，两端都能点。 */
+  showToast(msg, 12000, { label: '重试', run() { retryCurrentAudio(); } });
 }
 async function onAudioError() {
+  // 电台有自己的错误/超时处理（HLS 还会先报网络错误再重试）；别让单集的
+  // 重试逻辑把直播的 <audio> 重新 load 一遍，两个声音会互相打架。
+  if (state.stream) return;
   const item = state.current;
   if (!item || audio.dataset.ep !== item.id) return;
   if (!item.url) {
@@ -1203,6 +1242,19 @@ function podcastAlternates(item) {
   });
   return out.slice(0, 6);
 }
+/* `<itunes:duration>` 可能是 `01:03:29`、`63:29` 或纯秒数；统一成秒，
+   否则单集页/下载行拿不到时长（目录里同一字段是字符串，mpDur 也按时间串解）。 */
+function parseDurationText(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return 0;
+  if (text.includes(':')) {
+    const parts = text.split(':').map(Number);
+    if (parts.some(n => !Number.isFinite(n))) return 0;
+    return parts.reduce((acc, n) => acc * 60 + n, 0);
+  }
+  const n = Number(text);
+  return Number.isFinite(n) ? n : 0;
+}
 function parseFeed(xml) {  const doc = new DOMParser().parseFromString(xml, 'text/xml');
   const channel = doc.querySelector('channel');
   const channelTitle = (channel?.querySelector('title')?.textContent || '').trim();
@@ -1226,6 +1278,7 @@ function parseFeed(xml) {  const doc = new DOMParser().parseFromString(xml, 'tex
     return {
       id: guid || transcript?.url || 'ep-' + index,
       title, date, url,
+      duration: parseDurationText(it.getElementsByTagName('itunes:duration')[0]?.textContent),
       directUrl: media && media !== url ? media : '',
       img: (imgEl ? imgEl.getAttribute('href') : '') || channelImg,
       description: (it.getElementsByTagName('description')[0]?.textContent || '').trim(),

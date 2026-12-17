@@ -1,7 +1,7 @@
 import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state, tauriHost } from './00-runtime.js';
 import { esc, fmt, getJson, loaderHTML, parseFeed, showToast } from './01-theme-reader-shell.js';
 import { CATALOG_TIMEOUT, coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-host.js';
-import { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, FAV_KEY, INBOX_KEY, LOCAL_KEY, NOTE_KEY, PLAYED_KEY, PLAYLIST_KEY, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SUBS_KEY, absoluteFeed, absoluteUrl, app, applyVolume, cleanFeedTitle, findBuiltinByFeed, hash32, hostOf, navigate, normalizeFeedUrl, normalizeSidebarPrefs, plainText, readJSON, saveSubs, showByKey, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
+import { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, FAV_KEY, INBOX_KEY, LOCAL_KEY, NOTE_KEY, PLAYED_KEY, PLAYLIST_KEY, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SUBS_KEY, absoluteFeed, absoluteUrl, app, applyVolume, cleanFeedTitle, extSlug, findBuiltinByFeed, hash32, hostOf, navigate, normalizeFeedUrl, normalizeSidebarPrefs, plainText, readJSON, saveSubs, showByKey, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
 
 import { lazyFn, registerLayer } from './00-layers.js';
 const addFeedFromUrl = lazyFn('10-desktop-bridge-tail', 'addFeedFromUrl');
@@ -100,17 +100,23 @@ function mergeCatalog() {
   }
 }
 function loadLocalState() {
-  app.queue = readJSON(QUEUE_KEY, []) || [];
-  app.playlists = readJSON(PLAYLIST_KEY, []) || [];
-  app.bookmarks = readJSON(BOOKMARK_KEY, []) || [];
-  app.notes = readJSON(NOTE_KEY, []) || [];
-  app.auto = Object.assign({}, AUTO_DEFAULTS, readJSON(AUTO_KEY, {}) || {});
-  app.favorites = new Set(readJSON(FAV_KEY, []) || []);
-  app.played = readJSON(PLAYED_KEY, {}) || {};
-  app.inbox = readJSON(INBOX_KEY, []) || [];
-  app.seen = readJSON(SEEN_KEY, {}) || {};
-  app.showPrefs = readJSON(SHOWPREFS_KEY, {}) || {};
-  app.local = readJSON(LOCAL_KEY, []) || [];
+  /* 形状容错：这些键没在 15-store 注册版本，手改 / 老版本 / 同步覆盖都可能留下
+     `{}` 这种形状。原来直接 `.filter` / `new Set(...)`：一条坏数据会让启动或播放
+     直接抛「(app.notes || []).filter is not a function」（实测：本地文件播放被
+     「这一集打不开」挡下，而文件本身没坏）。坏值退回空值，不静默写成新数据。 */
+  const asArr = value => Array.isArray(value) ? value : [];
+  const asObj = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  app.queue = asArr(readJSON(QUEUE_KEY, []));
+  app.playlists = asArr(readJSON(PLAYLIST_KEY, []));
+  app.bookmarks = asArr(readJSON(BOOKMARK_KEY, []));
+  app.notes = asArr(readJSON(NOTE_KEY, []));
+  app.auto = Object.assign({}, AUTO_DEFAULTS, asObj(readJSON(AUTO_KEY, {})));
+  app.favorites = new Set(asArr(readJSON(FAV_KEY, [])).filter(key => typeof key === 'string'));
+  app.played = asObj(readJSON(PLAYED_KEY, {}));
+  app.inbox = asArr(readJSON(INBOX_KEY, []));
+  app.seen = asObj(readJSON(SEEN_KEY, {}));
+  app.showPrefs = asObj(readJSON(SHOWPREFS_KEY, {}));
+  app.local = asArr(readJSON(LOCAL_KEY, []));
   replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, wifiOnlyDownload: true, localDiarize: false, localDiarizeSpeakers: 4 }, readJSON(PREFS_KEY, {}) || {}));
   prefsMirrorReady = restorePrefsMirror();
   // 恢复跑完补写一份：用户一次设置都没改就强杀，下次也有副本可读。
@@ -138,16 +144,34 @@ applyVolume(false);
     app.subs = [];
     saveSubs();
   } else {
-    app.subs = (readJSON(SUBS_KEY, []) || []).map(rec => {
-      const builtin = app.builtinShows.find(s => s.slug === rec.key);
-      return Object.assign({}, rec, {
-        builtin: !!builtin || rec.builtin === true,
-        feed: rec.feed || builtin?.feed || '',
+    /* 形状容错 + 失效订阅清理：`myt-subs` 被同步/手改写成对象时，原来 `.map`
+       在启动阶段直接抛 TypeError（整条 initPlay 断在半路）。这里先收敛成数组；
+       目录已经加载完，顺手把「查不到节目、又没有 feed」的记录剔掉——它们既不能
+       刷新也不能播放，只会在封面墙上铺出满屏无主空封面（实测 305 格「10」）。
+       老记录可能只有 `feedUrl` 没有 `key`（早期版本），这里按 feed 补出 key 再判断，
+       不静默丢掉用户真订阅的节目。有 feed 的保留：可能只是目录暂时缺失，刷新时会自愈。
+       builtin 以目录为准，目录里没有但还有 feed 的降级成站外订阅，这样改版改名后也能继续用。 */
+    const rawSubs = readJSON(SUBS_KEY, []);
+    const rows = asArr(rawSubs).filter(rec => rec && typeof rec === 'object' && !Array.isArray(rec));
+    let repaired = !Array.isArray(rawSubs);
+    app.subs = rows.map(rec => {
+      const feed = String(rec.feed || rec.feedUrl || rec.url || '').trim();
+      let key = String(rec.key || '').trim();
+      if (!key && feed) { key = extSlug(feed); repaired = true; }
+      const builtin = app.builtinShows.find(s => s.slug === key);
+      if (feed !== rec.feed || key !== rec.key) repaired = true;
+      return Object.assign({}, rec, { key, feed: feed || builtin?.feed || '',
+        builtin: !!builtin,
         name: rec.name || builtin?.name || '',
         artwork: rec.artwork || builtin?.artwork || '',
         description: rec.description || builtin?.description || '',
       });
-    });
+    }).filter(rec => rec.key && (rec.builtin || rec.feed));
+    // 剔掉/修好的记录会一直留在存储里，下次启动又算一遍；这里落一次盘，让计数与列表同源。
+    if (repaired || app.subs.length !== rows.length) {
+      try { console.warn('[subs] 已清理无法解析的订阅记录', rows.length - app.subs.length); } catch (err) {}
+      saveSubs();
+    }
   }
   
   const legacyMode = localStorage.getItem('myt-play-mode') || '';
@@ -477,7 +501,8 @@ async function copyText(text) {
 
 const COVER_GRADS = [
   ['#141a2b', '#4d6a8a'], ['#1b1410', '#8a6a3f'], ['#101d18', '#3f7a63'],
-  ['#20101a', '#8a4d6d'], ['#141021', '#5f4d9a'], ['#1d1a0f', '#9a8240'],
+  // 第六组亮端原为 #9a8240，白字 14px 只有 3.72:1；压深到 #7d6832 = 5.39:1
+  ['#20101a', '#8a4d6d'], ['#141021', '#5f4d9a'], ['#1d1a0f', '#7d6832'],
   ['#0f1a20', '#3f7a8a'], ['#1a1010', '#8a4d4d'],
 ];
 function coverGrad(key) {
@@ -800,7 +825,12 @@ function subscribeFromOnline(feedUrl) {
   if (!feedUrl) return;
   const subscribed = subscribedShowForFeed(feedUrl);
   if (subscribed) { navigate('podcast', [subscribed.slug]); return; }
-  addFeedFromUrl(feedUrl);
+  /* 榜单/搜索结果里已经有节目名和封面，带着一起进订阅：
+     feed 读取失败时 addFeedFromUrl 的兜底不再把名字写成主机名（设备上出现过
+     「订阅后节目叫 feed.xyzfm.space」）。 */
+  const row = [...(app.chart?.rows || []), ...(app.online.results || [])]
+    .find(item => item && item.feedUrl && feedKey(item.feedUrl) === feedKey(feedUrl));
+  addFeedFromUrl(feedUrl, row && { name: row.title, artwork: row.image });
 }
 
 
@@ -871,12 +901,21 @@ function appleChartUrl(storefront) {
   return 'https://rss.applemarketingtools.com/api/v2/' + encodeURIComponent(storefront) +
     '/podcasts/top/50/podcasts.json';
 }
+/* 榜单接口的错误原文是英文（浏览器的 Failed to fetch、Rust 的 error sending
+   request / dns error），而 chart.error 会原样出现在榜单浮层里——用户看到英文
+   只会以为应用坏了。只把「网络/超时」翻成人话，其它中文错误（限流、无数据）保留。 */
+function chartErrorText(err) {
+  const raw = String((err && err.message) || '').trim();
+  if (/超时|timed out|timeout/i.test(raw)) return '请求超时，稍后再试';
+  if (!raw || !/[\u4e00-\u9fa5]/.test(raw)) return '网络连不上，稍后再试';
+  return raw;
+}
 async function fetchAppleChart(storefront) {
   let text;
   try {
     text = await nativeText(appleChartUrl(storefront), 8000);
   } catch (err) {
-    throw new Error('Apple 榜单：' + (err.message || '请求失败'), { cause: err });
+    throw new Error(chartErrorText(err), { cause: err });
   }
   let doc;
   try { doc = JSON.parse(text); } catch (e) { throw new Error('Apple 榜单：返回格式无法解析'); }
@@ -939,7 +978,7 @@ async function fetchAppleGenreChart(storefront, genreId) {
   try {
     text = await nativeText(appleGenreChartUrl(storefront, genreId), 8000);
   } catch (err) {
-    throw new Error('Apple 分类榜：' + (err.message || '请求失败'), { cause: err });
+    throw new Error(chartErrorText(err), { cause: err });
   }
   let doc;
   try { doc = JSON.parse(text); } catch (e) { throw new Error('Apple 分类榜：返回格式无法解析'); }

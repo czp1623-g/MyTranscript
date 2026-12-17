@@ -12,9 +12,10 @@
 import { $, audio, host, setState, state, tauriHost } from './00-runtime.js';
 import { MYTK } from './00-kernel.js';
 import { showToast } from './01-theme-reader-shell.js';
-import { app, navigate, readJSON, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
+import { app, navigate, readJSON, saveSleep, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
 import { registerLayer } from './00-layers.js';
 import { cap } from './18-platform.js';
+import { isHlsUrl, radioHlsActive, radioHlsCanPlay, radioHlsPlay, radioHlsStop } from './24-radio-hls.js';
 
 const { esc, fmt } = MYTK;
 
@@ -136,6 +137,9 @@ function radioToggleFav(station) {
   if (index >= 0) list.splice(index, 1);
   else list.unshift(radioTrimStation(station));
   writeJSON(RADIO_FAV_KEY, list.slice(0, 200));
+  // 「收藏」页签的列表是打开时那份快照：不重算就会留着刚取消的卡（星灭了但卡还在，
+  // 看着像没删掉）。「我的电台」同样，删/加之后行要跟着走。
+  if (radioStore.tab === 'fav') radioStore.rows = radioFavs();
   radioRender();
   return index < 0;
 }
@@ -168,6 +172,7 @@ function radioTrimStation(station) {
     tags: Array.isArray(station.tags) ? station.tags.slice(0, 4) : [],
     bitrate: Number(station.bitrate) || 0,
     codec: String(station.codec || '').slice(0, 12),
+    hls: station.hls === true || isHlsUrl(station.url),
   };
 }
 
@@ -307,7 +312,11 @@ async function radioLoad(force) {
     if (seq !== radioStore.seq) return;
     radioStore.loading = false;
     radioStore.rows = RADIO_FALLBACK.map(radioNormalize).filter(Boolean);
-    radioStore.error = '目录暂时连不上，先放内置公共台：' + (err && err.message ? err.message : '网络错误');
+    /* 不要把 err.message 拼进界面：浏览器/壳里是「Failed to fetch」「error sending
+       request」这类英文原文，手机端现在会把它显示成错误条（以前不显示）。
+       原始错误留给控制台诊断，界面只给一句人话。 */
+    radioStore.error = '目录暂时连不上，先放内置公共台。';
+    try { console.warn('[radio] 目录加载失败', err); } catch (e) {}
   }
   radioRender();
 }
@@ -325,6 +334,7 @@ function radioMetaText(station) {
   if (station.country || station.code) bits.push(station.country || station.code);
   if (station.bitrate) bits.push(station.bitrate + ' kbps');
   if (station.codec) bits.push(String(station.codec).toUpperCase());
+  if (station.hls) bits.push('HLS');
   return bits.join(' · ');
 }
 
@@ -398,12 +408,14 @@ function radioRender() {
 }
 
 // 直播条第二行：连接中 / 正在直播 / 已暂停，后面跟上地区和码率。
+// 暂停时不能还写「连接中…」——按钮已经翻成「继续」，条上却像还在连，用户会以为没播起来。
 function radioNowMeta(stream) {  const bits = [];
-  if (audio.readyState === 0) bits.push('连接中…');
-  else if (audio.paused) bits.push('已暂停');
+  if (audio.paused) bits.push('已暂停');
+  else if (audio.readyState === 0) bits.push('连接中…');
   else bits.push('正在直播');
   if (stream.country) bits.push(esc(stream.country));
   if (stream.bitrate) bits.push(stream.bitrate + ' kbps');
+  if (stream.hls) bits.push('HLS');
   return bits.join(' · ');
 }
 
@@ -552,6 +564,7 @@ function radioStartTick() {
     if (radioStore.sleepAt && Date.now() >= radioStore.sleepAt) {
       radioStore.sleepAt = 0;
       app.sleepUntil = 0;
+      saveSleep();
       syncDockSleep();
       if (!audio.paused) audio.pause();
       showToast('睡眠定时到了，已暂停。');
@@ -581,6 +594,11 @@ function radioPlay(station) {
     else audio.pause();
     return;
   }
+  const hls = isHlsUrl(station.url);
+  if (hls && !radioHlsCanPlay()) {
+    showToast('这个台是 HLS，当前端没有可用的 HLS 播放器。', 6000);
+    return;
+  }
   if (!radioStore.prev) {
     radioStore.prev = {
       current: state.current,
@@ -606,6 +624,7 @@ function radioPlay(station) {
     country: station.country || '',
     bitrate: station.bitrate || 0,
     codec: station.codec || '',
+    hls,
     url: station.url,
     startedAt: Date.now(),
   });
@@ -621,19 +640,33 @@ function radioPlay(station) {
   setState('regexAdRanges', []);
   setState('chapters', []);
   setState('introSkipped', false);
+  radioHlsStop();
   audio.pause();
   audio.dataset.ep = pseudo.id;
-  audio.src = station.url;
-  try { audio.load(); } catch (e) {}
   radioStore.song = '';
   radioStore.songFor = '';
   radioStore.songAt = 0;
-  audio.play().catch((e) => {
-    // AbortError 是我们自己换源/停止弄出来的，不算站坏了。
-    if (e && e.name === 'AbortError') return;
-    if (!state.stream || state.stream.id !== station.id) return;
-    showToast('这个台连不上，换一个试试。', 5000);
-  });
+  if (hls) {
+    const started = radioHlsPlay(station, () => {
+      if (!state.stream || state.stream.id !== station.id) return;
+      showToast('这个 HLS 台连不上，换一个试试。', 5000);
+      radioStop();
+    });
+    if (!started) {
+      // radioHlsPlay 已经给出具体失败原因；这里把直播态收回去，别让底栏挂着空的 LIVE。
+      radioStop();
+      return;
+    }
+  } else {
+    audio.src = station.url;
+    try { audio.load(); } catch (e) {}
+    audio.play().catch((e) => {
+      // AbortError 是我们自己换源/停止弄出来的，不算站坏了。
+      if (e && e.name === 'AbortError') return;
+      if (!state.stream || state.stream.id !== station.id) return;
+      showToast('这个台连不上，换一个试试。', 5000);
+    });
+  }
   document.body.classList.add('live-stream');
   radioRemember(station);
   radioPaintDock();
@@ -649,7 +682,9 @@ function radioArmWatchdog(round = 1) {
   radioStore.watchdog = setTimeout(() => {
     if (!state.stream || audio.paused) return;
     if (audio.readyState === 0 && !(audio.currentTime > 0)) {
-      if (audio.networkState === 2 && round < 2) { radioArmWatchdog(round + 1); return; }
+      // HLS 要先拉清单再拉分片，比直链慢；给它多两轮，别把慢台误杀。
+      const rounds = radioHlsActive() ? 4 : 2;
+      if (audio.networkState === 2 && round < rounds) { radioArmWatchdog(round + 1); return; }
       showToast('这个台暂时没声音，换一个试试。', 5000);
       radioStop();
     }
@@ -659,6 +694,7 @@ function radioArmWatchdog(round = 1) {
 // 电台被别的播放行为顶掉（选了单集、点了本地文件）：只把直播态摘掉，底栏交给新的那一集。
 function radioDetach() {
   if (!state.stream) return;
+  radioHlsStop();
   clearTimeout(radioStore.watchdog);
   radioStore.prev = null;
   setState('stream', null);
@@ -670,6 +706,7 @@ function radioDetach() {
   if (radioStore.sleepAt) {
     radioStore.sleepAt = 0;
     app.sleepUntil = 0;
+    saveSleep();
     syncDockSleep();
   }
   radioRenderNow();
@@ -683,6 +720,7 @@ function radioStop() {
   setState('stream', null);
   document.body.classList.remove('live-stream');
   const live = $('liveTag'); if (live) live.hidden = true;
+  radioHlsStop();
   audio.pause();
   audio.removeAttribute('src');
   audio.dataset.ep = '';
@@ -691,6 +729,7 @@ function radioStop() {
   if (radioStore.sleepAt) {
     radioStore.sleepAt = 0;
     app.sleepUntil = 0;
+    saveSleep();
     syncDockSleep();
   }
   if (prev && prev.src) {
@@ -729,6 +768,7 @@ function radioSleep(minutes) {
   if (!minutes) {
     radioStore.sleepAt = 0;
     app.sleepUntil = 0;
+    saveSleep();
     syncDockSleep();
     showToast('已关闭睡眠定时。');
     radioRenderNow();
@@ -736,6 +776,8 @@ function radioSleep(minutes) {
   }
   radioStore.sleepAt = Date.now() + Number(minutes) * 60000;
   app.sleepUntil = radioStore.sleepAt;
+  // 和底栏那个定时器写同一个键：重启后 06 会把它读回来，电台设的 30 分钟不会一关就没。
+  saveSleep();
   syncDockSleep();
   showToast('已设 ' + minutes + ' 分钟睡眠定时。');
   radioRenderNow();

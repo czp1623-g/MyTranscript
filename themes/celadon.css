@@ -188,6 +188,20 @@ html[data-theme][data-ui="mobile"] body.player-open {
   --panel: var(--m3-surface-container) !important;
   --accent: var(--m3-primary) !important;
   --accentText: var(--m3-on-primary) !important;
+
+  /* 播放页在 body 上另起一套深色 M3：语义令牌必须在同一层再解一遍。
+     自定义属性是在声明它的元素上解析的——html 上的 --on-surface 早就按浅色
+     方案算成 #191c1c 了，body 里只改 --m3-* 它不会跟着重算。实测后果：
+     标题 1.09:1、chip 2.8:1、时长/章节号 3.57:1（深绿底上的深灰字）。 */
+  --on-surface: var(--m3-on-surface);
+  --on-surface-variant: var(--m3-on-surface-variant);
+  --variant: var(--m3-on-surface-variant);
+  --surface-1: var(--m3-surface-low);
+  --surface-2: var(--m3-surface-container);
+  --surface-3: var(--m3-surface-high);
+  --line-strong: var(--m3-outline);
+  --on-primary: var(--m3-on-primary);
+  --accent-container: var(--m3-primary-container);
 }
 
 /* ---------- 4) 组件层：Expressive 细节 ---------- */
@@ -305,6 +319,19 @@ html[data-theme][data-ui="mobile"] {
   --swborder: var(--m3-outline-variant);
   --accent-ink: var(--m3-primary);
   --accentText: var(--m3-on-primary) !important;
+
+  /* M3 角色 → 手机壳语义令牌。原来只接到 --muted/--dim 这一层，
+     --on-surface / --variant / --surface-* 还是底座浅色值：系统深色方案下
+     （--m3-surface 变 #0e1515）整页就是深底上的深灰字。 */
+  --on-surface: var(--m3-on-surface);
+  --on-surface-variant: var(--m3-on-surface-variant);
+  --variant: var(--m3-on-surface-variant);
+  --surface-1: var(--m3-surface-container-lowest);
+  --surface-2: var(--m3-surface-container-low);
+  --surface-3: var(--m3-surface-container);
+  --line-strong: var(--m3-outline);
+  --on-primary: var(--m3-on-primary);
+  --accent-container: var(--m3-primary-container);
 }
 
 

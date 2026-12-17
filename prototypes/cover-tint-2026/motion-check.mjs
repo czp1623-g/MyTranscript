@@ -231,7 +231,7 @@ try {
   /* ---------- 6.5 底栏二级菜单必须「看得出来在进场」（G5） ----------
      用户两次说「还是没有出现动画」，所以这里不读代码、读时间线：
      面板必须是 0.26s、期间出现 0<opacity<0.9 的中间帧、首帧比末帧低（从底栏抬起）。 */
-  await goto('only=phone&route=home');
+  await goto('only=phone&route=wall');
   const dm = await evaluate(`(async () => {
     const P = document.querySelector('.phone');
     const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -258,7 +258,7 @@ try {
     JSON.stringify(dm && dm.frames.map(f => f && f[2])));
 
   /* ---------- 6.6 返回要回到「来的地方」，形态不许被重置（G6/G7） ---------- */
-  await goto('only=phone&route=home&dock=tabs');
+  await goto('only=phone&route=me&dock=tabs');
   const setFlow = await evaluate(`(() => {
     const P = document.querySelector('.phone');
     const sc = () => P.querySelector('.screen');
@@ -268,9 +268,9 @@ try {
     click(sc().querySelector('[data-act="back"]'));
     return { went, back: sc().dataset.route };
   })()`);
-  check('flow-settings: 从首页进设置，返回回首页', !!setFlow && setFlow.went === 'settings' && setFlow.back === 'home', JSON.stringify(setFlow));
+  check('flow-settings: 从我的进设置，返回回我的', !!setFlow && setFlow.went === 'settings' && setFlow.back === 'me', JSON.stringify(setFlow));
 
-  await goto('only=phone&route=home&dock=tabs&dockmenu=library');
+  await goto('only=phone&route=wall&dock=tabs&dockmenu=library');
   const gridFlow = await evaluate(`(() => {
     const P = document.querySelector('.phone');
     const sc = () => P.querySelector('.screen');
@@ -292,7 +292,7 @@ try {
 
   /* G8/G9：播客栏是 tab 根 —— 标题是纯文本（没有 ‹ 假返回、没有 ▾ 装饰箭头），
      回封面墙只走长按左钮菜单的「封面墙」一行，这条路必须真能走通。 */
-  await goto('only=phone&route=home&dock=tabs&dockmenu=library');
+  await goto('only=phone&route=wall&dock=tabs&dockmenu=library');
   const gridTitle = await evaluate(`(() => {
     const P = document.querySelector('.phone');
     const sc = () => P.querySelector('.screen');
@@ -332,10 +332,12 @@ try {
   }
 
   /* ---------- 8. Toast 出现与自动消失 ---------- */
-  await goto('only=phone&route=home');
+  /* 触发源用底栏「搜索」长按菜单的「清空最近搜索」：它是界面上真实存在、一定会 toast 的行
+     （原来点的 [data-act="toast"] 是演示板上的占位按钮，早就不在 .phone 里）。 */
+  await goto('only=phone&route=wall&dockmenu=search');
   const toast = await evaluate(`(async () => {
     const P = document.querySelector('.phone');
-    const btn = P.querySelector('[data-act="toast"]');
+    const btn = P.querySelector('[data-dockmenu-act="searchclear"]');
     if (!btn) return { error: 'toast trigger not found' };
     btn.click();
     await new Promise(r => setTimeout(r, 120));
@@ -384,7 +386,7 @@ try {
 
   /* ---------- 12. 系统「减少动效」下，菜单出现仍必须是渐变而不是瞬现 ---------- */
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await goto('only=phone&route=home');
+  await goto('only=phone&route=wall');
   const dmReduce = await evaluate(`(async () => {
     const P = document.querySelector('.phone');
     const wait = ms => new Promise(r => setTimeout(r, ms));

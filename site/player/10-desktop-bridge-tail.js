@@ -3,7 +3,7 @@ import { PROGRESS_KEY, applyCustomTheme, applyReader, closeOverlays, epKey, esc,
 import { coreProvider, defineCoreProvider, liveMseStop, liveUpdateMeter } from './02-live-caption-wasm.js';
 import { selectEpisode } from './03-native-asr-service-worker.js';
 import { clearPluginConsent, clipNow, emitPlugin, loadShow, pluginDiagnosticsText, pluginPlayerState, refreshPluginSettings, registerStudyUiHook, reloadPlugins, smallArtwork, startLocalTranscribe, subtitlePluginOn } from './04-local-audio-plugin-host.js';
-import { BOOKMARK_KEY, LOCAL_KEY, NOTE_KEY, PREFS_KEY, absoluteUrl, addInboxItem, addToPlaylistDialog, app, applyLoudness, applyRate, applyVolume, cancelAsrModel, catalogLatest, cleanFeedTitle, cleanWord, closeDockSheet, closeWordPanel, dockSheet, downloadEpisode, ensureAudioGraph, ensurePlayerPage, episodesOf, extSlug, findBuiltinByFeed, fmtBytes, formatDate, hash32, hostOf, idxClear, importAsrModel, inboxRemove, indexAllShows, indexCurrentShow, installAsrModel, isFavorite, isPlayed, isSubscribed, navigate, notifyPlayTargetFailure, normalizeFeedUrl, offlineEntries, offlineKeyFor, offlineLabel, openAsrDir, paintAsrSoon, pickAsrModel, pickOfflineAsrModel, toggleWifiOnly, playOffline, playPlaylist, playTarget, purgeLocalReferences, readAllProgress, refreshAsrModels, refreshOffline, refreshShows, removeAsrModel, removeOffline, removePlaylist, renderAfterStateChange, renderDownloads, renderOfflineList, resolveOfflineRef, routeHash, saveFavorites, saveInbox, savePlayed, saveSeen, saveShowPrefs, saveSubs, seekChapter, setPlayed, setShowPref, showByKey, showPrefFor, subscribeRecord, subscribeShow, stopTranscribeAll, stopTranscribeKey, transcribeLocalBatch, syncDockSleep, syncIndexCount, toggleChapterSheet, toggleFavorite, transcribeMissingOffline, transcribeOffline, unsubscribeKey, wordCurrentMeaning, writeJSON } from './05-transport-transcript-nav.js';
+import { BOOKMARK_KEY, LOCAL_KEY, NOTE_KEY, PREFS_KEY, absoluteUrl, addInboxItem, addToPlaylistDialog, app, applyLoudness, applyRate, applyVolume, cancelAsrModel, catalogLatest, cleanFeedTitle, cleanWord, closeDockSheet, closeWordPanel, dockSheet, downloadEpisode, ensureAudioGraph, ensurePlayerPage, episodesOf, extSlug, findBuiltinByFeed, fmtBytes, formatDate, hash32, hostOf, idxClear, importAsrModel, inboxRemove, indexAllShows, indexCurrentShow, installAsrModel, isFavorite, isPlayed, isSubscribed, navigate, notifyPlayTargetFailure, normalizeFeedUrl, offlineEntries, offlineKeyFor, offlineLabel, openAsrDir, paintAsrSoon, pickAsrModel, pickOfflineAsrModel, toggleWifiOnly, playOffline, playPlaylist, playTarget, purgeLocalReferences, readAllProgress, refreshAsrModels, refreshOffline, refreshShows, removeAsrModel, removeOffline, removePlaylist, renderAfterStateChange, renderDownloads, renderOfflineList, resolveOfflineRef, routeHash, saveFavorites, saveInbox, savePlayed, saveSeen, saveShowPrefs, saveSleep, saveSubs, seekChapter, setPlayed, setShowPref, showByKey, showPrefFor, subscribeRecord, subscribeShow, stopTranscribeAll, stopTranscribeKey, transcribeLocalBatch, syncDockSleep, syncIndexCount, toggleChapterSheet, toggleFavorite, transcribeMissingOffline, transcribeOffline, unsubscribeKey, wordCurrentMeaning, writeJSON } from './05-transport-transcript-nav.js';
 import { ONLINE_PAGE, checkSubscriptions, mirrorPrefsNow, copyText, coverHTML, downloadFile, ensureShowFeed, exportOpml, exportSubtitle, feedCachePut, fetchFeedText, hasFreshFeed, loadChart, loadLocalState, openOnlineDetail, parseOpml, rememberFeed, renderChartPanel, renderOnlineResults, runOnlineSearch, setChartCategory, setChartStorefront, setDiscoverTab, subscribeFromOnline } from './06-catalog-feeds-search.js';
 import { LISTEN_APPEARANCE, LISTEN_CONTINUE, addToQueue, applyRoute, importLocalFolder, openPlayerRoute, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderHistory, renderHome, renderInbox, renderLibrary, renderListening, renderLocal, renderNotes, renderPodcast, renderQueue, renderSearch, saveQueue, searchTab, setSearchTab } from './07-routes-pages.js';
 import { openSettingsPane, renderSidebarSettings, resetSidebarSettings, saveStudyCache, studyAddVocab, studyCache, studyChat, studyClockSeconds, studyCueBounds, studyCurrentCue, studyDueItems, studyExportCsv, studyLangName, studyMarkWord, studyOpenEpisodeSummary, studyParseJson, studyPlayRange, studyReady, studyRenderEpisode, studyRenderPractice, studyStats, studyView, studyVocab, syncThemeSwatches } from './08-study-ai.js';
@@ -305,10 +305,8 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
   setInterval(() => { pushMini(); msSync(); pushMediaSession(); pushOverlayCaption(); }, 600);
 })();
 
-function saveSleep() {
-  if (app.sleepUntil || app.sleepEnd) localStorage.setItem('myt-sleep', JSON.stringify({ until: app.sleepUntil, end: app.sleepEnd }));
-  else localStorage.removeItem('myt-sleep');
-}
+// 睡眠定时落盘挪到 05 了（电台/收听模式页也要写同一个键，只有桌面这条路写会漏）。
+// 这里继续对外导出 saveSleep，调用方不用改。
 function startSleepTimer() {
   clearInterval(app.sleepTimer);
   app.sleepTimer = setInterval(() => {
@@ -505,7 +503,7 @@ function openAddFeed() {
   $('opmlPick').onclick = () => { closeModal(); $('opmlFile').click(); };
   setTimeout(() => $('feedUrl')?.focus(), 30);
 }
-async function addFeedFromUrl(url) {
+async function addFeedFromUrl(url, hint) {
   const normalized = normalizeFeedUrl(url);
   if (!normalized) { showToast('请输入 RSS 地址。'); return; }
   const builtin = findBuiltinByFeed(normalized);
@@ -525,8 +523,8 @@ async function addFeedFromUrl(url) {
     const feed = parseFeed(xml);
     if (!feed.title && !feed.episodes.length) throw new Error('返回内容不是可识别的 RSS。');
     const rec = {
-      key, feed: normalized, name: cleanFeedTitle(feed.title) || hostOf(normalized), builtin: false,
-      artwork: feed.artwork || '', description: feed.description || '', addedAt: Date.now(),
+      key, feed: normalized, name: cleanFeedTitle(feed.title) || (hint && hint.name) || hostOf(normalized), builtin: false,
+      artwork: feed.artwork || (hint && hint.artwork) || '', description: feed.description || '', addedAt: Date.now(),
     };
     subscribeRecord(rec);
     rememberFeed(key, feed);
@@ -535,8 +533,8 @@ async function addFeedFromUrl(url) {
     navigate('podcast', [key]);
   } catch (err) {
     subscribeRecord({
-      key, feed: normalized, name: hostOf(normalized), builtin: false,
-      artwork: '', description: '', addedAt: Date.now(),
+      key, feed: normalized, name: (hint && hint.name) || hostOf(normalized), builtin: false,
+      artwork: (hint && hint.artwork) || '', description: '', addedAt: Date.now(),
     });
     app.feedErrors = app.feedErrors || new Map();
     app.feedErrors.set(key, err.message);
@@ -877,9 +875,9 @@ function bindShell() {
       if (!target.ok) { notifyPlayTargetFailure(target); return; }
       const ep = target.ep || episodesOf(target.show).find(item => item.id === el.dataset.ep);
       if (!ep || !ep.videoUrl) { showToast('这一集没有可播放的视频。', 6000); return; }
-      setState('videoEp', { ...ep, showName: target.show.name, videoUrl: ep.videoUrl });
+      setState('videoEp', { ...ep, showName: target.show.name, showKey: target.show.slug, videoUrl: ep.videoUrl });
       setState('videoId', '');
-      writeJSON('myt-video-ep', { ...ep, showName: target.show.name, videoUrl: ep.videoUrl });
+      writeJSON('myt-video-ep', { ...ep, showName: target.show.name, showKey: target.show.slug, videoUrl: ep.videoUrl });
       navigate('video');
       return;
     }
@@ -1088,7 +1086,10 @@ function bindShell() {
       const key = el.dataset.subToggle;
       if (isSubscribed(key)) {
         const name = showByKey(key)?.name || key;
-        if (!confirm('取消订阅「' + name + '」？\n\n已下载的单集、笔记与收听进度不会删除。')) return;
+        /* 手机上不弹 confirm：WebView 里它会阻塞渲染线程（播放列表那处已踩过），
+           而且原型就是点一下立刻切换、撤销靠 toast。桌面保持原来的确认。 */
+        const ask = document.documentElement.dataset.ui !== 'mobile';
+        if (ask && !confirm('取消订阅「' + name + '」？\n\n已下载的单集、笔记与收听进度不会删除。')) return;
         const removed = app.subs.find(item => item.key === key) || null;
         unsubscribeKey(key);
         showToast('已取消订阅「' + name + '」', 8000, {

@@ -521,6 +521,8 @@ function setSettingsMode(page, key) {
     try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); } catch (err) { window.scrollTo(0, 0); }
     try { page.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (err) {}
   }
+  /* 21 的水芯片条与图标行在这里接管：17 只管「哪一组是活」，视觉归移动壳。 */
+  try { document.dispatchEvent(new CustomEvent('myt:settings-mode', { detail: { key: actual || '' } })); } catch (err) {}
 }
 
 /* 同一页再次进入（比如从首页主题入口）时回到列表态；深链点开的具体分组由
@@ -563,6 +565,17 @@ function overlayOpen() {
 }
 
 function closeTopOverlay() {
+  /* cover-tint 的底栏长按菜单也是一层（position:fixed 的 popover，只在主题包里存在）。
+     返回键 / Esc 必须先收它，不能因为 overlayOpen 里没有它就一路退到上一页。 */
+  const ctMenu = document.getElementById('mtCtMenu');
+  if (ctMenu && !ctMenu.hidden) {
+    const ct = window.__mtCoverTint;
+    if (ct && typeof ct.closeDockMenu === 'function') { ct.closeDockMenu(); return true; }
+  }
+  /* 手机壳自己画的浮层（分享 / 睡眠 / 榜单 / 台详情 / 直播 / 笔记 / 添加电台）
+     都不在 OVERLAY_IDS 里：以前按返回会退页，浮层还留在 body 上。
+     21 的 mtCloseTopSheet 按原型顺序一次收一层。 */
+  if (lazyCloseShellSheet() === true) return true;
   const ids = overlayOpen();
   if (!ids.length) {
     const rails = openRails();
@@ -653,6 +666,7 @@ const lazyCloseThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
 const lazyMotionLeave = lazyFn('11-motion', 'motionLeave');
 const lazySetRailOpen = lazyFn('09-player-integration', 'setRailOpen');
 const lazySetReaderMode = lazyFn('21-mobile-shell', 'mtSetReaderMode');
+const lazyCloseShellSheet = lazyFn('21-mobile-shell', 'mtCloseTopSheet');
 
 /* ---------- 挂载 ---------- */
 
@@ -686,7 +700,11 @@ function initMobileNav() {
   window.addEventListener('load', boot, { once: true });
   document.addEventListener('myt:settings', () => { renderNavSlots(); bindNavSlots(); paintSettingsMobile(); });
   document.addEventListener('myt:open-sheet', () => openMoreSheet());
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMoreSheet(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    /* 键盘用户：Esc 与安卓返回同一套「先收最上层浮层」，不因为没这条路就退页。 */
+    closeTopOverlay();
+  });
   // 外接键盘（平板/安卓盒子）：第一次按键给一次映射提示，之后不再打扰。
   let keyHinted = false;
   try { keyHinted = sessionStorage.getItem('myt-key-hint') === '1'; } catch (e) {}

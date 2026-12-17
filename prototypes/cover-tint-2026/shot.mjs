@@ -141,7 +141,7 @@ try {
     const cellsEl = w.querySelector('.wall-cells');
     const GAP = Number((cellsEl && cellsEl.dataset.gap) || 6);
     /* 格子用真实类名 + 真实挂点：播客 .mp-pcell[data-open-podcast]、电台 .mp-rrow[data-radio-row] */
-    const rects = [...w.querySelectorAll('.mp-pcell[data-open-podcast],.mp-rrow[data-radio-row]')].map(n => { const r = n.getBoundingClientRect(); return { l: r.left - wr.left, t: r.top - wr.top, r: r.right - wr.left, b: r.bottom - wr.top }; });
+    const rects = [...w.querySelectorAll('.mp-pcell[data-open-podcast],.mp-rrow[data-radio-row],.mp-herocell')].map(n => { const r = n.getBoundingClientRect(); return { l: r.left - wr.left, t: r.top - wr.top, r: r.right - wr.left, b: r.bottom - wr.top }; });
     const VW = Math.round(wr.width), VH = Math.round(wr.height);
     /* 2px 扫描线：视口内除缝以外不许有空洞（缝宽从 data-gap 读，不写死）。
        贴到视口左右边缘的空白不算洞（墙是无限的，边缘外还有格子）。 */
@@ -175,8 +175,42 @@ try {
       cards: w.querySelectorAll('.mp-pcell[data-card]').length,
       marks: [...w.querySelectorAll('.mp-rrow img.st-mark')].filter(i => i.complete && i.naturalWidth > 0).length,
       markDegraded: w.querySelectorAll('.mp-rrow [data-mark-fail]').length,
+      /* 首页 hero（继续收听）与「↩ 继续收听」的关系：hero 至少一半在屏上时 chip 必须收起；
+         hero 被拖远时 chip 必须浮出、尺寸够点、且在底栏上方。这是墙＝首页的核心回路。 */
+      recenter: (() => {
+        const hero = w.querySelector('.mp-herocell');
+        const chip = document.querySelector('.phone .wall-recenter');
+        if (!hero && !chip) return null;
+        let heroVis = null;
+        if (hero) {
+          const r = hero.getBoundingClientRect();
+          const vw = Math.min(r.right, wr.right) - Math.max(r.left, wr.left);
+          const vh = Math.min(r.bottom, wr.bottom) - Math.max(r.top, wr.top);
+          heroVis = vw >= r.width * 0.5 && vh >= r.height * 0.5;
+        }
+        if (!chip) return { missing: true, heroVis };
+        const cr = chip.getBoundingClientRect();
+        const dock = document.querySelector('.phone .dock');
+        return { hidden: chip.hidden, heroVis, w: Math.round(cr.width), h: Math.round(cr.height),
+          top: Math.round(cr.top - wr.top), bottom: Math.round(cr.bottom - wr.top),
+          dockTop: dock ? Math.round(dock.getBoundingClientRect().top - wr.top) : 0 };
+      })(),
       under: (w.querySelector('.wall-cells') || {}).dataset ? w.querySelector('.wall-cells').dataset.center || null : null };
   })()`;
+  const homeBad = (r) => {
+    const c = r && r.recenter;
+    if (!c || c.missing) return c ? ['墙上有 hero 却没有「继续收听」按钮'] : [];
+    const out = [];
+    if (c.heroVis !== null && c.hidden !== c.heroVis) {
+      out.push(c.heroVis ? 'hero 还在屏上，「继续收听」却浮着' : 'hero 已离屏，「继续收听」没浮出');
+    }
+    if (!c.hidden) {
+      if (!(c.w >= 32 && c.h >= 32)) out.push('继续收听命中区 ' + c.w + '×' + c.h);
+      if (c.bottom > c.dockTop) out.push('继续收听压到底栏 bottom=' + c.bottom + ' dockTop=' + c.dockTop);
+      if (c.top < 0) out.push('继续收听跑到屏外 top=' + c.top);
+    }
+    return out;
+  };
   /* 密度档与格子边长必须一致（渲染器按 1 栏边长写 data-density） */
   const densOf = (c) => (c <= 74 ? 'tiny' : c >= 118 ? 'big' : 'mid');
   const densBad = (r) => {
@@ -270,6 +304,13 @@ try {
     await pan(dx || 0, dy || 0);
     const r = await evaluate(wallProbe);
     pans.push(Object.assign({ dx, dy }, r || { cells: -1 }));
+  }
+  /* 拖动之后「↩ 继续收听」必须跟着 hero 在不在屏上出现 / 收起（墙＝首页的找回入口） */
+  const panBad = pans.flatMap(p => homeBad(p).map(b => '(' + p.dx + ',' + p.dy + ') ' + b));
+  if (pans.length) {
+    console.log(panBad.length ? '\nRECENTER FAIL ' + panBad.join(' | ')
+      : '\nRECENTER PASS ' + pans.length + ' 段（hero 离屏才浮出、点得中、不压底栏）');
+    if (panBad.length) process.exitCode = 1;
   }
 
   /* --pinch "d0,d1;d0,d1"：两指捏合（真实触摸事件），每段断言四件事：
@@ -507,12 +548,15 @@ try {
       ['radio-live', 'only=phone&route=radio&radio=bbc'],
       ['radio-cols2', 'only=phone&route=radio&cols=2'],
       ['radio-cols8', 'only=phone&route=radio&cols=8'],
-      ['home', 'only=phone&route=home'],
-      /* 底栏长按二级菜单三颗件（真按门禁见 --hold；这里是渲染态：行数 + 贴在底栏上方） */
-      ['dockmenu-lib', 'only=phone&route=home&dockmenu=library'],
-      ['dockmenu-search', 'only=phone&route=home&dockmenu=search'],
-      ['dockmenu-pill', 'only=phone&route=home&dockmenu=pill'],
-      ['dockmenu-radio', 'only=phone&route=home&dockmenu=radio&dock=tabs'],
+      /* 墙就是首页：「今日新单集」筛选 + hero 格的「全部」浮层（旧首页那条继续收听列表） */
+      ['wall-new', 'only=phone&route=wall&seg=shows&wseg=new'],
+      ['wall-continue', 'only=phone&route=wall&sheet2=continue'],
+      /* 底栏长按二级菜单三颗件（真按门禁见 --hold；这里是渲染态：行数 + 贴在底栏上方）。
+         用发现页当底：它是普通文档流屏，不会和墙/浮层抢层。 */
+      ['dockmenu-lib', 'only=phone&route=discover&dockmenu=library'],
+      ['dockmenu-search', 'only=phone&route=discover&dockmenu=search'],
+      ['dockmenu-pill', 'only=phone&route=discover&dockmenu=pill'],
+      ['dockmenu-radio', 'only=phone&route=discover&dockmenu=radio&dock=tabs'],
       ['discover', 'only=phone&route=discover'],
       ['me', 'only=phone&route=me'],
       ['sheet', 'only=phone&route=me&sheet=1'],
@@ -550,7 +594,7 @@ try {
       ['sh-reader', 'only=phone&route=lyrics&rdopen=1&sheet2=reader'],
       ['sh-addrss', 'only=phone&route=library&sheet2=addrss'],
       ['sh-import', 'only=phone&route=local&sheet2=import'],
-      ['sh-onboard', 'only=phone&route=home&sheet2=onboard'],
+      ['sh-onboard', 'only=phone&route=wall&sheet2=onboard'],
       ['sh-rate', 'only=phone&route=lyrics&sheet2=rate'],
       ['sh-sleep', 'only=phone&route=lyrics&sheet2=sleep'],
       ['sh-wallcols', 'only=phone&route=settings&pane=theme&sheet2=wallcols'],
@@ -576,7 +620,7 @@ try {
       ['stats-day', 'only=phone&route=stats&stday=1'],
       ['small-wall', 'only=phone&route=wall&device=small'],
       ['small-lyrics', 'only=phone&route=lyrics&device=small'],
-      ['small-home', 'only=phone&route=home&device=small'],
+      ['small-new', 'only=phone&route=wall&seg=shows&wseg=new&device=small'],
     ];
     const fails = [];
     /* 窄屏一轮：宿主的 .phone 是固定尺寸（--sw/--sh 由 device 决定），
@@ -616,9 +660,9 @@ try {
         if (/route=plugin/.test(cmd0) && !r.plug) bad.push('插件页没有壳');
       }
       if (errors.length) bad.push('console=' + errors.slice(0, 2).join(' | '));
-      /* 墙屏额外量一遍密度档（tiny 下台名必须收掉、档与格子边长必须对应） */
+      /* 墙屏额外量一遍密度档（tiny 下台名必须收掉、档与格子边长必须对应）+ 找回入口 */
       const wl = await evaluate(wallProbe);
-      if (wl) bad.push(...densBad(wl));
+      if (wl) bad.push(...densBad(wl), ...homeBad(wl));
       /* 封面必须真的加载出来（不是渐变兜底） */
       const art = await evaluate(artProbe);
       bad.push(...artBad(art));

@@ -220,6 +220,11 @@ try {
       'myt-subs': demo.subs || [],
       'myt-queue': demo.queue || [],
       'myt-inbox': demo.inbox || [],
+      /* 书签 / 笔记的卡片（引用卡）只有有数据时才画得出来，空态比不出样式。 */
+      'myt-bookmarks': demo.bookmarks || [],
+      'myt-notes': demo.notes || [],
+      /* 收藏页的行尾 × 也要有行才看得出（空态没有行）。 */
+      'myt-favorites': demo.favorites || [],
     };
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => { if (window.__mtDemoSeeded) return; window.__mtDemoSeeded = 1;

@@ -108,4 +108,611 @@
     font-size: 12px !important;
     padding: 0 12px !important;
   }
+
+/* =====================================================================
+   60. 手机首页：真·海报墙（本文件只在这档主题被选中时注入）
+   ---------------------------------------------------------------------
+   文件上半段是「照桌面首页改」的旧写法：`#homeRecommended` / `.ledger-search` /
+   `.dock` / `.detail-hero` 全是桌面节点。手机上 `site/player.css` 整份被禁用、
+   桌面首页也被宿主藏掉（实测 `#homeRecommended` 375×0、`.pod-card` 0 张），
+   那些规则一条都不命中——用户看到的是「通用 mp-* 首页 + 深色令牌」，
+   跟桌面那面海报墙毫无关系。
+
+   所以手机端自己画一版墙：21-mobile-shell.js 的 paintPosterHome() 出节点，
+   这里只负责长相。用到的标记（全部 `mp-pt-*`，不与桌面类名混用）：
+     .mp-pt            墙根（`#mtHomeBody[data-mt-poster]` 下唯一子节点）
+     .mp-pt-hero       继续收听：模糊封面铺底 + 真封面 + 进度 + 播放键
+     .mp-pt-grid       2 列出血瓦片墙（gap 2px，186.5×186.5 @375）
+     .mp-pt-tile       一张瓦片（每 7 张的第 3 张是 16:9 宽幅，落在行首）
+     .mp-pt-foot       本周收听 / 连续 / 未听三格
+   数字都来自 375 宽实测，见 docs/prototype-gap-audit-2026-12-10.md 8.22。
+
+   两条纪律：
+   1) 压字一律 #fff + 暗纱，不拿令牌色压在任意封面上（封面底色不可控）；
+   2) 瓦片是整块按钮，`:active` 必须有反馈（手机没有 hover）。
+   ===================================================================== */
+
+/* --- 报头：眉标（日期 · 订阅数）+ 34px 大标题 --- */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] { padding: 4px 0 10px; }
+/* 顶栏是 sticky 的（宿主第 53 节）。瓦片比行列表高得多，12% 的短羽化会让整张
+   封面从标题下面「一刀切断」；海报墙把羽化拉到 28%，图从报头底下化开。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster]:not([data-ct-wall="1"]) {
+  background: linear-gradient(180deg, var(--bg) 0%, var(--bg) 72%, rgba(0, 0, 0, 0) 100%);
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-row { height: 46px; padding: 0 20px; }
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-big {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  padding: 0 20px 6px;
+  max-height: 120px;
+  overflow: hidden;
+  transition: max-height 240ms var(--ease), opacity 160ms linear, padding 240ms var(--ease);
+}
+/* 滚过 48px：大标题收成一行小标题（21 层按 #shellMain 滚动写 data-mt-poster-tight）。
+   大标题常驻会一直吃掉 149px，海报墙上只剩 500px 的浏览区。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster][data-mt-poster-tight="1"] .mt-tb-big {
+  max-height: 0;
+  opacity: 0;
+  padding-bottom: 0;
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster][data-mt-poster-tight="1"] .mt-tb-title {
+  opacity: 1;
+  transform: none;
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-home-title {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-home-kicker {
+  margin: 0 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--variant);
+}
+/* 「新 N」在这面墙上是一枚细胶囊，不是默认的方块 chip */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mp-newchip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mp-newchip:active { background: var(--surface-2); }
+
+/* --- 墙根 --- */
+html[data-theme][data-ui="mobile"] #mtHomeBody[data-mt-poster] { padding: 0; }
+html[data-theme][data-ui="mobile"] .mp-pt { display: block; padding: 0 0 4px; }
+
+/* --- 继续收听 hero ---
+   模糊封面 + 上下暗纱：封面是任意图，字必须靠「暗纱 + 白字」保证能读；
+   不用 --on-surface，否则亮封面上会出现深字。 */
+html[data-theme][data-ui="mobile"] .mp-pt-hero {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 18px 20px 16px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0b0b0d;
+  color: #fff;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  transition: filter 160ms linear;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero:active { filter: brightness(0.86); }
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg { position: absolute; inset: 0; z-index: 0; }
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg > .mp-pt-hero-blur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 封面顶边往往是台名/logo，cover 居中会把它留在中间，模糊后变成一团巨大的
+     白字（实测 375 宽下左缘露出半截「S」，像排版事故）。取底部、加大模糊，
+     只留色彩与明暗。 */
+  object-position: 50% 100%;
+  filter: blur(34px) saturate(1.35) brightness(0.46);
+  transform: scale(1.3);
+}
+/* 兜底首字母/同心圆只属于「当封面用」的盒子。hero 的模糊底是整个铺底，
+   带上首字母会在左缘漏出一个比人还高的「S」（实测 375 宽下贴左被裁一半），
+   看着像排版事故而不是模糊封面。 */
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg .cover-ring,
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg > .mp-pt-hero-blur > span {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(7, 7, 8, 0.34), rgba(7, 7, 8, 0.7) 58%, rgba(7, 7, 8, 0.9));
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-row {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 14px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: #101014;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art > span,
+html[data-theme][data-ui="mobile"] .mp-pt-art > span {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art > span { font-size: 26px; }
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art > .cover-ring,
+html[data-theme][data-ui="mobile"] .mp-pt-art > .cover-ring {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 62%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+  z-index: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-txt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-txt > strong {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-sub {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-hero-foot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-bar {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.86);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-play {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-primary);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+  transition: transform 140ms var(--ease);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-play .mp-ic { width: 20px; height: 20px; }
+html[data-theme][data-ui="mobile"] .mp-pt-play:active { transform: scale(0.94); }
+
+/* --- 瓦片墙：2 列出血，gap 2px（375 → 186.5 + 2 + 186.5） --- */
+html[data-theme][data-ui="mobile"] .mp-pt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  isolation: isolate;
+  border: 0;
+  border-radius: 0;
+  background: #101014;
+  color: #fff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 170ms var(--ease), filter 170ms linear;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile:active { transform: scale(0.98); filter: brightness(0.8); }
+/* 底部暗纱：名字/元信息压在任何封面（哪怕纯白）上都能读。
+   原曲线 30%→52% 才 0.16、78% 才 0.56，实测双行名首行在 66% 处 α≈0.38，
+   白封面最坏对比只有 2.7:1（宽幅 22px 名压白图 2.1:1，大字都要求 3:1）。
+   这里把 62% 处抬到 0.58、76% 处到 0.78：66% → α≈0.64（6.6:1），
+   上半张封面（<34%）仍然完全不压色。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, 0.28) 52%, rgba(0, 0, 0, 0.58) 62%, rgba(0, 0, 0, 0.78) 76%, rgba(0, 0, 0, 0.88));
+}
+html[data-theme][data-ui="mobile"] .mp-pt-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  background: #101014;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-art > span { font-size: 34px; color: rgba(255, 255, 255, 0.66); }
+html[data-theme][data-ui="mobile"] .mp-pt-art img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-no {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 10px;
+  padding: 4px 6px 3px;
+  border-radius: 4px;
+  /* 编号常压在亮封面上（实测宽幅那张顶上一块白图，纯白字直接消失），
+     给一层薄暗底；不加 backdrop-filter（每格一层合成，滚动会掉帧）。 */
+  background: rgba(6, 6, 8, 0.5);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-badge {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-txt {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 12px 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-name {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 有封面的瓦片：第三方封面自己就印着大号台名，我们再用 15px/800 写一遍就跑出
+   「台名压台名」（实测 10 张里 8 张撞车）。把压字降成界面标签：13px/700，名字与
+   副标题之间一条细线，只补封面给不了的数据（新鲜度/类别），大标题感留给无图书封。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile:not(.is-fallback) .mp-pt-name {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile:not(.is-fallback) .mp-pt-meta {
+  margin-top: 1px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-meta {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 无封面瓦片：不靠一颗半透明水印首字母占位，按 Penguin 书封排版——
+   强调细线 + 类别小字 + 台名当海报标题；底色是 coverHTML 的渐变。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback .mp-pt-art > span,
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback .mp-pt-art > .cover-ring { display: none; }
+/* 坏图（CDN 挂了 / 离线）也要退成书封：21 层在捕获阶段接 img 的 error/load，
+   命中就把瓦片切成 .is-fallback。这里负责把裂图藏掉——否则书封上会盖一枚
+   「破图标」，比原来的空渐变更像墙坏了。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback .mp-pt-art img { display: none; }
+/* 退成书封后 category 小字已经写在名字上方；meta 若只是同一个类别（有封面瓦片的
+   meta 本来就只补类别），藏着别让「历史 / 名 / 历史」重复两行。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback[data-mt-meta-dup="1"] .mp-pt-meta { display: none; }
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback::after {
+  background: linear-gradient(180deg, rgba(6, 6, 8, 0.1) 0%, rgba(6, 6, 8, 0.38) 34%, rgba(6, 6, 8, 0.68) 66%, rgba(6, 6, 8, 0.86) 100%);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-cat {
+  display: none;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback .mp-pt-cat { display: block; }
+html[data-theme][data-ui="mobile"] .mp-pt-cat::before {
+  content: "";
+  display: block;
+  width: 24px;
+  height: 2px;
+  margin-bottom: 7px;
+  background: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-fallback .mp-pt-name {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+/* 瓦片底边 2px 收听进度线：部分听过的节目在墙上才看得出来 */
+html[data-theme][data-ui="mobile"] .mp-pt-prog {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.2);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-prog > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* 「正在播放」只在真的出声时出现（21 层按 audio.paused 翻 class）。
+   用 visibility 而不是 display：显示出来时名字会往上跳 14px，起播那一刻整格文字
+   会「咯噔」一下。这里始终占位，只切换可见性。 */
+html[data-theme][data-ui="mobile"] .mp-pt-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  visibility: hidden;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-playing .mp-pt-live { visibility: visible; }
+html[data-theme][data-ui="mobile"] .mp-pt-tile:not(.is-playing) .mp-pt-live > i { animation: none; }
+html[data-theme][data-ui="mobile"] .mp-pt-live > i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff8a76;
+  box-shadow: 0 0 0 4px rgba(255, 138, 118, 0.24);
+  animation: mpPtPulse 1.6s ease-in-out infinite;
+}
+/* 正在播放：描边必须画在最高层。inset box-shadow 会被 ::after 暗纱盖掉，
+   outline 也会被 z-index 更高的子节点吃掉（实测套上 class 后只剩「正在播放」文字、
+   看不到那一圈描边），所以用 ::before 抬到 z-index 4。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-playing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@keyframes mpPtPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(255, 138, 118, 0.22); }
+  50% { box-shadow: 0 0 0 6px rgba(255, 138, 118, 0.1); }
+}
+/* 每 7 张的第 3 张是宽幅（16:9，落在行首）：只做节奏，不额外塞信息 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide { grid-column: span 2; aspect-ratio: 16 / 9; }
+/* 宽幅名 22px 比主行动「继续收听」的标题还大（层级倒挂）：降到 18px，hero 提到 22px。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide .mp-pt-name { font-size: 18px; line-height: 1.15; }
+/* 宽幅把 1:1 方图裁成 16:9 会丢 44% 高度，封面顶部的台名/人脸落在中上段：
+   居中裁会只剩一截头顶或半个字，取 26% 保住上段构图。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide:not(.is-fallback) .mp-pt-art img {
+  object-position: 50% 26%;
+}
+/* 宽幅多半是整张封面照片；没有封面时只剩梯度会显得空，给一个偏右、
+   几乎顶到上缘的巨大首字母当海报字（1:1 的 34px 居中字放大会像占位图）。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide:not(.is-fallback) .mp-pt-art > span {
+  place-items: center end;
+  padding-right: 22px;
+  font-size: 108px;
+  letter-spacing: -0.05em;
+  color: rgba(255, 255, 255, 0.18);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide .mp-pt-txt { padding: 0 16px 16px; }
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide .mp-pt-no { top: 12px; left: 16px; }
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide .mp-pt-badge { top: 11px; right: 14px; }
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide::after {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.26) 46%, rgba(0, 0, 0, 0.6) 60%, rgba(0, 0, 0, 0.78) 76%, rgba(0, 0, 0, 0.9));
+}
+
+/* --- 脚注：本周 / 连续 / 未听（有数据才加格，至少两格：只剩一张宽卡看着像漏画） ---
+   原先是两张 14px 圆角的灰底卡 + 20px 大数字，和上面 0 圆角方砖马赛克不是一套语汇
+   （像 Apple Health 的 dashboard）。改成细线分栏平铺：无圆角、无灰底、等宽数字，
+   与页边同为 20px。 */
+html[data-theme][data-ui="mobile"] .mp-pt-foot {
+  display: flex;
+  gap: 0;
+  margin-top: 14px;
+  padding: 16px 20px 0;
+  border-top: 1px solid var(--line);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-stat {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  transition: opacity 160ms linear;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-stat:first-child { padding-left: 0; }
+html[data-theme][data-ui="mobile"] .mp-pt-stat:last-child { padding-right: 0; }
+html[data-theme][data-ui="mobile"] .mp-pt-stat + .mp-pt-stat { border-left: 1px solid var(--line); }
+html[data-theme][data-ui="mobile"] .mp-pt-stat:active { opacity: 0.6; }
+html[data-theme][data-ui="mobile"] .mp-pt-stat > strong {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-stat > span {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-note {
+  padding: 14px 20px calc(18px + var(--safe-b));
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--variant);
+}
+/* 目录没加载出来（首跑离线 / shows.json 拉失败）时的空态：一句说明 + 一个真出口。
+   14 档是静态目录，正常不会走到这里；但一块黑墙比空态更像坏了。 */
+html[data-theme][data-ui="mobile"] .mp-pt-empty {
+  margin: 0;
+  padding: 48px 24px 42px;
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  color: var(--variant);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-link {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 动效关闭：只留亮度反馈，不做缩放 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] .mp-pt-tile:active,
+  html[data-theme][data-ui="mobile"] .mp-pt-stat:active,
+  html[data-theme][data-ui="mobile"] .mp-pt-play:active { transform: none; }
+  html[data-theme][data-ui="mobile"] .mp-pt-live > i { animation: none; }
 }

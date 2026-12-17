@@ -252,6 +252,30 @@ function expand(paths) {
 }
 
 const files = expand(targets.length ? targets : [join(ROOT, 'themes')]);
+
+/* 括号必须配平：漏一个 `}` 会把后面整段规则吞进上一条声明里，浏览器整块丢掉，
+   但源码读起来毫无异样（2026-12-08 实测：`.mt-sht-fic svg` 漏收尾，把迷你条让位、
+   .mt-pcs-t 的 flex、.mt-pcs-row 的 justify-content 连续几条全变成死规则）。 */
+const unbalanced = [];
+for (const f of files) {
+  const css = stripComments(readFileSync(f, 'utf8'));
+  let depth = 0, min = 0;
+  for (const ch of css) {
+    if (ch === '{') depth += 1;
+    else if (ch === '}') { depth -= 1; if (depth < min) min = depth; }
+  }
+  if (depth !== 0 || min < 0) unbalanced.push({ file: f, depth, min });
+}
+if (unbalanced.length) {
+  for (const u of unbalanced) {
+    console.error(`[x] ${relative(ROOT, u.file)}  大括号不配平（收尾差额 ${u.depth}，最深越界 ${u.min}）`);
+    console.error('    漏一个 } 会让它后面整段规则被浏览器整块丢掉，源码里看不出来。');
+  }
+  console.error(`\n${unbalanced.length} 个主题 CSS 结构坏掉。`);
+  process.exitCode = 1;
+  process.exit();
+}
+
 let all = [];
 for (const f of files) all = all.concat(checkFile(f));
 

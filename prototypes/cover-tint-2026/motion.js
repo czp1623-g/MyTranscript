@@ -24,13 +24,13 @@
 
   /* ---------- 路由深度：决定 push / pop / tab ----------
      播客（wall）、电台（radio）、搜索（search）是底栏三段，同级 = 深度 0；
-     首页 / 播客库 / 发现 / 我的 / 设置 / 二级列表 = 1；节目页 / 电台详情 / 单集 = 2；
+     发现 / 我的 / 设置 / 二级列表 = 1；节目页 / 电台详情 / 单集 = 2；
      文字稿 / 直播播放页 = 3。
-     注意：原型底栏是三段，真机的 home / library / discover 是五项里的另外三项；
-     它们在本原型里从「我的 → 浏览」和「全部功能」进入，所以算二级目的地。 */
+     首页已并入封面墙（wall 本身）：旧 #/home 在 boot() 里折回 wall，不再有独立深度。
+     注意：原型底栏是三段，真机的 home / library / discover 是五项里的另外三项。 */
   const DEPTH = {
     wall: 0, radio: 0, search: 0,
-    home: 1, library: 1, discover: 1, me: 1, settings: 1,
+    library: 1, discover: 1, me: 1, settings: 1,
     show: 2, station: 2, episode: 2,
     inbox: 1, queue: 1, history: 1, favorites: 1, bookmarks: 1, notes: 1,
     downloads: 1, local: 1, stats: 1, listening: 1,

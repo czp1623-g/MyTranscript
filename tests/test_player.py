@@ -537,6 +537,25 @@ assert.strictEqual(smallArtwork('https://image.simplecastcdn.com/images/a/b/300x
 assert.strictEqual(
   smallArtwork('https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/x/600x600bb.jpg'),
   'https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/x/200x200bb.jpg');
+/* simplecast 只认固定档位：320/420/558/1170 会 404，必须落到 300/480/640/1400。 */
+assert.strictEqual(
+  smallArtwork('https://image.simplecastcdn.com/images/a/b/3000x3000/cover.jpg', 1170),
+  'https://image.simplecastcdn.com/images/a/b/1400x1400/cover.jpg');
+assert.strictEqual(
+  smallArtwork('https://image.simplecastcdn.com/images/a/b/3000x3000/cover.jpg', 320),
+  'https://image.simplecastcdn.com/images/a/b/480x480/cover.jpg');
+assert.strictEqual(
+  smallArtwork('https://image.simplecastcdn.com/images/a/b/3000x3000/cover.jpg', 558),
+  'https://image.simplecastcdn.com/images/a/b/640x640/cover.jpg');
+assert.strictEqual(
+  smallArtwork('https://image.simplecastcdn.com/images/a/b/3000x3000/cover.jpg', 120),
+  'https://image.simplecastcdn.com/images/a/b/300x300/cover.jpg');
+assert.strictEqual(
+  smallArtwork('https://image.simplecastcdn.com/images/a/b/3000x3000/cover.jpg', 4000),
+  'https://image.simplecastcdn.com/images/a/b/1400x1400/cover.jpg');
+assert.strictEqual(
+  smallArtwork('https://x.imgix.net/a.jpg?max-w=300&max-h=300', 640),
+  'https://x.imgix.net/a.jpg?max-w=640&max-h=640');
 """
 
     def test_list_thumbnails_use_the_small_rendition(self):
@@ -988,8 +1007,11 @@ app.subs = [];
 state.shows = [{ slug: 'local-files', local: true }];
 app.local = [];
 assert.strictEqual(playTarget('local-files', 'gone').reason, 'local-removed');
-app.local = [{ id: 'live' }];
+app.local = [{ id: 'live', localPath: 'C:/audio/live.mp3' }];
 assert.strictEqual(playTarget('local-files', 'live').ok, true);
+app.local = [{ id: 'nofile' }];
+assert.strictEqual(playTarget('local-files', 'nofile').reason, 'local-removed',
+  '缺少 localPath/url 的本地记录打不开：硬进播放器只会停在 00:00，没有 error 事件');
 state.shows = [{ slug: 'ext', eps: [{ id: 'e1' }] }];
 assert.strictEqual(playTarget('ext', 'e2').ok, true, 'feed 未加载时不能误杀老单集');
 state.shows = [{ slug: 'ext', eps: [{ id: 'e1' }], fullFeed: { episodes: [{ id: 'e1' }] } }];
@@ -1383,6 +1405,26 @@ class PlayerChartLoadTests(unittest.TestCase):
         css = (ROOT / "site" / "player.css").read_text(encoding="utf-8")
         self.assertIn(".online-row.is-static{cursor:default}", css)
 
+    def test_chart_subscribe_keeps_the_chart_name(self):
+        """榜单里点订阅时要把榜单的节目名/封面带进订阅。
+
+        真机实测：中国香港榜某一项 feed 读取失败后，节目名落成主机名
+        `feed.xyzfm.space`，用户看到的是「订阅了一个域名」。
+        """
+        src06 = (ROOT / "src" / "player-js" / "06-catalog-feeds-search.js").read_text(encoding="utf-8")
+        block = src06[src06.index("function subscribeFromOnline("):src06.index("const CHART_TTL")]
+        self.assertIn("app.chart?.rows", block, "订阅时没有从榜单行取名字")
+        self.assertIn("app.online.results", block)
+        self.assertIn("addFeedFromUrl(feedUrl, row &&", block, "名字/封面没有传给订阅")
+        src10 = (ROOT / "src" / "player-js" / "10-desktop-bridge-tail.js").read_text(encoding="utf-8")
+        self.assertIn("async function addFeedFromUrl(url, hint)", src10)
+        self.assertIn("cleanFeedTitle(feed.title) || (hint && hint.name) || hostOf(normalized)", src10,
+                      "读成功后没有用榜单名兜底")
+        self.assertIn("name: (hint && hint.name) || hostOf(normalized)", src10,
+                      "读失败后名字又回落成主机名")
+        self.assertIn("artwork: feed.artwork || (hint && hint.artwork) || ''", src10,
+                      "读成功后没有用榜单封面兜底")
+
 
 
 class PlayerTranscriptCoverageTests(unittest.TestCase):
@@ -1508,10 +1550,19 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
         self.assertIn("管理中", card)
         self.assertIn('data-sub-toggle="', card)
 
-    def test_unsubscribe_always_asks_for_confirmation(self):
+    def test_unsubscribe_asks_for_confirmation_on_desktop_only(self):
+        """桌面两个退订入口（发现页 / 设置页）都要先确认；手机不弹 confirm。
+
+        WebView 的原生确认框会阻塞渲染线程（`playPlaylist` 同坑），原型也是点一下
+        立刻切换、撤销走 toast——手机分支必须由 `ask` 放行，且两个入口都保住文案里
+        「已下载的单集、笔记与收听进度不会删除」这句承诺。
+        """
         page = player_page()
-        self.assertEqual(page.count("if (!confirm('取消订阅「"), 2, "退订入口（内置 / 站外）都要先确认")
+        self.assertEqual(page.count("!confirm('取消订阅「"), 2, "退订入口（内置 / 站外）都要有确认分支")
         self.assertIn("已下载的单集、笔记与收听进度不会删除", page)
+        self.assertIn("const ask = document.documentElement.dataset.ui !== 'mobile';", page)
+        self.assertIn("if (ask && !confirm('取消订阅「", page,
+                      "发现页退订没挂在 ask 上：手机仍会弹原生 confirm")
 
 
 class PlayerDownloadTranscriptTests(unittest.TestCase):
@@ -1744,13 +1795,14 @@ class PlayerStudyShortcutTests(unittest.TestCase):
         允许的 inline <script> 只有两个：data-theme-prewarm（首帧主题预热，只在 <head> 里读
         localStorage 并挂 <style id="ctStyle">，不碰任何模块私有变量）与骨架引导
         （2026-11-23 起把 base 骨架贴进 #shellMount，也必须在 player.js 之前、且只碰 wndow.MYT_SKELETONS）；
-        其余是 skeletons-defaults.js / themes-defaults.js（纯数据）与 player.js（module）。"""
+        其余是 skeletons-defaults.js / themes-defaults.js（纯数据）、vendor/hls.light.min.js（HLS 解码库）
+        与 player.js（module）。"""
         raw = (SITE / "player.html").read_text(encoding="utf-8")
         scripts = re.findall(r"<script[^>]*>", raw)
         inline = [s for s in scripts if "src=" not in s]
         # 桌面/手机是两套 UI：多出 data-ui-platform（定身份）与 data-ui-sheet-swap（换样式表）两个 inline 脚本，
         # 它们只碰 document.documentElement.dataset 与 link 标签，不碰模块私有绑定。
-        self.assertEqual(len(scripts), 7)
+        self.assertEqual(len(scripts), 8)
         self.assertEqual(len(inline), 4, "多出了第五个 inline 脚本，模块私有绑定会拿不到")
         self.assertEqual(len([s for s in scripts if "data-ui-platform" in s]), 1,
                          "平台判定脚本缺 data-ui-platform 标记")

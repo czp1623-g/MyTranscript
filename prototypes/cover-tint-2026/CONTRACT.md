@@ -15,11 +15,13 @@
 |---|---|---|
 | `mp-sec` / `mp-head` / `mp-rows` / `mp-row` / `mp-row-main` / `mp-row-t` / `mp-row-s` / `mp-rowsep` | `21-mobile-shell.js` | 区块与列表行 |
 | `mp-pgrid` / `mp-pcell` / `mp-cell-wrap` / `mp-cell-badge` / `mp-pname` / `mp-pmeta` | 播客库网格 | 未读角标在 `mp-cell-badge` |
-| `mp-hero` / `mp-hero-top` / `mp-hero-txt` / `mp-hero-show` / `mp-hero-title` / `mp-hero-prog` / `mp-hero-act` | 首页继续收听 | `mp-prog > i` 是进度 |
-| `mp-qcard` / `mp-q-t` / `mp-q-m` | 首页接下来播放 | 横滑卡 |
-| `mp-week` / `mp-week-nums` / `mp-week-big` / `mp-week-sub` / `mp-week-bars` | 首页本周收听 | 7 根柱 |
-| `mp-rec` / `mp-rec-top` / `mp-rec-txt` / `mp-rec-t` / `mp-rec-s` / `mp-rec-d` / `mp-rec-foot` | 首页为你推荐 | |
-| `mp-onboard` / `mp-steps` / `mp-step` / `mp-step-n` / `mp-step-t` | 首页空态三步引导 | |
+| `mp-herocell` / `mp-herocell-scrim` / `mp-herocell-kicker` / `mp-herocell-main` / `mp-herocell-title` / `mp-herocell-show` / `mp-herocell-more` / `mp-herocell-foot` / `mp-herocell-bar` / `mp-herocell-left` / `mp-herocell-play` | **封面墙上的「继续收听」hero 格**（本版新增，墙＝首页） | 2 栏宽格子（`HERO_R=2 / HERO_K=1`），挂在 `.mp-pcell.mp-herocell[data-wall]` 上而不是 `button[data-open-podcast]`；宿主落地时由 `paintHomeMobile` 那条「继续收听」横滑卡搬进墙格 |
+| `.wall-recenter`（`button[data-wall-recenter]`） | 墙拖远后浮出的「‹ 继续收听」找回入口 | **本版新增**；真机无对应，落地时同批加（`position:fixed`，底栏上方） |
+| `mp-hero` / `mp-hero-top` / `mp-hero-txt` / `mp-hero-show` / `mp-hero-title` / `mp-hero-prog` / `mp-hero-act` | 首页继续收听（**原型已无独立首页**，宿主仍有） | `mp-prog > i` 是进度；原型改为 `.mp-herocell`，这组只在移植时对齐宿主旧结构用 |
+| `mp-qcard` / `mp-q-t` / `mp-q-m` | 首页接下来播放（**原型已无独立首页**） | 横滑卡；落点改为胶囊 + 队列 |
+| `mp-week` / `mp-week-nums` / `mp-week-big` / `mp-week-sub` / `mp-week-bars` | 首页本周收听（**原型已无独立首页**） | 7 根柱；落点改为我的月卡 + 统计页 |
+| `mp-rec` / `mp-rec-top` / `mp-rec-txt` / `mp-rec-t` / `mp-rec-s` / `mp-rec-d` / `mp-rec-foot` | 首页为你推荐（**原型已无独立首页**） | 落点改为发现页 |
+| `mp-onboard` / `mp-steps` / `mp-step` / `mp-step-n` / `mp-step-t` | 首页空态三步引导（**原型已无独立首页**） | 仍走 `sheet2=onboard` |
 | `mp-chart` / `mp-chart-hit` / `mp-rank` / `mp-chart-name` / `mp-chart-host` / `mp-chart-sub` | 发现排行榜 | 名次压在封面左下 |
 | `mp-collect` / `mp-collect-h` / `mp-collect-t` / `mp-collect-s` / `mp-collect-b` / `mp-collect-row` / `mp-collect-cell` | 发现精选合集 | |
 | `mp-live` / `mp-live-main` / `mp-live-logo` / `mp-live-text` / `mp-live-kicker` / `mp-live-sub` / `mp-live-bar` / `mp-live-foot` / `mp-live-btn` | 电台直播 hero | 宿主 `paintRadioMobile` 的 hero；原型电台页已改成墙，只留 `mp-live-logo` / `mp-live-bar`（直播播放页用） |
@@ -39,7 +41,7 @@
 | `msheet` / `msheet-scrim` / `msheet-panel` / `msheet-handle` / `msheet-head` / `msheet-close` / `msheet-body` / `msheet-quick` / `msheet-group` / `msheet-gtitle` / `msheet-add` | 全部功能面板 | |
 | `me-head` / `me-id` / `me-month` / `me-grid` / `me-qi` / `me-sec` / `me-row` / `me-foot` / `mm-k` / `mm-big` / `mm-bars` / `mm-stats` | 我的页 | `mm-*` 是月卡 |
 | `nav` / `nav-ico` / `nav-badge` / `nav-slot-fixed` / `#mobileNav` | 底栏 | 原型底栏按你的要求保留三段形态，类名仍用 `nav` 体系 |
-| `mt-home-head` / `mt-tb-big` / `mt-home-title` / `mt-home-kicker` / `mt-ib` / `mt-back` | 顶栏 | `mt-ib` 是顶栏圆钮；**两面墙不产出 `mt-home-kicker`**（副标题那行不要，`header({ sub: '' })`），其余屏照旧 |
+| `mt-home-head` / `mt-tb-big` / `mt-home-title` / `mt-home-kicker` / `mt-ib` / `mt-back` | 顶栏 | `mt-ib` 是顶栏圆钮；**封面墙现在有副行**（`mt-home-kicker`，写未读统计「15 个新单集 · 7 个节目有更新」），电台墙仍不画副行，其余屏照旧 |
 
 ## 2. 挂点契约（每个可点元素一行）
 
@@ -106,8 +108,12 @@ tabs 形态的三个标签带 `data-dockkey`（播客→`library`、电台→`ra
 | 挂点 | 点了发生什么 | 真机 |
 |---|---|---|
 | `button[data-open-podcast]`（值 = 节目 id） | `S.route='show'`, `S.arg=id` | 真机同名（`07-routes-pages.js` 全局委派） |
+| `div.mp-herocell[data-wall][data-play-episode][data-key][data-t]` | 从 `data-t` 续播（`S.playing.t = data-t`）并进播放器（`S.route='lyrics'`，`S.pcOpen=true`）；不是 `button`，整格点击 | **本版新增**；真机落地：`paintHomeMobile` 的「继续收听」卡搬进墙格后接 `data-play-episode` + `data-t` |
+| `button.mp-herocell-more[data-sheet2="continue"]` | 开「继续收听」浮层（多集列表，行内各自从 `data-t` 续播），不跳页（`stopPropagation` 防误触整格） | **本版新增**；对应宿主旧首页那条横滑列表 |
+| `button[data-wall-home]` | 强制回墙本身：`S.route='wall'` + `S.libView='wall'` + `S.wseg='all'` + 把 hero 停到首屏（`panWallHome()`） | **本版新增**；落在「我的 → 首页」与全部功能面板的「首页」项 |
+| `button[data-wall-recenter]` | 把墙 260ms 动画移回 hero（`wallPark()`）；chip 在 hero ≥50% 可见时收起 | **本版新增**；`paintWallOnly()` 每帧同步显隐 |
 | `button[data-radio-row]`（值 = 台 id） | `S.route='station'`, `S.arg=id` | 真机同名 |
-| `button[data-act="seg"][data-arg]` | `S.seg = arg`（节目/单集/主播） | 真机 `data-libchip`（全部/最近更新/有未读/按分类） |
+| `button[data-act="seg"][data-arg]` | `S.seg = arg`（`new`/`shows`/`eps`/`hosts`）；`new` 额外把 `S.wseg='new'`，其余分段复位 `wseg='all'` | 真机 `data-libchip`（全部/最近更新/有未读/按分类） |
 | `button[data-act="rseg"][data-arg]` | `S.rseg = arg`（全部/收藏/新闻/音乐/谈话），电台墙按它过滤 | 真机 `data-radio-chip` |
 | `button[data-act="libview"]` | 网格 ↔ 列表 | 真机 `data-libview` |
 | `button[data-mtadd]` | `data-stub`：弹 toast「原型不实现添加流程」 | 真机 `data-mtadd` → `mtOpenAddFeed()` |
@@ -115,6 +121,11 @@ tabs 形态的三个标签带 `data-dockkey`（播客→`library`、电台→`ra
 > 电台（`#/radio`）**就是这面墙**，不再是 hero + 行列表：顶栏 chip 是
 > 全部/收藏/新闻/音乐/谈话，格子是满铺台标封面 + 左下角圆形台标徽标 + 台名，
 > 正在听的那格加 `.on`（徽标外一圈薄荷环）、台名后跟 `.mp-rrow-dot`、右下角放音柱。
+
+> 播客墙 **就是首页**（本版 IA）：`#/home` 折回 `wall`，`data-wall-home` 强制回墙本身；
+> 首屏 hero 格停顶栏下方，拖远后 `data-wall-recenter` 浮出找回。顶栏带副行（未读统计）。
+> 「新 N」（`S.wseg='new'`）**不是墙筛选**，是这些节目未读单集的原生列表（`mp-rows`）：
+> 7 个有更新的节目铺满一屏会让同一封面重复四五次，已实测改为列表；N 仍是节目数。
 
 格子里的信息量按镜头档位增减（`.wall-cells[data-density]`，`tiny|mid|big`，由 1 栏边长换算）：
 
@@ -225,11 +236,11 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 | `button[data-rd-seek]` | `S.playing.t = 值` | 真机同名 → `seekBy()` |
 | `.ln[data-seek]`（文字稿句） | `S.playing.t = 值` | 真机是 `#transcript` 里的 cue，点击跳播 |
 
-### 2.6 首页 / 发现 / 我的 / 设置 / 二级页
+### 2.6 封面墙＝首页 / 发现 / 我的 / 设置 / 二级页
 
 | 挂点 | 点了发生什么 | 真机 |
 |---|---|---|
-| `button[data-route]` | `S.route = 值`；只有「已经停在这个路由」再点一次当前底栏标签才收起底栏（判定是 `S.route === 目标`，不是 `tabOf()`——否则从首页点「播客」会被当成再点当前标签）。**进任何页面都不改 `S.libView`** | 真机同名，10 的全局委派 |
+| `button[data-route]` | `S.route = 值`；只有「已经停在这个路由」再点一次当前底栏标签才收起底栏（判定是 `S.route === 目标`，不是 `tabOf()`——否则从墙点「播客」会被当成再点当前标签）。**进任何页面都不改 `S.libView`**（唯一例外是 `data-wall-home`） | 真机同名，10 的全局委派 |
 | 任意可点元素（`button` / `[role=button]` / 上表所有 `data-*` 挂点 / `.mp-pcell` 等行与卡） | 按下：`.is-press` + `scale .96` + `brightness(1.14)`；抬起即还原。`bindPress(phone)` 在 `pointerdown` 打类，`pointermove`>10px / `pointerup` / `pointercancel` / `scroll` 摘掉。只做视觉，不拦事件 | 真机靠 `:active` 与 MD3 state layer，同语义 |
 | `div[data-open-podcast]` / `.mp-podartbox[data-open-episode]` | **封面即入口**：单集页封面 → 节目页；节目页封面 → 最新一集 | 真机 `.mp-epart` 现在没有挂点（同位置点击无响应），搬到应用时同批补 |
 | `button[data-mt-onboard]` | 打开 `sheet2=onboard` 三步引导 | 真机同名（builtin/rss/discover 三步） |
@@ -277,7 +288,7 @@ div.cover[.has-art]                       ← 渐变兜底层（图挂了就是�
 | `S.notes` / `S.bookmarks` / `S.vocab` | `app.notes` / `app.bookmarks` / `myt-study-vocab` | 对应 key |
 | `S.progress` | `readAllProgress()` | `myt-progress` |
 | `S.rate` / `S.sleep` / `S.zh` | `myt-prefs` / `myt-reader` | 对应 key |
-| `S.libView` / `S.libChip` / `S.discChip` / `S.rseg` | `21-mobile-shell.js` 里的模块级 `let`（`radioChip` / `libChip` / `discChip`） | 运行时 |
+| `S.libView` / `S.libChip` / `S.discChip` / `S.rseg` / `S.wseg` | `21-mobile-shell.js` 里的模块级 `let`（`radioChip` / `libChip` / `discChip`）；`wseg`（`all` / `new`，封面墙「新 N」= 未读单集列表）是本版新增 | 运行时 |
 | `S.wall.{x,y}` | **原型专属**（无限封面墙偏移） | 无 |
 | `S.wall.z` | **原型专属**（镜头档位，`4 / 屏幕可见栏数`；2/3/4/5/6/8 栏固定六档） | 无 |
 | `S.setPane` | `#pane-<key>` 的 `.active` | 运行时 |
@@ -314,14 +325,14 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 4. **触摸目标**：可点元素 `getBoundingClientRect().height >= 32`
 5. **文字被切**：文本节点高度不足半行
 
-`motion-check.mjs` 断言 FLIP 配对与时长，40 项。
+`motion-check.mjs` 断言 FLIP 配对与时长，50 项。
 
 `shot.mjs --pinch "d0,d1;…"`（真实触摸事件）额外断言镜头：过程中格子边长连续变化、
 松手后 `cellW` 等于固定六档之一、两指中点下的封面自始至终不换（读渲染器反射的
 `.wall-cells[data-center]`）、吸附后无空洞，以及**信息密度档与格子边长一致**
 （`data-density` ↔ `cellW`，`tiny` 档下真实可见的台名条数必须为 0）。
 
-封面另有独立断言：每条路由（`--all` 75 条 × 两个尺寸）都要过 `img.cover-img` 的
+封面另有独立断言：每条路由（`--all` 76 条 × 两个尺寸）都要过 `img.cover-img` 的
 `complete && naturalWidth > 0` 与「有没有被 `onerror` 摘掉」，`ok/total` 打在每行末尾。
 纯文字渐变兜底不算通过——门禁就是防「接上真图之后其实全是空方块」。
 
@@ -336,14 +347,17 @@ DOM 上反射的可断言状态（门禁就靠这些，不靠比对截图）：
 
 底栏长按单独一条：`--hold "39,797"` 用真实触摸按住 620ms，必须弹出 `.dockmenu`
 （`rows ≥ 3` 且 `top < dockTop`），并打印 `HOLD PASS <key> … 贴底栏 Npx`；
-三个渲染态 `dockmenu=library|search|pill` 加 tabs 形态的 `dockmenu=radio` 已进 `--all`（75 条）。
+三个渲染态 `dockmenu=library|search|pill` 加 tabs 形态的 `dockmenu=radio` 已进 `--all`（76 条）。
 `--all` 对菜单另有两类断言：贴底栏 + 行数 + 宽（`dockMenuBad`），以及「不许重复当前屏已有入口」
 与「`route=library` 必须有视图切换钮（`libView`）」、全站「标题里不许有装饰箭头（`hdrChev`）」
 （键盘 Enter/Space 也只挂在真按钮上，不再有「标题当按钮」的隐藏返回）。
 `--tap` / `--hold` 都走 `Input.dispatchTouchEvent`，程序化 `.click()` 测不出手势层。
 
 `motion-check` 另有三组行为断言（50 项）：`menu-enter` 面板 260ms + 半透明中间帧 + 首帧更低；
-`flow-settings` 从首页进设置、返回回首页；`flow-grid` 节目页返回仍是网格、点底栏不重置回封面墙。
+`flow-settings` 从「我的」进设置、返回回「我的」；`flow-grid` 节目页返回仍是网格、点底栏不重置回封面墙。
+
+**墙＝首页的找回回路**也进了门禁：墙跑 `--pan` 时打 `RECENTER PASS`，断言「hero 至少一半在视口里
+⇔ 「‹ 继续收听」chip 收起」，浮出时命中区 ≥32pt、不压底栏；`--all` 里 `route=wall` 那几条同样过这条。
 
 **封面可点**也进了门禁：`wall` / `library` / `episode` / `show` 四条路由在跑完断言后用
 `Input.dispatchTouchEvent` 真手指点一次封面（不是 `element.click()`，那会绕过 pointer capture

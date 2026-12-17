@@ -416,15 +416,19 @@ function clipNow(span = 15) {
   clipRun(start, end, pop, $('clipNowBtn'), () => clipNow(span));
 }
 
-function smallArtwork(url) {  try {
+function smallArtwork(url, px) {  try {
     const u = new URL(url);
+    /* simplecast 只挂了几档固定尺寸（实测 200/300/480/640/1400 可取，320/420/558/1170 全 404，
+       404 时封面会退回首字母块）。先按目标像素找最近的一档，不要直接拼任意宽高。 */
+    const want = Math.min(1400, Math.max(300, Number(px) || 300));
+    const simple = [300, 480, 640, 1400].find(s => want <= s) || 1400;
     if (u.hostname === 'image.simplecastcdn.com') {
-      const small = u.href.replace(/\/(\d+)x(\d+)(?=\/)/, '/300x300');
-      return small === u.href ? '' : small;
+      const step = u.href.replace(/\/(\d+)x(\d+)(?=\/)/, '/' + simple + 'x' + simple);
+      return step === u.href ? '' : step;
     }
     if (u.hostname.endsWith('.imgix.net') && u.searchParams.has('max-w')) {
-      u.searchParams.set('max-w', '300');
-      u.searchParams.set('max-h', '300');
+      u.searchParams.set('max-w', String(want));
+      u.searchParams.set('max-h', String(want));
       return u.href;
     }
     if (u.hostname.endsWith('mzstatic.com')) {
@@ -437,7 +441,7 @@ function smallArtwork(url) {  try {
 
 function coverSrc(url, px) {
   if (!url) return '';
-  const base = smallArtwork(url) || url;
+  const base = smallArtwork(url, px) || url;
   if (location.hostname !== 'tauri.localhost') return base;
   try {
     const u = new URL(base);
@@ -469,6 +473,11 @@ function coverOnError(img) {
     if (img.dataset) img.dataset.art = raw;
     return;
   }
+  /* 图彻底失败（小图 404、原图也 404 / 离线）时，先把时机交给宿主：海报墙要保留 img
+     并把整格切成书封式（CSS 藏掉坏图）；直接 remove() 会让瓦片只剩渐变 + 水印，
+     看着像墙坏了。宿主不接手才按原样摘掉。 */
+  if (typeof window !== 'undefined' && typeof window.__mtCoverGiveUp === 'function'
+    && window.__mtCoverGiveUp(img)) return;
   if (typeof img.remove === 'function') img.remove();
 }
 if (typeof window !== 'undefined') {
@@ -1492,7 +1501,7 @@ function pluginApiFor(id) {
     version: PLUGIN_API_VERSION,
     apiVersion: PLUGIN_API_VERSION,
     host: pluginHostFacade(id),
-    toast: (message, type) => showToast(String(message || ''), type === 'warn' ? 5000 : 3000),
+    toast: (message, type) => showToast(String(message || ''), type === 'warn' ? 'warn' : 3000),
     navigate: (page, args = [], params = {}) => navigate(page, args, params),
     openSettings: (pane = 'study', options = {}) => {
       navigate('settings');
@@ -2400,7 +2409,12 @@ async function initPlayer() {
     app.builtinShows = data.map((s, index) => ({
       ...s, builtin: true, key: s.slug, artwork: s.artwork || '',
       description: s.description || '', latest: [], episode_count: 0, transcript_count: 0,
-      latest_transcript_count: 0, latest_published_at: '', language: '', categories: [], order: index,
+      /* 清单本身现在带分类与语言：完整目录没取到时，发现页的榜单/合集至少还能写
+         「科技 / 设计 / 新闻」，不会把所有节目都退回成泛称「播客」。 */
+      latest_transcript_count: 0, latest_published_at: '',
+      language: s.language || '',
+      categories: Array.isArray(s.categories) ? s.categories.slice() : [],
+      order: index,
     }));
   } catch (err) {
     app.builtinShows = [];

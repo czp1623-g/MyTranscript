@@ -146,12 +146,25 @@ function syncDockPill() {
   const cover = $('cover'), pc = $('pillCover');
   if (cover && pc) {
     const src = cover.getAttribute('src') || '';
-    if (pc.getAttribute('src') !== src) pc.setAttribute('src', src);
+    /* 没有封面时给一张 1×1 透明图，而不是空 src：cover-tint 的
+       `display:block !important` 压过 [hidden]，空 src 会画出浏览器的碎图图标
+       （真机截图：胶囊左边一块破图，即使底下有同色渐变圆盘）。
+       透明像素让渐变盘照常显示，也不再留破图。 */
+    const blank = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const want = src || blank;
+    if (pc.getAttribute('src') !== want) pc.setAttribute('src', want);
     pc.hidden = !!cover.hidden;
   }
   const title = $('epTitle'), pt = $('pillTitle');
-  if (title && pt && pt.textContent !== title.textContent) pt.textContent = title.textContent;
-  const meta = [$('epNum')?.textContent || '', $('epMeta')?.textContent || ''].filter(Boolean).join(' · ');
+  /* 什么都没在播：胶囊标题照抄骨架占位「从剧集列表选一集」，元信息是
+     「EPISODE —」，每一页底栏都挂着这句半英文，像没加载完。空态给它一句人话。 */
+  const idle = !state.current &&
+    (!title || !title.textContent.trim() || title.textContent === '从剧集列表选一集');
+  const titleText = idle ? '还没有在播的单集' : (title ? title.textContent : '');
+  if (pt && pt.textContent !== titleText) pt.textContent = titleText;
+  const meta = idle
+    ? '去播客库挑一集'
+    : [$('epNum')?.textContent || '', $('epMeta')?.textContent || ''].filter(Boolean).join(' · ');
   const pm = $('pillMeta');
   if (pm && pm.textContent !== meta) pm.textContent = meta;
   const fill = $('pfill'), pf = $('pillFill');
@@ -616,8 +629,12 @@ function syncMini() {
   const coverKey = (state.show?.slug || '') + '|' + img;
   if (coverKey !== miniCoverKey) {
     miniCoverKey = coverKey;
-    
-    $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer">' : '') +
+    /* 无封面图时底不能留 CSS 的 --surface-3 灰底：白字首字母压灰底只有 1.14:1。
+       和列表封面共用 coverGrad，按节目 key 取同一组深色渐变。 */
+    const miniCover = $('miniCover');
+    miniCover.setAttribute('style', img ? '' : coverGrad(
+      state.show?.key || state.show?.slug || state.show?.name || state.current.title || 'podcast'));
+    miniCover.innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer">' : '') +
       '<span>' + esc(initialsOf(state.show?.name || '')) + '</span>';
   }
   const duration = Number.isFinite(audio.duration) ? audio.duration : 0;

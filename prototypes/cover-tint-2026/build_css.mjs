@@ -39,6 +39,10 @@ const PREAMBLE = `/* ===========================================================
    6. .live-dot
       原型自己的「正在播」红点（胶囊 / 播放页 / 直播页用）。宿主没有这个类，
       要么留着（只在这几处生效），要么并进 .mp-rrow-dot。
+   7. .mp-herocell* 与 .wall-recenter
+      「墙＝首页」新增的两组（继续收听 hero 格 / 拖远后的找回 chip），宿主目前没有对应 DOM。
+      落地时要先让 paintHomeMobile 把「继续收听」横滑卡渲染成 .mp-pcell.mp-herocell，
+      并在墙面容器里放一颗 .wall-recenter，这两组规则才会命中；否则整段跳过。
 
    其余（.mp-* / .mt-* / .st-* / .ms-* / .msheet-* / .me-* / .mm-* / .nav /
    .dock / .dockpill / #mobileNav）都是真机类名，可以原样生效。

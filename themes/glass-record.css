@@ -15,7 +15,7 @@ html[data-theme][data-ui="mobile"] {
   --surface-3: rgba(255, 255, 255, 0.08);
   --on-surface: #ffffff;
   --on-surface-variant: rgba(255, 255, 255, 0.58);
-  --variant: rgba(255, 255, 255, 0.44);
+  --variant: rgba(255, 255, 255, 0.5);
   --line: rgba(255, 255, 255, 0.11);
   --accent: #ffffff;
   --accent-container: rgba(255, 255, 255, 0.16);
@@ -25,8 +25,8 @@ html[data-theme][data-ui="mobile"] {
   --bg: #06060a;
   --ink: #ffffff;
   --muted: rgba(255, 255, 255, 0.62);
-  --dim: rgba(255, 255, 255, 0.42);
-  --meta: rgba(255, 255, 255, 0.46);
+  --dim: rgba(255, 255, 255, 0.5);
+  --meta: rgba(255, 255, 255, 0.5);
   --track: rgba(255, 255, 255, 0.16);
   --coverbg: rgba(255, 255, 255, 0.06);
   --serif: "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -68,7 +68,7 @@ html[data-theme][data-ui="mobile"] #mtHomeGreet {
 }
 html[data-theme][data-ui="mobile"] .mt-home-head p,
 html[data-theme][data-ui="mobile"] .mt-home-head small,
-html[data-theme][data-ui="mobile"] .mt-home-head .sub { color: rgba(255, 255, 255, 0.44); }
+html[data-theme][data-ui="mobile"] .mt-home-head .sub { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mt-ib,
 html[data-theme][data-ui="mobile"] .mt-home-actions button {
   color: rgba(255, 255, 255, 0.82);
@@ -79,7 +79,7 @@ html[data-theme][data-ui="mobile"] .mp-head h2 {
   letter-spacing: -0.02em;
   color: #ffffff;
 }
-html[data-theme][data-ui="mobile"] .mp-sec-hint { color: rgba(255, 255, 255, 0.4); }
+html[data-theme][data-ui="mobile"] .mp-sec-hint { color: rgba(255, 255, 255, 0.5); }
 
 /* ---- 搜索与芯片：玻璃槽 + 玻璃药丸 ---- */
 html[data-theme][data-ui="mobile"] .mp-field {
@@ -92,7 +92,7 @@ html[data-theme][data-ui="mobile"] .mp-field {
   -webkit-backdrop-filter: blur(18px) saturate(180%);
 }
 html[data-theme][data-ui="mobile"] .mp-field input { color: #ffffff; font-size: 15px; }
-html[data-theme][data-ui="mobile"] .mp-field input::placeholder { color: rgba(255, 255, 255, 0.36); }
+html[data-theme][data-ui="mobile"] .mp-field input::placeholder { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mp-chip {
   height: 34px;
   background: rgba(255, 255, 255, 0.07);
@@ -176,8 +176,8 @@ html[data-theme][data-ui="mobile"] .mp-row {
 html[data-theme][data-ui="mobile"] .mp-row:active { background: rgba(255, 255, 255, 0.07); }
 html[data-theme][data-ui="mobile"] .mp-row .mp-art { border-radius: 10px; }
 html[data-theme][data-ui="mobile"] .mp-row-t { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: #ffffff; }
-html[data-theme][data-ui="mobile"] .mp-row-s { color: rgba(255, 255, 255, 0.4); }
-html[data-theme][data-ui="mobile"] .mp-rowsep { color: rgba(255, 255, 255, 0.28); }
+html[data-theme][data-ui="mobile"] .mp-row-s { color: rgba(255, 255, 255, 0.5); }
+html[data-theme][data-ui="mobile"] .mp-rowsep { color: rgba(255, 255, 255, 0.5); }
 
 /* ---- 首页 / 发现：卡片退成「封面 + 字」，别铺白底盒子 ---- */
 html[data-theme][data-ui="mobile"] #homeRecommended .pod-card,
@@ -195,7 +195,7 @@ html[data-theme][data-ui="mobile"] .mp-rec-art {
 html[data-theme][data-ui="mobile"] .mp-qname,
 html[data-theme][data-ui="mobile"] .mp-rec-t { color: #ffffff; }
 html[data-theme][data-ui="mobile"] .mp-qmeta,
-html[data-theme][data-ui="mobile"] .mp-rec-s { color: rgba(255, 255, 255, 0.4); }
+html[data-theme][data-ui="mobile"] .mp-rec-s { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mp-week {
   margin: 0;
   border-radius: 18px;
@@ -206,7 +206,7 @@ html[data-theme][data-ui="mobile"] .mp-week-bars i { background: rgba(255, 255, 
 html[data-theme][data-ui="mobile"] .mp-week-bars i.on { background: #ffffff; }
 html[data-theme][data-ui="mobile"] .mp-week-big small,
 html[data-theme][data-ui="mobile"] .mp-week-sub,
-html[data-theme][data-ui="mobile"] .mp-week-bars span { color: rgba(255, 255, 255, 0.42); }
+html[data-theme][data-ui="mobile"] .mp-week-bars span { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mp-live,
 html[data-theme][data-ui="mobile"] .mp-rec {
   background: linear-gradient(168deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
@@ -242,10 +242,10 @@ html[data-theme][data-ui="mobile"] #page-podcast .mp-hero-show {
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.5);
 }
 html[data-theme][data-ui="mobile"] #page-podcast .mp-hero-title { font-size: 18px; font-weight: 650; color: #ffffff; }
-html[data-theme][data-ui="mobile"] #page-podcast .mp-hero-prog span { color: rgba(255, 255, 255, 0.4); }
+html[data-theme][data-ui="mobile"] #page-podcast .mp-hero-prog span { color: rgba(255, 255, 255, 0.5); }
 
 /* 首页继续收听：贴着原型的横向 hero，只换玻璃底 */
 html[data-theme][data-ui="mobile"] #page-home .mp-hero {
@@ -281,7 +281,7 @@ html[data-theme][data-ui="mobile"] .mp-ephead h2 { color: #ffffff; }
 html[data-theme][data-ui="mobile"] .mp-epsub,
 html[data-theme][data-ui="mobile"] .mp-epmeta,
 html[data-theme][data-ui="mobile"] .mp-chap-time,
-html[data-theme][data-ui="mobile"] .mp-chap-num { color: rgba(255, 255, 255, 0.4); }
+html[data-theme][data-ui="mobile"] .mp-chap-num { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mp-eplist,
 html[data-theme][data-ui="mobile"] .mp-row + .mp-row { border-color: rgba(255, 255, 255, 0.06); }
 html[data-theme][data-ui="mobile"] .mp-epprog,
@@ -297,7 +297,7 @@ html[data-theme][data-ui="mobile"] .mt-pcover {
 html[data-theme][data-ui="mobile"] .mt-pc-grab button,
 html[data-theme][data-ui="mobile"] .mt-pc-btn { color: rgba(255, 255, 255, 0.8); }
 html[data-theme][data-ui="mobile"] .mt-pc-kicker {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.5);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-size: 11px;
@@ -341,7 +341,7 @@ html[data-theme][data-ui="mobile"] #mtPcTitle {
   /* 播放页是 flex 列：不加这条，标题会被压到 18px 高、字形横切一半 */
   flex: 0 0 auto;
 }
-html[data-theme][data-ui="mobile"] .mt-pc-show { font-size: 13px; color: rgba(255, 255, 255, 0.46); flex: 0 0 auto; }
+html[data-theme][data-ui="mobile"] .mt-pc-show { font-size: 13px; color: rgba(255, 255, 255, 0.5); flex: 0 0 auto; }
 html[data-theme][data-ui="mobile"] .mt-pc-track {
   height: 3px;
   border-radius: 999px;
@@ -353,7 +353,7 @@ html[data-theme][data-ui="mobile"] .mt-pc-knob {
   border-color: #ffffff;
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.14);
 }
-html[data-theme][data-ui="mobile"] .mt-pc-times { color: rgba(255, 255, 255, 0.42); }
+html[data-theme][data-ui="mobile"] .mt-pc-times { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mt-pc-btn.skip { color: rgba(255, 255, 255, 0.62); }
 html[data-theme][data-ui="mobile"] .mt-pc-play {
   background: #ffffff;
@@ -392,9 +392,9 @@ html[data-theme][data-ui="mobile"] .mt-rd-item {
 }
 html[data-theme][data-ui="mobile"] .mt-rd-list .mt-rd-item:active { background: rgba(255, 255, 255, 0.08); }
 html[data-theme][data-ui="mobile"] .cue { color: rgba(255, 255, 255, 0.78); }
-html[data-theme][data-ui="mobile"] .cue.past { color: rgba(255, 255, 255, 0.34); }
+html[data-theme][data-ui="mobile"] .cue.past { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .cue.active .word { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
-html[data-theme][data-ui="mobile"] .lyric-line { color: rgba(255, 255, 255, 0.34); }
+html[data-theme][data-ui="mobile"] .lyric-line { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .lyric-line.on { color: #ffffff; }
 
 /* ---- 底栏：悬浮玻璃舱，选中态是白色胶囊包住图标 ---- */
@@ -427,7 +427,9 @@ html[data-theme][data-ui="mobile"] .mobile-bottom > button > span:first-child {
 }
 html[data-theme][data-ui="mobile"] .mobile-bottom > button > em {
   color: rgba(255, 255, 255, 0.5);
-  font-size: 10px;
+  /* 手机壳保底 11px（原型 design.css 的 .nav button 就是 11px）；
+     10px 在 375 宽下只有 5–6 个像素高 */
+  font-size: 11px;
   letter-spacing: 0.02em;
 }
 html[data-theme][data-ui="mobile"] .mobile-bottom > button.active > span:first-child {
@@ -476,12 +478,12 @@ html[data-theme][data-ui="mobile"] .mp-setname {
   text-overflow: ellipsis;
 }
 html[data-theme][data-ui="mobile"] .mp-setnote,
-html[data-theme][data-ui="mobile"] .mp-setval { color: rgba(255, 255, 255, 0.42); }
+html[data-theme][data-ui="mobile"] .mp-setval { color: rgba(255, 255, 255, 0.5); }
 html[data-theme][data-ui="mobile"] .mp-setnote {
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
-html[data-theme][data-ui="mobile"] .mp-setchev { color: rgba(255, 255, 255, 0.28); }
+html[data-theme][data-ui="mobile"] .mp-setchev { color: rgba(255, 255, 255, 0.4); }
 html[data-theme][data-ui="mobile"] .mp-collect {
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.035);
@@ -514,7 +516,7 @@ html[data-theme][data-ui="mobile"] .mp-btn.soft {
 html[data-theme][data-ui="mobile"] .mp-btn.soft.on { background: #ffffff; color: #000000; }
 html[data-theme][data-ui="mobile"] .mp-empty,
 html[data-theme][data-ui="mobile"] .mp-onboard {
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.5);
   background: rgba(255, 255, 255, 0.03);
   border-radius: 18px;
 }
@@ -551,7 +553,7 @@ html[data-theme][data-ui="mobile"] .mp-row-s,
 html[data-theme][data-ui="mobile"] .mp-note,
 html[data-theme][data-ui="mobile"] .mp-hist-bar span,
 html[data-theme][data-ui="mobile"] .mp-qmeta {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.5);
 }
 html[data-theme][data-ui="mobile"] .mp-link,
 html[data-theme][data-ui="mobile"] .mp-podmore,
@@ -565,7 +567,7 @@ html[data-theme][data-ui="mobile"] .mp-epbadges .mp-badge {
   color: rgba(255, 255, 255, 0.5);
   font-weight: 600;
 }
-html[data-theme][data-ui="mobile"] .mp-epmore { color: rgba(255, 255, 255, 0.3); }
+html[data-theme][data-ui="mobile"] .mp-epmore { color: rgba(255, 255, 255, 0.4); }
 html[data-theme][data-ui="mobile"] .mp-chap { border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 html[data-theme][data-ui="mobile"] .mp-chapters .mp-chap:last-child { border-bottom: 0; }
 html[data-theme][data-ui="mobile"] .mp-live {
@@ -588,7 +590,7 @@ html[data-theme][data-ui="mobile"] .mp-epart {
 html[data-theme][data-ui="mobile"] .mp-ephead {
   color: #ffffff;
 }
-html[data-theme][data-ui="mobile"] .mp-epsub { color: rgba(255, 255, 255, 0.42); }
+html[data-theme][data-ui="mobile"] .mp-epsub { color: rgba(255, 255, 255, 0.5); }
 
 @media (prefers-reduced-motion: reduce) {
   html[data-theme][data-ui="mobile"] * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

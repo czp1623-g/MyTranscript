@@ -180,17 +180,28 @@ function migrateKnownKeys() {
   defineStore('myt-subs', {
     version: 2,
     fallback: [],
+    /* 这里只收敛「非对象条目」——「这条订阅还认不认得节目」要靠目录，交给 06 在目录
+       就绪后判断（老记录可能只有 `feedUrl`、没有 `key`，在这一层删就等于丢用户订阅）。
+       形状（对象/数组）由 06 的 `asArr` 兜住，不在这里清空。 */
     normalize: value => (Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : null),
   });
   defineStore('myt-progress', {
-    version: 2,
+    version: 3,
     fallback: {},
+    /* v3：数组不是进度表（历史页会按 0/1/2 当节目键，渲染出标题为 `undefined` 的死行），
+       直接收敛成空表；每条记录的 t/d 收敛成有限数字，`{"t":"abc"}` 这种不会再把
+       「听到 00:00」「0 小时」算进统计。 */
     normalize: value => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
       const out = {};
+      const num = v => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      };
       Object.keys(value).forEach(key => {
         const item = value[key];
-        if (item && typeof item === 'object' && !Array.isArray(item)) out[key] = item;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+        out[key] = Object.assign({}, item, { t: num(item.t), d: item.d == null ? item.d : num(item.d) });
       });
       return out;
     },
@@ -234,6 +245,13 @@ function migrateKnownKeys() {
       if (typeof value.zoom === 'boolean') out.zoom = value.zoom;
       return out;
     },
+  });
+  /* 播客库视图形态：'wall' | 'grid' | 'list'（cover-tint 主题的三形态）。
+     底栏任何一次点击都不改它，所以必须落盘；坏值回落 'wall'。 */
+  defineStore('myt-lib-view', {
+    version: 1,
+    fallback: 'wall',
+    normalize: value => (['wall', 'grid', 'list'].includes(value) ? value : null),
   });
   /* 自定义主题：{ css, html, enabled, updatedAt, presets[], activeId }。
      以前 13-theme 直接 setItem/JSON.parse，坏数据只会抛异常被 catch 吞掉；收进这里之后
